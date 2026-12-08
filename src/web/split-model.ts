@@ -1,0 +1,728 @@
+/**
+ * Pure VS Code-style recursive binary split tree reducer + two-level Project/Conversation tabs model.
+ * Fully serializable & unit-testable with zero DOM dependencies.
+ */
+
+export type SplitDirection = "horizontal" | "vertical";
+export type DropZone = "center" | "left" | "right" | "top" | "bottom";
+export type LayoutPresetId = "single" | "cols2" | "rows2" | "cols3" | "left1Right2" | "grid2x2";
+
+export interface PaneProjectTab {
+  readonly projectKey: string;
+  readonly threadIds: readonly string[];
+  readonly activeThreadId?: string;
+}
+
+export interface PaneLeafNode {
+  readonly kind: "leaf";
+  readonly id: string;
+  readonly projects: readonly PaneProjectTab[];
+  readonly activeProjectKey?: string;
+}
+
+export interface PaneSplitNode {
+  readonly kind: "split";
+  readonly id: string;
+  readonly direction: SplitDirection;
+  readonly ratio: number;
+  readonly first: SplitTreeNode;
+  readonly second: SplitTreeNode;
+}
+
+export type SplitTreeNode = PaneLeafNode | PaneSplitNode;
+
+export interface WorkspaceSplitState {
+  readonly root: SplitTreeNode;
+  readonly primaryPaneId: string;
+  readonly focusedPaneId: string;
+  readonly maximizedPaneId?: string;
+  readonly nextSeq: number;
+}
+
+export const MAX_SPLIT_LEAVES = 6;
+export const MAX_PROJECTS_PER_PANE = 16;
+export const MAX_THREADS_PER_PROJECT = 24;
+export const MIN_SPLIT_RATIO = 0.18;
+export const MAX_SPLIT_RATIO = 0.82;
+
+export function createInitialWorkspaceState(): WorkspaceSplitState {
+  return {
+    root: {
+      kind: "leaf",
+      id: "pane-1",
+      projects: [],
+    },
+    primaryPaneId: "pane-1",
+    focusedPaneId: "pane-1",
+    nextSeq: 2,
+  };
+}
+
+export function collectLeaves(node: SplitTreeNode): PaneLeafNode[] {
+  if (node.kind === "leaf") return [node];
+  return [...collectLeaves(node.first), ...collectLeaves(node.second)];
+}
+
+export function findLeaf(node: SplitTreeNode, paneId: string): PaneLeafNode | undefined {
+  if (node.kind === "leaf") return node.id === paneId ? node : undefined;
+  return findLeaf(node.first, paneId) ?? findLeaf(node.second, paneId);
+}
+
+export function getActiveThreadOfLeaf(leaf: PaneLeafNode | undefined): string | undefined {
+  if (!leaf || !leaf.activeProjectKey) return undefined;
+  const proj = leaf.projects.find((p) => p.projectKey === leaf.activeProjectKey);
+  return proj?.activeThreadId ?? proj?.threadIds[0];
+}
+
+function mapTree(node: SplitTreeNode, fn: (n: SplitTreeNode) => SplitTreeNode): SplitTreeNode {
+  if (node.kind === "leaf") return fn(node);
+  const first = mapTree(node.first, fn);
+  const second = mapTree(node.second, fn);
+  const next: SplitTreeNode =
+    first === node.first && second === node.second ? node : { ...node, first, second };
+  return fn(next);
+}
+
+function updateLeaf(
+  state: WorkspaceSplitState,
+  paneId: string,
+  updater: (leaf: PaneLeafNode) => PaneLeafNode,
+): WorkspaceSplitState {
+  const root = mapTree(state.root, (node) =>
+    node.kind === "leaf" && node.id === paneId ? updater(node) : node,
+  );
+  return root === state.root ? state : { ...state, root };
+}
+
+export function focusPane(state: WorkspaceSplitState, paneId: string): WorkspaceSplitState {
+  if (state.focusedPaneId === paneId) return state;
+  if (!findLeaf(state.root, paneId)) return state;
+  return { ...state, focusedPaneId: paneId };
+}
+
+export function toggleMaximizePane(state: WorkspaceSplitState, paneId: string): WorkspaceSplitState {
+  if (collectLeaves(state.root).length <= 1) {
+    return state.maximizedPaneId ? { ...state, maximizedPaneId: undefined } : state;
+  }
+  if (!findLeaf(state.root, paneId)) return state;
+  return {
+    ...state,
+    focusedPaneId: paneId,
+    maximizedPaneId: state.maximizedPaneId === paneId ? undefined : paneId,
+  };
+}
+
+export function openThreadInPane(
+  state: WorkspaceSplitState,
+  paneId: string,
+  target: { readonly projectKey: string; readonly threadId: string },
+): WorkspaceSplitState {
+  const { projectKey, threadId } = target;
+  if (!projectKey || !threadId) return state;
+  const updated = updateLeaf(state, paneId, (leaf) => {
+    const existingIndex = leaf.projects.findIndex((p) => p.projectKey === projectKey);
+    let projects: PaneProjectTab[];
+    if (existingIndex >= 0) {
+      const existing = leaf.projects[existingIndex];
+      const threadIds = existing.threadIds.includes(threadId)
+        ? existing.threadIds
+        : [...existing.threadIds, threadId].slice(-MAX_THREADS_PER_PROJECT);
+      const nextProj: PaneProjectTab = {
+        projectKey,
+        threadIds,
+        activeThreadId: threadId,
+      };
+      projects = leaf.projects.map((p, i) => (i === existingIndex ? nextProj : p));
+    } else {
+      const nextProj: PaneProjectTab = {
+        projectKey,
+        threadIds: [threadId],
+        activeThreadId: threadId,
+      };
+      projects = [...leaf.projects, nextProj].slice(-MAX_PROJECTS_PER_PANE);
+    }
+    return {
+      ...leaf,
+      projects,
+      activeProjectKey: projectKey,
+    };
+  });
+  return { ...updated, focusedPaneId: paneId };
+}
+
+export function openProjectInPane(
+  state: WorkspaceSplitState,
+  paneId: string,
+  projectKey: string,
+  seedThreadIds: readonly string[] = [],
+): WorkspaceSplitState {
+  if (!projectKey) return state;
+  const updated = updateLeaf(state, paneId, (leaf) => {
+    const existing = leaf.projects.find((p) => p.projectKey === projectKey);
+    if (existing) {
+      if (existing.threadIds.length === 0 && seedThreadIds.length > 0) {
+        const nextThread = seedThreadIds[0];
+        return {
+          ...leaf,
+          activeProjectKey: projectKey,
+          projects: leaf.projects.map((p) =>
+            p.projectKey === projectKey
+              ? { ...p, threadIds: [nextThread], activeThreadId: nextThread }
+              : p,
+          ),
+        };
+      }
+      return { ...leaf, activeProjectKey: projectKey };
+    }
+    const initialThreads = seedThreadIds.slice(0, 1);
+    const nextProj: PaneProjectTab = {
+      projectKey,
+      threadIds: initialThreads,
+      activeThreadId: initialThreads[0],
+    };
+    return {
+      ...leaf,
+      projects: [...leaf.projects, nextProj].slice(-MAX_PROJECTS_PER_PANE),
+      activeProjectKey: projectKey,
+    };
+  });
+  return { ...updated, focusedPaneId: paneId };
+}
+
+export function closeThreadInPane(
+  state: WorkspaceSplitState,
+  paneId: string,
+  projectKey: string,
+  threadId: string,
+): WorkspaceSplitState {
+  return updateLeaf(state, paneId, (leaf) => {
+    const idx = leaf.projects.findIndex((p) => p.projectKey === projectKey);
+    if (idx < 0) return leaf;
+    const proj = leaf.projects[idx];
+    const tIdx = proj.threadIds.indexOf(threadId);
+    if (tIdx < 0) return leaf;
+
+    const nextThreadIds = proj.threadIds.filter((id) => id !== threadId);
+    let nextActive = proj.activeThreadId;
+    if (nextActive === threadId) {
+      nextActive = nextThreadIds[Math.min(tIdx, nextThreadIds.length - 1)];
+    }
+
+    if (nextThreadIds.length === 0 && leaf.projects.length > 1) {
+      const nextProjects = leaf.projects.filter((p) => p.projectKey !== projectKey);
+      const nextActiveProj =
+        leaf.activeProjectKey === projectKey
+          ? nextProjects[Math.min(idx, nextProjects.length - 1)]?.projectKey
+          : leaf.activeProjectKey;
+      return {
+        ...leaf,
+        projects: nextProjects,
+        activeProjectKey: nextActiveProj,
+      };
+    }
+
+    return {
+      ...leaf,
+      projects: leaf.projects.map((p, i) =>
+        i === idx ? { ...p, threadIds: nextThreadIds, activeThreadId: nextActive } : p,
+      ),
+    };
+  });
+}
+
+export function closeOtherThreadsInProject(
+  state: WorkspaceSplitState,
+  paneId: string,
+  projectKey: string,
+  keepThreadId: string,
+): WorkspaceSplitState {
+  return updateLeaf(state, paneId, (leaf) => ({
+    ...leaf,
+    projects: leaf.projects.map((p) =>
+      p.projectKey === projectKey
+        ? { ...p, threadIds: [keepThreadId], activeThreadId: keepThreadId }
+        : p,
+    ),
+    activeProjectKey: projectKey,
+  }));
+}
+
+export function closeProjectInPane(
+  state: WorkspaceSplitState,
+  paneId: string,
+  projectKey: string,
+): WorkspaceSplitState {
+  return updateLeaf(state, paneId, (leaf) => {
+    const idx = leaf.projects.findIndex((p) => p.projectKey === projectKey);
+    if (idx < 0) return leaf;
+    const nextProjects = leaf.projects.filter((p) => p.projectKey !== projectKey);
+    const nextActive =
+      leaf.activeProjectKey === projectKey
+        ? nextProjects[Math.min(idx, nextProjects.length - 1)]?.projectKey
+        : leaf.activeProjectKey;
+    return {
+      ...leaf,
+      projects: nextProjects,
+      activeProjectKey: nextActive,
+    };
+  });
+}
+
+export function splitPane(
+  state: WorkspaceSplitState,
+  targetPaneId: string,
+  edge: "left" | "right" | "top" | "bottom",
+  seed?: { readonly project?: PaneProjectTab; readonly projectKey?: string; readonly threadId?: string },
+): { readonly state: WorkspaceSplitState; readonly newPaneId?: string } {
+  const leaves = collectLeaves(state.root);
+  if (leaves.length >= MAX_SPLIT_LEAVES) return { state };
+  if (!findLeaf(state.root, targetPaneId)) return { state };
+
+  const newPaneId = `pane-${state.nextSeq}`;
+  const splitId = `split-${state.nextSeq}`;
+  const direction: SplitDirection = edge === "left" || edge === "right" ? "horizontal" : "vertical";
+
+  let seedProjects: PaneProjectTab[] = [];
+  let activeProjectKey: string | undefined;
+  if (seed?.project) {
+    seedProjects = [seed.project];
+    activeProjectKey = seed.project.projectKey;
+  } else if (seed?.projectKey && seed?.threadId) {
+    seedProjects = [{ projectKey: seed.projectKey, threadIds: [seed.threadId], activeThreadId: seed.threadId }];
+    activeProjectKey = seed.projectKey;
+  } else if (seed?.projectKey) {
+    seedProjects = [{ projectKey: seed.projectKey, threadIds: [] }];
+    activeProjectKey = seed.projectKey;
+  }
+
+  const newLeaf: PaneLeafNode = {
+    kind: "leaf",
+    id: newPaneId,
+    projects: seedProjects,
+    activeProjectKey,
+  };
+
+  const root = mapTree(state.root, (node) => {
+    if (node.kind !== "leaf" || node.id !== targetPaneId) return node;
+    const insertBefore = edge === "left" || edge === "top";
+    return {
+      kind: "split",
+      id: splitId,
+      direction,
+      ratio: 0.5,
+      first: insertBefore ? newLeaf : node,
+      second: insertBefore ? node : newLeaf,
+    };
+  });
+
+  return {
+    newPaneId,
+    state: {
+      ...state,
+      root,
+      focusedPaneId: newPaneId,
+      maximizedPaneId: undefined,
+      nextSeq: state.nextSeq + 1,
+    },
+  };
+}
+
+function removeLeafFromTree(node: SplitTreeNode, paneId: string): SplitTreeNode | null {
+  if (node.kind === "leaf") {
+    return node.id === paneId ? null : node;
+  }
+  const nextFirst = removeLeafFromTree(node.first, paneId);
+  const nextSecond = removeLeafFromTree(node.second, paneId);
+  if (nextFirst === null) return nextSecond;
+  if (nextSecond === null) return nextFirst;
+  if (nextFirst === node.first && nextSecond === node.second) return node;
+  return { ...node, first: nextFirst, second: nextSecond };
+}
+
+export function closePane(state: WorkspaceSplitState, paneId: string): WorkspaceSplitState {
+  const leaves = collectLeaves(state.root);
+  if (leaves.length <= 1) return state;
+  const nextRoot = removeLeafFromTree(state.root, paneId);
+  if (!nextRoot) return state;
+  const remaining = collectLeaves(nextRoot);
+  const fallbackId = remaining[0].id;
+  return {
+    ...state,
+    root: nextRoot,
+    primaryPaneId: remaining.some((l) => l.id === state.primaryPaneId) ? state.primaryPaneId : fallbackId,
+    focusedPaneId: remaining.some((l) => l.id === state.focusedPaneId) ? state.focusedPaneId : fallbackId,
+    maximizedPaneId: state.maximizedPaneId === paneId ? undefined : state.maximizedPaneId,
+  };
+}
+
+export function resizeSplit(
+  state: WorkspaceSplitState,
+  splitId: string,
+  ratio: number,
+): WorkspaceSplitState {
+  const clamped = Math.max(MIN_SPLIT_RATIO, Math.min(MAX_SPLIT_RATIO, ratio));
+  const root = mapTree(state.root, (node) =>
+    node.kind === "split" && node.id === splitId ? { ...node, ratio: clamped } : node,
+  );
+  return root === state.root ? state : { ...state, root };
+}
+
+function countLeavesInDirection(node: SplitTreeNode, dir: SplitDirection): number {
+  if (node.kind === "leaf") return 1;
+  if (node.direction === dir) {
+    return countLeavesInDirection(node.first, dir) + countLeavesInDirection(node.second, dir);
+  }
+  return 1;
+}
+
+export function equalizeTree(state: WorkspaceSplitState): WorkspaceSplitState {
+  const root = mapTree(state.root, (node) => {
+    if (node.kind !== "split") return node;
+    const a = countLeavesInDirection(node.first, node.direction);
+    const b = countLeavesInDirection(node.second, node.direction);
+    return { ...node, ratio: a / (a + b) };
+  });
+  return { ...state, root };
+}
+
+export function applyLayoutPreset(
+  state: WorkspaceSplitState,
+  preset: LayoutPresetId,
+  extraSeeds: ReadonlyArray<{ readonly projectKey: string; readonly threadId: string }> = [],
+): WorkspaceSplitState {
+  const existing = collectLeaves(state.root);
+  const primary = existing.find((l) => l.id === state.primaryPaneId) ?? existing[0];
+  let nextSeq = state.nextSeq;
+
+  const takeOrCreateLeaf = (idx: number): PaneLeafNode => {
+    if (idx === 0) return primary;
+    const reused = existing.filter((l) => l.id !== primary.id)[idx - 1];
+    if (reused) return reused;
+    const seed = extraSeeds[idx - 1];
+    const id = `pane-${nextSeq++}`;
+    return seed
+      ? {
+          kind: "leaf",
+          id,
+          projects: [{ projectKey: seed.projectKey, threadIds: [seed.threadId], activeThreadId: seed.threadId }],
+          activeProjectKey: seed.projectKey,
+        }
+      : { kind: "leaf", id, projects: [] };
+  };
+
+  const makeSplit = (direction: SplitDirection, ratio: number, first: SplitTreeNode, second: SplitTreeNode): PaneSplitNode => ({
+    kind: "split",
+    id: `split-${nextSeq++}`,
+    direction,
+    ratio,
+    first,
+    second,
+  });
+
+  let root: SplitTreeNode;
+  switch (preset) {
+    case "single":
+      root = primary;
+      break;
+    case "cols2":
+      root = makeSplit("horizontal", 0.5, takeOrCreateLeaf(0), takeOrCreateLeaf(1));
+      break;
+    case "rows2":
+      root = makeSplit("vertical", 0.5, takeOrCreateLeaf(0), takeOrCreateLeaf(1));
+      break;
+    case "cols3":
+      root = makeSplit(
+        "horizontal",
+        1 / 3,
+        takeOrCreateLeaf(0),
+        makeSplit("horizontal", 0.5, takeOrCreateLeaf(1), takeOrCreateLeaf(2)),
+      );
+      break;
+    case "left1Right2":
+      root = makeSplit(
+        "horizontal",
+        0.5,
+        takeOrCreateLeaf(0),
+        makeSplit("vertical", 0.5, takeOrCreateLeaf(1), takeOrCreateLeaf(2)),
+      );
+      break;
+    case "grid2x2":
+      root = makeSplit(
+        "horizontal",
+        0.5,
+        makeSplit("vertical", 0.5, takeOrCreateLeaf(0), takeOrCreateLeaf(2)),
+        makeSplit("vertical", 0.5, takeOrCreateLeaf(1), takeOrCreateLeaf(3)),
+      );
+      break;
+  }
+
+  return {
+    root,
+    primaryPaneId: primary.id,
+    focusedPaneId: primary.id,
+    maximizedPaneId: undefined,
+    nextSeq,
+  };
+}
+
+export function resolveDropZone(normX: number, normY: number, edge = 0.22): DropZone {
+  const distLeft = normX;
+  const distRight = 1 - normX;
+  const distTop = normY;
+  const distBottom = 1 - normY;
+  const minDist = Math.min(distLeft, distRight, distTop, distBottom);
+  if (minDist > edge) return "center";
+  if (minDist === distLeft) return "left";
+  if (minDist === distRight) return "right";
+  if (minDist === distTop) return "top";
+  return "bottom";
+}
+
+function leafHasAnyThread(leaf: PaneLeafNode | undefined): boolean {
+  if (!leaf) return false;
+  return leaf.projects.some((p) => p.threadIds.length > 0);
+}
+
+export function reorderThreadInPane(
+  state: WorkspaceSplitState,
+  paneId: string,
+  projectKey: string,
+  threadId: string,
+  targetIndex: number,
+): WorkspaceSplitState {
+  return updateLeaf(state, paneId, (leaf) => {
+    const pIdx = leaf.projects.findIndex((p) => p.projectKey === projectKey);
+    if (pIdx < 0) return leaf;
+    const proj = leaf.projects[pIdx];
+    const fromIdx = proj.threadIds.indexOf(threadId);
+    if (fromIdx < 0) return leaf;
+    const without = proj.threadIds.filter((id) => id !== threadId);
+    const clamped = Math.max(0, Math.min(without.length, targetIndex > fromIdx ? targetIndex - 1 : targetIndex));
+    const nextIds = [...without.slice(0, clamped), threadId, ...without.slice(clamped)];
+    return {
+      ...leaf,
+      projects: leaf.projects.map((p, i) => (i === pIdx ? { ...p, threadIds: nextIds } : p)),
+    };
+  });
+}
+
+export function reorderProjectInPane(
+  state: WorkspaceSplitState,
+  paneId: string,
+  projectKey: string,
+  targetIndex: number,
+): WorkspaceSplitState {
+  return updateLeaf(state, paneId, (leaf) => {
+    const fromIdx = leaf.projects.findIndex((p) => p.projectKey === projectKey);
+    if (fromIdx < 0) return leaf;
+    const item = leaf.projects[fromIdx];
+    const without = leaf.projects.filter((p) => p.projectKey !== projectKey);
+    const clamped = Math.max(0, Math.min(without.length, targetIndex > fromIdx ? targetIndex - 1 : targetIndex));
+    const nextProjects = [...without.slice(0, clamped), item, ...without.slice(clamped)];
+    return { ...leaf, projects: nextProjects };
+  });
+}
+
+export function dropTabOntoPane(
+  state: WorkspaceSplitState,
+  payload:
+    | { readonly kind: "thread"; readonly fromPaneId?: string; readonly projectKey: string; readonly threadId: string }
+    | { readonly kind: "project"; readonly fromPaneId?: string; readonly projectKey: string; readonly threadIds: readonly string[]; readonly activeThreadId?: string },
+  targetPaneId: string,
+  zone: DropZone,
+  options?: { readonly insertIndex?: number; readonly keepInSource?: boolean },
+): { readonly state: WorkspaceSplitState; readonly destinationPaneId: string } {
+  let next = state;
+  let destinationPaneId = targetPaneId;
+  const fromPaneId = payload.fromPaneId;
+  const insertIndex = options?.insertIndex;
+
+  if (zone === "center") {
+    // Same pane -> reorder tab when insertIndex is given.
+    if (fromPaneId && fromPaneId === targetPaneId) {
+      if (typeof insertIndex === "number") {
+        next =
+          payload.kind === "thread"
+            ? reorderThreadInPane(next, targetPaneId, payload.projectKey, payload.threadId, insertIndex)
+            : reorderProjectInPane(next, targetPaneId, payload.projectKey, insertIndex);
+      }
+      return { state: next, destinationPaneId };
+    }
+
+    // Cross-pane VS Code tab move: dock into target pane, remove from source pane, auto-close empty source pane!
+    if (payload.kind === "thread") {
+      next = openThreadInPane(next, targetPaneId, {
+        projectKey: payload.projectKey,
+        threadId: payload.threadId,
+      });
+      if (typeof insertIndex === "number") {
+        next = reorderThreadInPane(next, targetPaneId, payload.projectKey, payload.threadId, insertIndex);
+      }
+    } else {
+      const seedIds = payload.activeThreadId
+        ? [payload.activeThreadId, ...payload.threadIds.filter((id) => id !== payload.activeThreadId)]
+        : payload.threadIds;
+      next = openProjectInPane(next, targetPaneId, payload.projectKey, seedIds);
+      if (seedIds.length > 0) {
+        for (const tid of seedIds) {
+          next = openThreadInPane(next, targetPaneId, { projectKey: payload.projectKey, threadId: tid });
+        }
+        if (payload.activeThreadId) {
+          next = openThreadInPane(next, targetPaneId, {
+            projectKey: payload.projectKey,
+            threadId: payload.activeThreadId,
+          });
+        }
+      }
+      if (typeof insertIndex === "number") {
+        next = reorderProjectInPane(next, targetPaneId, payload.projectKey, insertIndex);
+      }
+    }
+
+    if (fromPaneId && fromPaneId !== targetPaneId && !options?.keepInSource) {
+      next =
+        payload.kind === "thread"
+          ? closeThreadInPane(next, fromPaneId, payload.projectKey, payload.threadId)
+          : closeProjectInPane(next, fromPaneId, payload.projectKey);
+      if (!leafHasAnyThread(findLeaf(next.root, fromPaneId)) && collectLeaves(next.root).length > 1) {
+        next = closePane(next, fromPaneId);
+      }
+    }
+    return { state: next, destinationPaneId };
+  }
+
+  // Edge drop -> create a new split pane!
+  const seed =
+    payload.kind === "thread"
+      ? { projectKey: payload.projectKey, threadId: payload.threadId }
+      : {
+          project: {
+            projectKey: payload.projectKey,
+            threadIds: [...payload.threadIds],
+            activeThreadId: payload.activeThreadId ?? payload.threadIds[0],
+          },
+        };
+  const split = splitPane(next, targetPaneId, zone, seed);
+  next = split.state;
+  destinationPaneId = split.newPaneId ?? targetPaneId;
+
+  // VS Code split-move: remove from source pane if source pane still has other tabs remaining.
+  if (fromPaneId && destinationPaneId !== fromPaneId && !options?.keepInSource) {
+    const candidate =
+      payload.kind === "thread"
+        ? closeThreadInPane(next, fromPaneId, payload.projectKey, payload.threadId)
+        : closeProjectInPane(next, fromPaneId, payload.projectKey);
+    if (leafHasAnyThread(findLeaf(candidate.root, fromPaneId))) {
+      next = candidate;
+    }
+  }
+
+  return { state: next, destinationPaneId };
+}
+
+export function sanitizeWorkspaceState(raw: unknown): WorkspaceSplitState {
+  const fallback = createInitialWorkspaceState();
+  if (!raw || typeof raw !== "object") return fallback;
+  const obj = raw as Record<string, unknown>;
+  const parseNode = (n: unknown): SplitTreeNode | null => {
+    if (!n || typeof n !== "object") return null;
+    const rec = n as Record<string, unknown>;
+    if (rec.kind === "leaf" && typeof rec.id === "string" && rec.id) {
+      const rawProjects = Array.isArray(rec.projects) ? rec.projects : [];
+      const projects: PaneProjectTab[] = [];
+      for (const p of rawProjects) {
+        if (!p || typeof p !== "object") continue;
+        const pr = p as Record<string, unknown>;
+        if (typeof pr.projectKey !== "string" || !pr.projectKey) continue;
+        const threadIds = Array.isArray(pr.threadIds)
+          ? pr.threadIds.filter((x): x is string => typeof x === "string" && x.length > 0).slice(-MAX_THREADS_PER_PROJECT)
+          : [];
+        const activeThreadId =
+          typeof pr.activeThreadId === "string" && threadIds.includes(pr.activeThreadId)
+            ? pr.activeThreadId
+            : threadIds[0];
+        projects.push({ projectKey: pr.projectKey, threadIds, activeThreadId });
+      }
+      const activeProjectKey =
+        typeof rec.activeProjectKey === "string" && projects.some((p) => p.projectKey === rec.activeProjectKey)
+          ? rec.activeProjectKey
+          : projects[0]?.projectKey;
+      return { kind: "leaf", id: rec.id, projects: projects.slice(-MAX_PROJECTS_PER_PANE), activeProjectKey };
+    }
+    if (
+      rec.kind === "split" &&
+      typeof rec.id === "string" &&
+      (rec.direction === "horizontal" || rec.direction === "vertical")
+    ) {
+      const first = parseNode(rec.first);
+      const second = parseNode(rec.second);
+      if (!first && !second) return null;
+      if (!first) return second;
+      if (!second) return first;
+      const ratio =
+        typeof rec.ratio === "number" && Number.isFinite(rec.ratio)
+          ? Math.max(MIN_SPLIT_RATIO, Math.min(MAX_SPLIT_RATIO, rec.ratio))
+          : 0.5;
+      return { kind: "split", id: rec.id, direction: rec.direction, ratio, first, second };
+    }
+    return null;
+  };
+
+  const root = parseNode(obj.root);
+  if (!root) return fallback;
+  const leaves = collectLeaves(root);
+  if (leaves.length === 0) return fallback;
+  const primaryPaneId =
+    typeof obj.primaryPaneId === "string" && leaves.some((l) => l.id === obj.primaryPaneId)
+      ? obj.primaryPaneId
+      : leaves[0].id;
+  const focusedPaneId =
+    typeof obj.focusedPaneId === "string" && leaves.some((l) => l.id === obj.focusedPaneId)
+      ? obj.focusedPaneId
+      : primaryPaneId;
+  const maximizedPaneId =
+    typeof obj.maximizedPaneId === "string" &&
+    leaves.length > 1 &&
+    leaves.some((l) => l.id === obj.maximizedPaneId)
+      ? obj.maximizedPaneId
+      : undefined;
+  const nextSeq =
+    typeof obj.nextSeq === "number" && Number.isInteger(obj.nextSeq) && obj.nextSeq > 1
+      ? obj.nextSeq
+      : leaves.length + 2;
+
+  return { root, primaryPaneId, focusedPaneId, maximizedPaneId, nextSeq };
+}
+
+/** Locate the first pane + project tab currently hosting `threadId` (prefers focused -> primary -> others). */
+export function findThreadInWorkspace(
+  state: WorkspaceSplitState,
+  threadId: string,
+): { readonly paneId: string; readonly projectKey: string } | null {
+  if (!threadId) return null;
+  const leaves = collectLeaves(state.root);
+  const ordered = [...leaves].sort((a, b) => {
+    const rank = (id: string) =>
+      id === state.focusedPaneId ? 0 : id === state.primaryPaneId ? 1 : 2;
+    return rank(a.id) - rank(b.id);
+  });
+  for (const leaf of ordered) {
+    for (const proj of leaf.projects) {
+      if (proj.threadIds.includes(threadId)) {
+        return { paneId: leaf.id, projectKey: proj.projectKey };
+      }
+    }
+  }
+  return null;
+}
+
+/** Count total open thread tabs across all panes. */
+export function countTotalOpenThreads(state: WorkspaceSplitState): number {
+  let total = 0;
+  for (const leaf of collectLeaves(state.root)) {
+    for (const proj of leaf.projects) {
+      total += proj.threadIds.length;
+    }
+  }
+  return total;
+}

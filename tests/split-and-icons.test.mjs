@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { build } from "esbuild";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const tempDir = await mkdtemp(path.join(tmpdir(), "remu-studio-test-"));
+
+async function importTs(relPath) {
+  const out = path.join(tempDir, `${relPath.replace(/[/.]/g, "_")}.mjs`);
+  await build({
+    entryPoints: [path.resolve(relPath)],
+    outfile: out,
+    format: "esm",
+    platform: "neutral",
+    target: "es2022",
+    bundle: true,
+  });
+  return import(pathToFileURL(out).href);
+}
+
+const splitMod = await importTs("src/web/split-model.ts");
+const iconsMod = await importTs("src/shared/icons.ts");
+const settingsMod = await importTs("src/shared/settings.ts");
+const subthreadsMod = await importTs("src/web/subthreads.ts");
+
+test.after(async () => {
+  await rm(tempDir, { recursive: true, force: true });
+});
+
+test("48 curated icons span 6 categories and smart matcher recognizes domain keywords", () => {
+  assert.equal(iconsMod.ICON_CATEGORIES.length, 6);
+  assert.equal(iconsMod.TASK_ICONS.length, 48);
+  const ids = new Set(iconsMod.TASK_ICONS.map((i) => i.id));
+  assert.equal(ids.size, 48);
+
+  const iosPick = iconsMod.suggestProjectIcon("iCodexHost", "/workspace/xcode/iCodexHost");
+  assert.equal(iosPick.preset, "mobile");
+
+  const secPick = iconsMod.suggestIconLocally("刷新令牌轮换与并发吊销审计");
+  assert.equal(secPick.preset, "security");
+
+  const uiPick = iconsMod.suggestIconLocally("构建新的界面美化插件");
+  assert.equal(uiPick.preset, "uiDesign");
+});
+
+test("settings normalizer preserves valid customizations, iPad hostTagStyles, and drops malformed data", () => {
+  const clean = settingsMod.normalizeSettings({
+    theme: "ambient-fluid",
+    workingAvatarAnimation: "prismSpectrum",
+    workspaceIcons: {
+      "ws-1": { preset: "mobile", color: "mint", secondaryColor: "ocean", colorMode: "duotone" },
+      bad: { preset: "nonexistent", color: "nope" },
+    },
+    threadDecorations: {
+      "t-1": { backgroundColor: "amber", borderStyle: "flowingRainbow", sticker: "🚀✨extra" },
+      empty: { borderStyle: "standard" },
+    },
+    hostTagStyles: {
+      local: { customName: "主力 Mac", iconName: "macstudio", color: "sky" },
+      A6000: { customName: "算力卡", iconName: "cpu", color: "terracotta" },
+      invalid: { iconName: "not.a.real.icon", color: "bogus" },
+    },
+  });
+
+  assert.equal(clean.theme, "ambient-fluid");
+  assert.equal(clean.workingAnimation, "prismSpectrum");
+  assert.equal(clean.openSubthreadsInFloatingWindow, true);
+  assert.equal(clean.workspaceIcons["ws-1"].preset, "mobile");
+  assert.equal(clean.workspaceIcons.bad, undefined);
+  assert.equal(clean.threadDecorations["t-1"].borderStyle, "flowingRainbow");
+  assert.equal(clean.threadDecorations["t-1"].sticker, "🚀✨");
+  assert.equal(clean.threadDecorations.empty, undefined);
+  assert.deepEqual(clean.hostTagStyles.local, { customName: "主力 Mac", iconName: "macstudio", color: "sky" });
+  assert.deepEqual(clean.hostTagStyles.A6000, { customName: "算力卡", iconName: "cpu", color: "terracotta" });
+  assert.equal(clean.hostTagStyles.invalid, undefined);
+});
+
+test("split-model handles two-level Project/Conversation tabs, recursive splits, presets, and drag-drop", () => {
+  let state = splitMod.createInitialWorkspaceState();
+  state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "codex-host", threadId: "t1" });
+  state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "codex-host", threadId: "t2" });
+  state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "iCodexHost", threadId: "t3" });
+
+  let leaf1 = splitMod.findLeaf(state.root, "pane-1");
+  assert.equal(leaf1.projects.length, 2);
+  assert.equal(leaf1.activeProjectKey, "iCodexHost");
+  assert.equal(splitMod.getActiveThreadOfLeaf(leaf1), "t3");
+
+  // Drag project "codex-host" onto right edge of pane-1 -> horizontal split (moves project out of pane-1 since pane-1 still has iCodexHost!)
+  const dropRes = splitMod.dropTabOntoPane(
+    state,
+    { kind: "project", fromPaneId: "pane-1", projectKey: "codex-host", threadIds: ["t1", "t2"], activeThreadId: "t2" },
+    "pane-1",
+    "right",
+  );
+  state = dropRes.state;
+  const pane2Id = dropRes.destinationPaneId;
+  assert.equal(splitMod.collectLeaves(state.root).length, 2);
+  assert.equal(state.root.kind, "split");
+  assert.equal(state.root.direction, "horizontal");
+  assert.equal(splitMod.getActiveThreadOfLeaf(splitMod.findLeaf(state.root, pane2Id)), "t2");
+  assert.equal(splitMod.findLeaf(state.root, "pane-1").projects.length, 1);
+
+  // VS Code cross-pane move: drag thread t1 from pane-2 into pane-1's tab bar ("center") -> moves t1 without creating a 3rd pane!
+  const moveRes = splitMod.dropTabOntoPane(
+    state,
+    { kind: "thread", fromPaneId: pane2Id, projectKey: "codex-host", threadId: "t1" },
+    "pane-1",
+    "center",
+  );
+  state = moveRes.state;
+  assert.equal(splitMod.collectLeaves(state.root).length, 2);
+  assert.equal(moveRes.destinationPaneId, "pane-1");
+  assert.deepEqual(
+    splitMod.findLeaf(state.root, pane2Id).projects.find((p) => p.projectKey === "codex-host").threadIds,
+    ["t2"],
+  );
+  assert.deepEqual(
+    splitMod.findLeaf(state.root, "pane-1").projects.find((p) => p.projectKey === "codex-host").threadIds,
+    ["t1"],
+  );
+
+  // Move last remaining thread t2 from pane-2 into pane-1 -> auto-closes empty pane-2!
+  const moveLastRes = splitMod.dropTabOntoPane(
+    state,
+    { kind: "thread", fromPaneId: pane2Id, projectKey: "codex-host", threadId: "t2" },
+    "pane-1",
+    "center",
+    { insertIndex: 0 },
+  );
+  state = moveLastRes.state;
+  assert.equal(splitMod.collectLeaves(state.root).length, 1);
+  assert.deepEqual(
+    splitMod.findLeaf(state.root, "pane-1").projects.find((p) => p.projectKey === "codex-host").threadIds,
+    ["t2", "t1"],
+  );
+
+  // Re-split right and then vertically (left 1 + right 2!)
+  const resplit = splitMod.splitPane(state, "pane-1", "right", { projectKey: "codex-host", threadId: "t2" });
+  state = resplit.state;
+  const splitV = splitMod.splitPane(state, resplit.newPaneId, "bottom", {
+    projectKey: "the-folio",
+    threadId: "t4",
+  });
+  state = splitV.state;
+  assert.equal(splitMod.collectLeaves(state.root).length, 3);
+
+  // Close primary pane -> promotes surviving leaf to primaryPaneId
+  state = splitMod.closePane(state, "pane-1");
+  assert.equal(splitMod.collectLeaves(state.root).length, 2);
+  assert.notEqual(state.primaryPaneId, "pane-1");
+  assert.ok(splitMod.findLeaf(state.root, state.primaryPaneId));
+
+  // Apply 2x2 grid preset -> exactly 4 leaves
+  state = splitMod.applyLayoutPreset(state, "grid2x2");
+  assert.equal(splitMod.collectLeaves(state.root).length, 4);
+
+  // Round-trip sanitize
+  const roundTrip = splitMod.sanitizeWorkspaceState(JSON.parse(JSON.stringify(state)));
+  assert.equal(splitMod.collectLeaves(roundTrip.root).length, 4);
+  assert.equal(roundTrip.primaryPaneId, state.primaryPaneId);
+});
+
+test("sub-thread relation builder folds nested children and handoff chains safely", () => {
+  const rel = subthreadsMod.buildThreadRelations({
+    parents: {
+      c1: "root",
+      c2: "root",
+      gc1: "c1",
+      archivedChild: "root",
+    },
+    handoffs: {
+      root: { sourceThreadId: "old1", createdAtMs: 200 },
+      old1: { sourceThreadId: "old0", createdAtMs: 100 },
+    },
+    nodes: {
+      root: { title: "Main", status: "running", updatedAtMs: 300 },
+      c1: { title: "Child 1", status: "waiting", updatedAtMs: 250 },
+      c2: { title: "Child 2", status: "idle", updatedAtMs: 220 },
+      gc1: { title: "Grandchild", status: "running", updatedAtMs: 260 },
+      archivedChild: { title: "Old", archived: true, updatedAtMs: 100 },
+      old1: { title: "Prev 1", status: "idle", updatedAtMs: 180 },
+      old0: { title: "Prev 0", status: "idle", updatedAtMs: 120 },
+    },
+  });
+
+  const desc = rel.descendantsOf("root");
+  assert.deepEqual(desc, [
+    { id: "c1", depth: 1 },
+    { id: "gc1", depth: 2 },
+    { id: "c2", depth: 1 },
+  ]);
+  assert.deepEqual(rel.handoffPredecessorsByTarget.get("root"), ["old1", "old0"]);
+  assert.equal(rel.rootOf("gc1"), "root");
+});

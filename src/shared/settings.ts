@@ -1,0 +1,254 @@
+/**
+ * Persistent settings schema & sanitizer shared across `web` and `page` entries.
+ * Stored via CodexHost `api.storage` (`$CODEXHOST_DATA_DIR/host-extension-data/remu-studio/settings.json`).
+ * Keeps field names (`hostTagStyles`, `workspaceIcons`, `workspaceColors`, `threadIcons`,
+ * `threadDecorations`, `workingAvatarAnimation`) compatible with iCodexHost (iPad/iOS) so configs
+ * can be exported/imported directly between desktop and iPad.
+ */
+import {
+  CARD_BORDER_STYLES,
+  ICON_COLOR_MODES,
+  THEMES,
+  WORKING_ANIMATIONS,
+  isColorTagId,
+  sanitizeSticker,
+  type CardBorderStyleId,
+  type ColorTagId,
+  type IconColorMode,
+  type ThemeId,
+  type WorkingAnimationId,
+} from "./palette.js";
+import { isTaskIconPresetId, type CustomIconStyle } from "./icons.js";
+import { isHostTagIconId, type HostTagStyle } from "./host-tags.js";
+import { sanitizeTaskPacks, type TaskPack } from "./task-packs.js";
+
+export type { HostTagStyle, TaskPack };
+
+export interface ThreadDecoration {
+  backgroundColor?: ColorTagId;
+  borderColor?: ColorTagId;
+  borderStyle: CardBorderStyleId;
+  sticker?: string;
+}
+
+export interface RemuStudioSettings {
+  theme: ThemeId;
+  workingAnimation: WorkingAnimationId;
+  autoSuggestProjectIcons: boolean;
+  enableServerScroll: boolean;
+  enableSubthreadFolding: boolean;
+  openSubthreadsInFloatingWindow: boolean;
+  enableSquadBar: boolean;
+  enableTwoLevelTabs: boolean;
+  showStickersOnTabs: boolean;
+  compactSidebarCards: boolean;
+  enableEmbedPdf: boolean;
+  enableTextEditor: boolean;
+  dockQuotaOrbInFooter: boolean;
+  workspaceIcons: Record<string, CustomIconStyle>;
+  workspaceColors: Record<string, ColorTagId>;
+  threadIcons: Record<string, CustomIconStyle>;
+  threadDecorations: Record<string, ThreadDecoration>;
+  /** Matches iCodexHost `LocalDisplayCustomization.hostTagStyles` 1:1. */
+  hostTagStyles: Record<string, HostTagStyle>;
+  /** Custom project task-pack folders ("任务包") grouping conversations inside each project. */
+  taskPacks: TaskPack[];
+}
+
+export const DEFAULT_SETTINGS: RemuStudioSettings = {
+  theme: "editorial-studio",
+  workingAnimation: "orbitalSweep",
+  autoSuggestProjectIcons: true,
+  enableServerScroll: true,
+  enableSubthreadFolding: true,
+  openSubthreadsInFloatingWindow: true,
+  enableSquadBar: true,
+  enableTwoLevelTabs: true,
+  showStickersOnTabs: true,
+  compactSidebarCards: false,
+  enableEmbedPdf: true,
+  enableTextEditor: true,
+  dockQuotaOrbInFooter: true,
+  workspaceIcons: {},
+  workspaceColors: {},
+  threadIcons: {},
+  threadDecorations: {},
+  hostTagStyles: {},
+  taskPacks: [],
+};
+
+const VALID_THEMES = new Set<string>(THEMES.map((t) => t.id));
+const VALID_MODES = new Set<string>(ICON_COLOR_MODES.map((m) => m.id));
+const VALID_BORDERS = new Set<string>(CARD_BORDER_STYLES.map((b) => b.id));
+const VALID_ANIMS = new Set<string>(WORKING_ANIMATIONS.map((a) => a.id));
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function sanitizeCustomIcon(value: unknown): CustomIconStyle | undefined {
+  if (!isRecord(value)) return undefined;
+  if (!isTaskIconPresetId(value.preset) || !isColorTagId(value.color)) return undefined;
+  const colorMode: IconColorMode =
+    typeof value.colorMode === "string" && VALID_MODES.has(value.colorMode)
+      ? (value.colorMode as IconColorMode)
+      : "duotone";
+  const result: CustomIconStyle = {
+    preset: value.preset,
+    color: value.color,
+    colorMode,
+  };
+  if (isColorTagId(value.secondaryColor)) result.secondaryColor = value.secondaryColor;
+  if (value.source === "manual" || value.source === "smartLocal") result.source = value.source;
+  return result;
+}
+
+function sanitizeDecoration(value: unknown): ThreadDecoration | undefined {
+  if (!isRecord(value)) return undefined;
+  const borderStyle: CardBorderStyleId =
+    typeof value.borderStyle === "string" && VALID_BORDERS.has(value.borderStyle)
+      ? (value.borderStyle as CardBorderStyleId)
+      : "standard";
+  const backgroundColor = isColorTagId(value.backgroundColor) ? value.backgroundColor : undefined;
+  const borderColor = isColorTagId(value.borderColor) ? value.borderColor : undefined;
+  const sticker = sanitizeSticker(typeof value.sticker === "string" ? value.sticker : undefined);
+  if (!backgroundColor && !borderColor && borderStyle === "standard" && !sticker) {
+    return undefined;
+  }
+  const out: ThreadDecoration = { borderStyle };
+  if (backgroundColor) out.backgroundColor = backgroundColor;
+  if (borderColor) out.borderColor = borderColor;
+  if (sticker) out.sticker = sticker;
+  return out;
+}
+
+function sanitizeIconRecord(raw: unknown): Record<string, CustomIconStyle> {
+  if (!isRecord(raw)) return {};
+  const out: Record<string, CustomIconStyle> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k || k.length > 256) continue;
+    const clean = sanitizeCustomIcon(v);
+    if (clean) out[k] = clean;
+  }
+  return out;
+}
+
+function sanitizeColorRecord(raw: unknown): Record<string, ColorTagId> {
+  if (!isRecord(raw)) return {};
+  const out: Record<string, ColorTagId> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k || k.length > 256) continue;
+    if (isColorTagId(v)) out[k] = v;
+  }
+  return out;
+}
+
+function sanitizeDecorationRecord(raw: unknown): Record<string, ThreadDecoration> {
+  if (!isRecord(raw)) return {};
+  const out: Record<string, ThreadDecoration> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k || k.length > 256) continue;
+    const clean = sanitizeDecoration(v);
+    if (clean) out[k] = clean;
+  }
+  return out;
+}
+
+function sanitizeHostTagStyles(raw: unknown): Record<string, HostTagStyle> {
+  if (!isRecord(raw)) return {};
+  const out: Record<string, HostTagStyle> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k || k.length > 256 || !isRecord(v)) continue;
+    const customName =
+      typeof v.customName === "string" && v.customName.trim().length > 0
+        ? v.customName.trim().slice(0, 64)
+        : undefined;
+    const iconName = isHostTagIconId(v.iconName) ? v.iconName : undefined;
+    const color = isColorTagId(v.color) ? v.color : undefined;
+    if (customName || iconName || color) {
+      out[k] = {
+        ...(customName ? { customName } : {}),
+        ...(iconName ? { iconName } : {}),
+        ...(color ? { color } : {}),
+      };
+    }
+  }
+  return out;
+}
+
+export function normalizeSettings(raw: unknown): RemuStudioSettings {
+  if (!isRecord(raw)) return { ...DEFAULT_SETTINGS };
+  // Support both `remu-studio` settings and imported iCodexHost `LocalDisplayCustomization` snapshots!
+  const rawAnim = raw.workingAnimation ?? raw.workingAvatarAnimation;
+  const rawHosts = raw.hostTagStyles ?? raw.hostStyles;
+  return {
+    theme:
+      typeof raw.theme === "string" && VALID_THEMES.has(raw.theme)
+        ? (raw.theme as ThemeId)
+        : DEFAULT_SETTINGS.theme,
+    workingAnimation:
+      typeof rawAnim === "string" && VALID_ANIMS.has(rawAnim)
+        ? (rawAnim as WorkingAnimationId)
+        : DEFAULT_SETTINGS.workingAnimation,
+    autoSuggestProjectIcons:
+      typeof raw.autoSuggestProjectIcons === "boolean"
+        ? raw.autoSuggestProjectIcons
+        : DEFAULT_SETTINGS.autoSuggestProjectIcons,
+    enableServerScroll:
+      typeof raw.enableServerScroll === "boolean"
+        ? raw.enableServerScroll
+        : DEFAULT_SETTINGS.enableServerScroll,
+    enableSubthreadFolding:
+      typeof raw.enableSubthreadFolding === "boolean"
+        ? raw.enableSubthreadFolding
+        : DEFAULT_SETTINGS.enableSubthreadFolding,
+    openSubthreadsInFloatingWindow:
+      typeof raw.openSubthreadsInFloatingWindow === "boolean"
+        ? raw.openSubthreadsInFloatingWindow
+        : DEFAULT_SETTINGS.openSubthreadsInFloatingWindow,
+    enableSquadBar:
+      typeof raw.enableSquadBar === "boolean"
+        ? raw.enableSquadBar
+        : DEFAULT_SETTINGS.enableSquadBar,
+    enableTwoLevelTabs:
+      typeof raw.enableTwoLevelTabs === "boolean"
+        ? raw.enableTwoLevelTabs
+        : DEFAULT_SETTINGS.enableTwoLevelTabs,
+    showStickersOnTabs:
+      typeof raw.showStickersOnTabs === "boolean"
+        ? raw.showStickersOnTabs
+        : DEFAULT_SETTINGS.showStickersOnTabs,
+    compactSidebarCards:
+      typeof raw.compactSidebarCards === "boolean"
+        ? raw.compactSidebarCards
+        : DEFAULT_SETTINGS.compactSidebarCards,
+    enableEmbedPdf:
+      typeof raw.enableEmbedPdf === "boolean"
+        ? raw.enableEmbedPdf
+        : DEFAULT_SETTINGS.enableEmbedPdf,
+    enableTextEditor:
+      typeof raw.enableTextEditor === "boolean"
+        ? raw.enableTextEditor
+        : DEFAULT_SETTINGS.enableTextEditor,
+    dockQuotaOrbInFooter:
+      typeof raw.dockQuotaOrbInFooter === "boolean"
+        ? raw.dockQuotaOrbInFooter
+        : DEFAULT_SETTINGS.dockQuotaOrbInFooter,
+    workspaceIcons: sanitizeIconRecord(raw.workspaceIcons),
+    workspaceColors: sanitizeColorRecord(raw.workspaceColors),
+    threadIcons: sanitizeIconRecord(raw.threadIcons),
+    threadDecorations: sanitizeDecorationRecord(raw.threadDecorations),
+    hostTagStyles: sanitizeHostTagStyles(rawHosts),
+    taskPacks: sanitizeTaskPacks(raw.taskPacks),
+  };
+}
+
+export function serializeSettings(settings: RemuStudioSettings): Record<string, unknown> {
+  // Include `workingAvatarAnimation` alias on export so iCodexHost (iPad/iOS) reads it cleanly too.
+  return JSON.parse(
+    JSON.stringify({
+      ...settings,
+      workingAvatarAnimation: settings.workingAnimation,
+    }),
+  ) as Record<string, unknown>;
+}

@@ -1,0 +1,860 @@
+/**
+ * Main CodexHost Web extension entry (`web/index.mjs`) for reMU Studio UI.
+ * Supports both:
+ * 1) Normal main window mode: full iCodexHost themes, scrollable/customizable left server bar,
+ *    custom 48-icon project (rounded-rect) & conversation (circle) studio, standalone inline numeric
+ *    sub-thread folding + draggable floating sub-thread windows + Squad Bar,
+ *    and right-panel connected browser-style two-level tabs + VS Code multi-pane splits.
+ * 2) Chromeless secondary split-pane & floating-window iframe mode (`?cxRemuPane=<id>` or ANY nested iframe):
+ *    hard-guarded via `window.self !== window.top` so nested iframes can NEVER recursively spawn splits.
+ */
+import { detectLocale, tr, type StudioLocale } from "../shared/i18n.js";
+import { THEMES, WORKING_ANIMATIONS, type ThemeId } from "../shared/palette.js";
+import {
+  DEFAULT_SETTINGS,
+  normalizeSettings,
+  serializeSettings,
+  type RemuStudioSettings,
+} from "../shared/settings.js";
+import {
+  assignSessionToTaskPack,
+  createTaskPack,
+  deleteTaskPack,
+  findPackById,
+  removeSessionFromTaskPacks,
+  updateTaskPack,
+} from "../shared/task-packs.js";
+import { ServerScrollEnhancer } from "./server-scroll.js";
+import { IconDecorationManager } from "./icon-decorations.js";
+import { openProjectIconModal, openThreadStyleModal } from "./picker-modal.js";
+import { openHostTagModal } from "./host-picker-modal.js";
+import { openTaskPackModal } from "./task-pack-modal.js";
+import { FloatingSubthreadManager } from "./floating-window.js";
+import {
+  TaskPackManager,
+  collectProjectRenderedSessionIds,
+  findProjectNewSessionButton,
+  triggerNativeRename,
+} from "./task-packs.js";
+import { safeMark, safeUnmark, setExclusiveMark, toKebab, type DomBridge } from "./dom-marks.js";
+import {
+  SidebarIndex,
+  type SessionLiveStatus,
+  type ThreadTreeData,
+  type WebActiveSessionInfo,
+} from "./sidebar-index.js";
+import { SubthreadFoldManager } from "./subthreads.js";
+import { PANE_QUERY_PARAM, WorkspaceTabsController } from "./workspace-tabs.js";
+import { DocumentPreviewEnhancer } from "./document-enhancer.js";
+import { QuotaOrbDockManager } from "./quota-orb-dock.js";
+
+interface CodexHostWebApi {
+  readonly id: string;
+  readonly signal: AbortSignal;
+  dom: DomBridge;
+  session: {
+    getActive(): WebActiveSessionInfo | null;
+    onChange(listener: (session: WebActiveSessionInfo | null) => void): () => void;
+  };
+  threads?: {
+    watchTree(listener: (tree: ThreadTreeData) => void): () => void;
+  };
+  navigate?: {
+    openThread(threadId: string): Promise<void>;
+  };
+  harnesses?: {
+    describe(harnessId: string): { name: string; icon?: string } | undefined;
+  };
+  backend?: {
+    invoke(method: string, params?: unknown): Promise<unknown>;
+  };
+  storage: {
+    get(): Promise<Record<string, unknown>>;
+    set(values: Record<string, unknown>): Promise<Record<string, unknown>>;
+    onChange(listener: (values: Record<string, unknown>) => void): () => void;
+  };
+  track(disposer: () => void): void;
+}
+
+const PANE_SESSION_STORAGE_KEY = "remu-studio:pane-id";
+
+function detectPaneModeId(): string | null {
+  try {
+    const url = new URL(window.location.href);
+    const param = url.searchParams.get(PANE_QUERY_PARAM);
+    if (param) {
+      window.sessionStorage.setItem(PANE_SESSION_STORAGE_KEY, param);
+      return param;
+    }
+    if (window.self !== window.top) {
+      // Hard recursion guard: ANY iframe must never activate main-window split/iframe spawning!
+      return window.sessionStorage.getItem(PANE_SESSION_STORAGE_KEY) || "nested-guard";
+    }
+  } catch {
+    if (window.self !== window.top) return "nested-guard";
+  }
+  return null;
+}
+
+function isDarkThemeActive(): boolean {
+  return document.body?.hasAttribute("data-ds-dark-theme") ?? false;
+}
+
+const THEME_MARKS = THEMES.map((t) => `theme-${t.id}`);
+const ANIM_MARKS = WORKING_ANIMATIONS.map((a) => `anim-${toKebab(a.id)}`);
+
+function applyThemeMarks(dom: DomBridge, settings: RemuStudioSettings): void {
+  setExclusiveMark(dom, document.documentElement, `theme-${settings.theme}`, THEME_MARKS);
+  setExclusiveMark(dom, document.documentElement, `anim-${toKebab(settings.workingAnimation)}`, ANIM_MARKS);
+  if (settings.compactSidebarCards) {
+    safeMark(dom, document.documentElement, "compact");
+  } else {
+    safeUnmark(dom, document.documentElement, "compact");
+  }
+}
+
+function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => void {
+  const abort = new AbortController();
+  safeMark(api.dom, document.documentElement, "pane-mode");
+
+  let settings: RemuStudioSettings = { ...DEFAULT_SETTINGS };
+  applyThemeMarks(api.dom, settings);
+
+  const docEnhancer = new DocumentPreviewEnhancer({
+    dom: api.dom,
+    backend: api.backend,
+    getActiveCwd: () => api.session.getActive()?.cwd ?? undefined,
+  });
+  const quotaOrbDock = new QuotaOrbDockManager(api.dom);
+  let docTimer: number | null = null;
+  const syncDocPreview = (): void => {
+    docTimer = null;
+    if (abort.signal.aborted) return;
+    const curLocale = detectLocale();
+    docEnhancer.setConfig({
+      enableEmbedPdf: settings.enableEmbedPdf,
+      enableTextEditor: settings.enableTextEditor,
+      isDark: isDarkThemeActive(),
+      locale: curLocale,
+    });
+    docEnhancer.sync(document);
+    quotaOrbDock.setConfig(settings.dockQuotaOrbInFooter, curLocale);
+    quotaOrbDock.sync(document);
+  };
+  const scheduleDocSync = (): void => {
+    if (abort.signal.aborted || docTimer !== null) return;
+    docTimer = window.setTimeout(syncDocPreview, 80);
+  };
+
+  void api.storage
+    .get()
+    .then((raw) => {
+      if (abort.signal.aborted) return;
+      settings = normalizeSettings(raw);
+      applyThemeMarks(api.dom, settings);
+      scheduleDocSync();
+    })
+    .catch(() => undefined);
+
+  const stopStorage = api.storage.onChange((raw) => {
+    settings = normalizeSettings(raw);
+    applyThemeMarks(api.dom, settings);
+    scheduleDocSync();
+  });
+
+  const paneDocObserver = new MutationObserver((records) => {
+    for (const m of records) {
+      const target = m.target as Element;
+      if (
+        target instanceof HTMLElement &&
+        target.closest(".remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-quota-dock-mount")
+      ) {
+        continue;
+      }
+      if (m.type === "attributes" && m.attributeName?.startsWith("data-cx-ext-remu-studio-")) {
+        continue;
+      }
+      scheduleDocSync();
+      return;
+    }
+  });
+  paneDocObserver.observe(document.documentElement, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: [
+      "data-ds-dark-theme",
+      "data-phone",
+      "lang",
+      "data-textpreview-url",
+      "data-document-preview",
+      "data-textpreview-state",
+    ],
+  });
+  scheduleDocSync();
+
+  const post = (payload: Record<string, unknown>): void => {
+    try {
+      window.parent?.postMessage({ ...payload, paneId }, window.location.origin);
+    } catch {
+      // Ignore cross-origin errors.
+    }
+  };
+
+  window.addEventListener(
+    "message",
+    (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || data.paneId !== paneId) return;
+      if (
+        data.type === "remu:pane-navigate" &&
+        typeof data.sessionId === "string" &&
+        data.sessionId
+      ) {
+        void api.navigate?.openThread(data.sessionId).catch(() => undefined);
+      } else if (data.type === "remu:pane-theme") {
+        if (typeof data.theme === "string") {
+          setExclusiveMark(api.dom, document.documentElement, `theme-${data.theme}`, THEME_MARKS);
+        }
+        if (typeof data.isDark === "boolean") {
+          if (data.isDark) document.body?.setAttribute("data-ds-dark-theme", "");
+          else document.body?.removeAttribute("data-ds-dark-theme");
+          scheduleDocSync();
+        }
+      }
+    },
+    { signal: abort.signal },
+  );
+
+  const notifyFocus = (): void => post({ type: "remu:pane-focus" });
+  window.addEventListener("pointerdown", notifyFocus, { capture: true, signal: abort.signal });
+  window.addEventListener("focusin", notifyFocus, { capture: true, signal: abort.signal });
+
+  const stopSession = api.session.onChange((sess) => {
+    post({ type: "remu:pane-session", session: sess });
+  });
+
+  post({ type: "remu:pane-ready" });
+  const initial = api.session.getActive();
+  if (initial) post({ type: "remu:pane-session", session: initial });
+
+  const dispose = (): void => {
+    abort.abort();
+    if (docTimer !== null) window.clearTimeout(docTimer);
+    paneDocObserver.disconnect();
+    quotaOrbDock.dispose();
+    docEnhancer.dispose();
+    stopStorage();
+    stopSession();
+    for (const name of ["pane-mode", "compact", ...THEME_MARKS, ...ANIM_MARKS]) {
+      safeUnmark(api.dom, document.documentElement, name);
+    }
+  };
+
+  api.signal.addEventListener("abort", dispose, { once: true });
+  return dispose;
+}
+
+export function activate(api: CodexHostWebApi): () => void {
+  const paneModeId = detectPaneModeId();
+  if (paneModeId) {
+    return activateSecondaryPaneMode(api, paneModeId);
+  }
+
+  let disposed = false;
+  let settings: RemuStudioSettings = { ...DEFAULT_SETTINGS };
+  let locale: StudioLocale = detectLocale();
+  let isDark = isDarkThemeActive();
+  let refreshTimer: number | null = null;
+  let activeModalClose: (() => void) | null = null;
+
+  const index = new SidebarIndex();
+  const modalHost = api.dom.mount(document.body, "append");
+  if (modalHost) modalHost.container.className = "remu-modal-host";
+
+  const persistSettings = (updater: (current: RemuStudioSettings) => RemuStudioSettings): void => {
+    settings = updater(settings);
+    applyThemeMarks(api.dom, settings);
+    scheduleRefresh();
+    void api.storage
+      .set(serializeSettings(settings))
+      .catch((err) => console.error("[remu-studio] failed to persist settings:", err));
+  };
+
+  const openProjectPicker = (projectKey: string): void => {
+    if (!modalHost) return;
+    activeModalClose?.();
+    const project = index.projects.get(projectKey) ?? {
+      key: projectKey,
+      label: projectKey,
+      isRemote: false,
+      expanded: true,
+      sessionIds: [],
+    };
+    const sampleTitles = project.sessionIds
+      .slice(0, 5)
+      .map((id) => index.sessions.get(id)?.title || "")
+      .filter(Boolean);
+
+    activeModalClose = openProjectIconModal({
+      host: modalHost,
+      project,
+      sampleThreadTitles: sampleTitles,
+      settings,
+      isDark,
+      locale,
+      onSave: ({ icon, color }) => {
+        persistSettings((cur) => {
+          const workspaceIcons = { ...cur.workspaceIcons };
+          const workspaceColors = { ...cur.workspaceColors };
+          if (icon) workspaceIcons[projectKey] = icon;
+          else delete workspaceIcons[projectKey];
+          if (color) workspaceColors[projectKey] = color;
+          else delete workspaceColors[projectKey];
+          return { ...cur, workspaceIcons, workspaceColors };
+        });
+      },
+    });
+  };
+
+  const openThreadPicker = (sessionId: string): void => {
+    if (!modalHost) return;
+    activeModalClose?.();
+    const session = index.sessions.get(sessionId) ?? {
+      id: sessionId,
+      title: "",
+      projectKey: "__ungrouped__",
+      status: "" as const,
+      isRemote: false,
+    };
+    const projectLabel = index.getProjectForSession(sessionId)?.label;
+
+    activeModalClose = openThreadStyleModal({
+      host: modalHost,
+      session,
+      projectLabel,
+      settings,
+      isDark,
+      locale,
+      onSave: ({ icon, decoration, workingAnimation }) => {
+        persistSettings((cur) => {
+          const threadIcons = { ...cur.threadIcons };
+          const threadDecorations = { ...cur.threadDecorations };
+          if (icon) threadIcons[sessionId] = icon;
+          else delete threadIcons[sessionId];
+          if (decoration) threadDecorations[sessionId] = decoration;
+          else delete threadDecorations[sessionId];
+          return {
+            ...cur,
+            ...(workingAnimation ? { workingAnimation } : {}),
+            threadIcons,
+            threadDecorations,
+          };
+        });
+      },
+    });
+  };
+
+  const openHostPicker = (hostKey: string, defaultName: string): void => {
+    if (!modalHost) return;
+    activeModalClose?.();
+    activeModalClose = openHostTagModal({
+      host: modalHost,
+      hostKey,
+      defaultName,
+      existing: settings.hostTagStyles[hostKey],
+      isDark,
+      locale,
+      onSave: (nextStyle) => {
+        persistSettings((cur) => {
+          const hostTagStyles = { ...cur.hostTagStyles };
+          if (nextStyle) hostTagStyles[hostKey] = nextStyle;
+          else delete hostTagStyles[hostKey];
+          return { ...cur, hostTagStyles };
+        });
+      },
+    });
+  };
+
+  const captureSessionMeta = (sessionId?: string) => {
+    if (!sessionId) return undefined;
+    const s = index.sessions.get(sessionId);
+    const n = index.tree.nodes[sessionId];
+    const title = s?.title || n?.title;
+    const harnessId = s?.harnessId || n?.harnessId;
+    return title || harnessId ? { ...(title ? { title } : {}), ...(harnessId ? { harnessId } : {}) } : undefined;
+  };
+
+  const openCreateTaskPackModal = (projectKey: string, initialSessionId?: string): void => {
+    if (!modalHost) return;
+    activeModalClose?.();
+    const projectLabel = index.projects.get(projectKey)?.label || projectKey;
+    const seedMeta = captureSessionMeta(initialSessionId);
+    const seedTitle = seedMeta?.title;
+    activeModalClose = openTaskPackModal({
+      host: modalHost,
+      projectLabel,
+      seedSessionTitle: seedTitle,
+      isDark,
+      locale,
+      onSave: (result) => {
+        persistSettings((cur) => ({
+          ...cur,
+          taskPacks: createTaskPack(cur.taskPacks, {
+            projectKey,
+            name: result.name,
+            icon: result.icon,
+            color: result.color,
+            borderStyle: result.borderStyle,
+            initialSessionId,
+            initialSessionMeta: seedMeta,
+          }).packs,
+        }));
+      },
+    });
+  };
+
+  const openEditTaskPackModal = (packId: string): void => {
+    if (!modalHost) return;
+    const existing = findPackById(settings.taskPacks, packId);
+    if (!existing) return;
+    activeModalClose?.();
+    const projectLabel = index.projects.get(existing.projectKey)?.label || existing.projectKey;
+    activeModalClose = openTaskPackModal({
+      host: modalHost,
+      projectLabel,
+      existing,
+      isDark,
+      locale,
+      onSave: (result) => {
+        persistSettings((cur) => ({
+          ...cur,
+          taskPacks: updateTaskPack(cur.taskPacks, packId, {
+            name: result.name,
+            icon: result.icon ?? null,
+            color: result.color ?? null,
+            borderStyle: result.borderStyle ?? null,
+          }),
+        }));
+      },
+      onDelete: () => {
+        persistSettings((cur) => ({
+          ...cur,
+          taskPacks: deleteTaskPack(cur.taskPacks, packId),
+        }));
+      },
+    });
+  };
+
+  const buildFloatingMeta = (sessionId: string) => {
+    const sess = index.sessions.get(sessionId);
+    const node = index.tree.nodes[sessionId];
+    const harnessId = sess?.harnessId || node?.harnessId;
+    const hInfo = harnessId ? api.harnesses?.describe(harnessId) : undefined;
+    const status: SessionLiveStatus =
+      sess?.status ||
+      (node?.status === "waiting" ? "waiting" : node?.status === "running" ? "running" : "");
+    return {
+      sessionId,
+      title: sess?.title || node?.title || sessionId.slice(0, 8),
+      status,
+      customIcon: settings.threadIcons[sessionId],
+      harnessIconUrl: hInfo?.icon,
+    };
+  };
+
+  let workspaceTabs!: WorkspaceTabsController;
+
+  const floatingWindows = new FloatingSubthreadManager(api.dom, {
+    onOpenInMain: (sessionId) => {
+      void api.navigate?.openThread(sessionId).catch(() => undefined);
+    },
+    onSplitRight: (sessionId) => {
+      workspaceTabs.openThreadInSplitRight(sessionId);
+    },
+  });
+
+  const openThreadFloating = (
+    sessionId: string,
+    opts?: { pinned?: boolean; isSubthread?: boolean },
+  ): void => {
+    floatingWindows.syncContext(settings.theme, isDark, locale);
+    floatingWindows.open({
+      ...buildFloatingMeta(sessionId),
+      isSubthread: opts?.isSubthread,
+      pinned: opts?.pinned,
+    });
+  };
+
+  /**
+   * Clicking a sub-thread: if it has already been promoted/opened in ANY workspace Tab,
+   * jump straight to that Tab instead of opening a floating window!
+   */
+  const openSubthreadSmart = (sessionId: string): void => {
+    if (workspaceTabs.focusThreadIfOpen(sessionId)) {
+      return;
+    }
+    openThreadFloating(sessionId, { pinned: false, isSubthread: true });
+  };
+
+  // Pending "New Chat in Task Pack" tracker: automatically files the next newly created
+  // conversation in `projectKey` into `packId` (works for both immediate and lazy-draft sessions).
+  let pendingNewPack: {
+    projectKey: string;
+    packId: string;
+    packName: string;
+    knownIds: Set<string>;
+    createdAt: number;
+  } | null = null;
+  let pendingNewPackPillEl: HTMLElement | null = null;
+
+  const clearPendingNewPack = (): void => {
+    pendingNewPack = null;
+    pendingNewPackPillEl?.remove();
+    pendingNewPackPillEl = null;
+  };
+
+  const renderPendingNewPackPill = (): void => {
+    pendingNewPackPillEl?.remove();
+    pendingNewPackPillEl = null;
+    if (!pendingNewPack || !modalHost) return;
+    const pill = document.createElement("div");
+    pill.className = "remu-new-in-pack-pill";
+    pill.dataset.remuNewInPackId = pendingNewPack.packId;
+    const txt = document.createElement("span");
+    txt.textContent = tr(locale, "taskPackNewChatArmed", { name: pendingNewPack.packName });
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "remu-new-in-pack-close";
+    closeBtn.title = tr(locale, "cancel");
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => clearPendingNewPack());
+    pill.append(txt, closeBtn);
+    modalHost.container.append(pill);
+    pendingNewPackPillEl = pill;
+  };
+
+  const startNewChatInPack = (projectKey: string, packId: string): void => {
+    const pack = findPackById(settings.taskPacks, packId);
+    if (!pack) return;
+    if (pack.collapsed) {
+      persistSettings((cur) => ({
+        ...cur,
+        taskPacks: updateTaskPack(cur.taskPacks, packId, { collapsed: false }),
+      }));
+    }
+    const knownIds = new Set<string>([
+      ...collectProjectRenderedSessionIds(document, projectKey),
+      ...(index.projects.get(projectKey)?.sessionIds ?? []),
+      ...pack.sessionIds,
+    ]);
+    pendingNewPack = {
+      projectKey,
+      packId,
+      packName: pack.name,
+      knownIds,
+      createdAt: Date.now(),
+    };
+    renderPendingNewPackPill();
+
+    const newBtn = findProjectNewSessionButton(document, projectKey);
+    if (newBtn) {
+      newBtn.click();
+    }
+  };
+
+  const checkPendingNewPackSession = (activeSession: WebActiveSessionInfo | null): void => {
+    if (!pendingNewPack) return;
+    if (
+      Date.now() - pendingNewPack.createdAt > 10 * 60 * 1000 ||
+      !findPackById(settings.taskPacks, pendingNewPack.packId)
+    ) {
+      clearPendingNewPack();
+      return;
+    }
+
+    const { projectKey, packId, knownIds } = pendingNewPack;
+
+    // 1. Check active session transitioning from blank/absent to a brand-new real session in this project.
+    if (activeSession && !activeSession.isBlank && activeSession.id && !knownIds.has(activeSession.id)) {
+      const indexedProj = index.sessions.get(activeSession.id)?.projectKey;
+      const wsId = activeSession.workspaceId;
+      const matchesProject =
+        indexedProj === projectKey ||
+        Boolean(wsId && (wsId === projectKey || projectKey.endsWith(`:${wsId}`)));
+      if (matchesProject) {
+        const meta = captureSessionMeta(activeSession.id) ?? {
+          ...(activeSession.title ? { title: activeSession.title } : {}),
+        };
+        clearPendingNewPack();
+        persistSettings((cur) => ({
+          ...cur,
+          taskPacks: assignSessionToTaskPack(cur.taskPacks, projectKey, activeSession.id, packId, meta),
+        }));
+        return;
+      }
+    }
+
+    // 2. Also detect any brand-new top-level conversation row rendered into this project's `groupSessions`.
+    const currentDomIds = collectProjectRenderedSessionIds(document, projectKey);
+    for (const sid of currentDomIds) {
+      if (!knownIds.has(sid)) {
+        const meta = captureSessionMeta(sid);
+        clearPendingNewPack();
+        persistSettings((cur) => ({
+          ...cur,
+          taskPacks: assignSessionToTaskPack(cur.taskPacks, projectKey, sid, packId, meta),
+        }));
+        return;
+      }
+    }
+  };
+
+  const serverScroll = new ServerScrollEnhancer(api.dom, openHostPicker);
+  const decorations = new IconDecorationManager(api.dom, {
+    onCustomizeProject: openProjectPicker,
+    onCustomizeThread: openThreadPicker,
+  });
+  const subthreads = new SubthreadFoldManager(api.dom, openSubthreadSmart);
+  const taskPacks = new TaskPackManager(api.dom, {
+    describeHarness: (id) => api.harnesses?.describe(id),
+    onCreatePack: (projectKey, initialSessionId) =>
+      openCreateTaskPackModal(projectKey, initialSessionId),
+    onNewChatInPack: (projectKey, packId) => startNewChatInPack(projectKey, packId),
+    onCustomizePack: (packId) => openEditTaskPackModal(packId),
+    onRenamePack: (packId, nextName) => {
+      persistSettings((cur) => ({
+        ...cur,
+        taskPacks: updateTaskPack(cur.taskPacks, packId, { name: nextName }),
+      }));
+    },
+    onTogglePackCollapsed: (packId, collapsed) => {
+      persistSettings((cur) => ({
+        ...cur,
+        taskPacks: updateTaskPack(cur.taskPacks, packId, { collapsed }),
+      }));
+    },
+    onDeletePack: (packId) => {
+      persistSettings((cur) => ({
+        ...cur,
+        taskPacks: deleteTaskPack(cur.taskPacks, packId),
+      }));
+    },
+    onAssignSessionToPack: (projectKey, sessionId, packId) => {
+      const meta = captureSessionMeta(sessionId);
+      persistSettings((cur) => ({
+        ...cur,
+        taskPacks: assignSessionToTaskPack(cur.taskPacks, projectKey, sessionId, packId, meta),
+      }));
+    },
+    onRemoveSessionFromPack: (projectKey, sessionId) => {
+      persistSettings((cur) => ({
+        ...cur,
+        taskPacks: removeSessionFromTaskPacks(cur.taskPacks, projectKey, sessionId),
+      }));
+    },
+    onOpenSession: (sessionId) => {
+      if (workspaceTabs.focusThreadIfOpen(sessionId)) return;
+      void api.navigate?.openThread(sessionId).catch(() => undefined);
+    },
+    onOpenFloating: openThreadFloating,
+    onSplitRight: (sessionId) => workspaceTabs.openThreadInSplitRight(sessionId),
+    onCustomizeThread: openThreadPicker,
+    onRequestRefresh: () => scheduleRefresh(),
+  });
+  const docEnhancer = new DocumentPreviewEnhancer({
+    dom: api.dom,
+    backend: api.backend,
+    getActiveCwd: () => api.session.getActive()?.cwd ?? undefined,
+  });
+  const quotaOrbDock = new QuotaOrbDockManager(api.dom);
+
+  workspaceTabs = new WorkspaceTabsController(api.dom, {
+    resolveProjectIcon: (projectKey) => decorations.resolveProjectIcon(projectKey, settings, index),
+    describeHarness: (id) => api.harnesses?.describe(id),
+    openNativeThread: (threadId) => {
+      void api.navigate?.openThread(threadId).catch(() => undefined);
+    },
+    openSubthreadFloating: openSubthreadSmart,
+    openThreadFloating,
+    onCreateTaskPack: (projectKey) => openCreateTaskPackModal(projectKey),
+    onNewChatInProject: (projectKey) => {
+      const btn = findProjectNewSessionButton(document, projectKey);
+      if (btn) btn.click();
+    },
+    onRenameProject: (projectKey) => {
+      triggerNativeRename(document, "project", projectKey);
+    },
+    onRenameThread: (sessionId) => {
+      triggerNativeRename(document, "session", sessionId, {
+        ensureActiveSession: () => {
+          void api.navigate?.openThread(sessionId).catch(() => undefined);
+        },
+      });
+    },
+    onCustomizeProject: openProjectPicker,
+    onCustomizeThread: openThreadPicker,
+    onChangeTheme: (theme: ThemeId) => {
+      persistSettings((cur) => ({ ...cur, theme }));
+    },
+  });
+
+  const runRefresh = (): void => {
+    refreshTimer = null;
+    if (disposed) return;
+
+    locale = detectLocale();
+    isDark = isDarkThemeActive();
+    applyThemeMarks(api.dom, settings);
+
+    const activeSession = api.session.getActive();
+    index.scan(document, activeSession);
+    checkPendingNewPackSession(activeSession);
+
+    serverScroll.setConfig(settings.enableServerScroll, locale, settings.hostTagStyles, isDark);
+    serverScroll.sync(document);
+
+    decorations.sync(document, settings, index, isDark, locale);
+
+    subthreads.setConfig(settings.enableSubthreadFolding, settings.openSubthreadsInFloatingWindow);
+    subthreads.sync(document, index, activeSession?.id, locale, scheduleRefresh);
+
+    taskPacks.sync(document, settings, index, activeSession?.id, isDark, locale);
+
+    floatingWindows.syncContext(settings.theme, isDark, locale);
+
+    workspaceTabs.sync({
+      doc: document,
+      settings,
+      index,
+      activeSession,
+      isDark,
+      locale,
+    });
+
+    docEnhancer.setConfig({
+      enableEmbedPdf: settings.enableEmbedPdf,
+      enableTextEditor: settings.enableTextEditor,
+      isDark,
+      locale,
+    });
+    docEnhancer.sync(document);
+
+    quotaOrbDock.setConfig(settings.dockQuotaOrbInFooter, locale);
+    quotaOrbDock.sync(document);
+  };
+
+  const scheduleRefresh = (): void => {
+    if (disposed || refreshTimer !== null) return;
+    refreshTimer = window.setTimeout(runRefresh, 60);
+  };
+
+  // Load persisted settings from shared Host storage.
+  void api.storage
+    .get()
+    .then((raw) => {
+      if (disposed) return;
+      settings = normalizeSettings(raw);
+      runRefresh();
+    })
+    .catch(() => {
+      if (!disposed) runRefresh();
+    });
+
+  const stopStorage = api.storage.onChange((raw) => {
+    settings = normalizeSettings(raw);
+    scheduleRefresh();
+  });
+
+  const stopSession = api.session.onChange((next) => {
+    checkPendingNewPackSession(next);
+    scheduleRefresh();
+  });
+
+  const stopTree = api.threads?.watchTree((tree) => {
+    index.updateTree(tree);
+    scheduleRefresh();
+  });
+
+  // Watch DOM changes in sidebar, theme attributes, live status dots, and panel transitions.
+  const OWN_CONTAINERS =
+    ".remu-single-chrome, .remu-iframe-layer, .remu-split-shell, .remu-overlay-root, .remu-modal-host, .remu-float-layer, .remu-subcount-mount, .remu-work-ring-mount, .remu-icon-slot-mount, .remu-sticker-mount, .remu-customize-trigger-mount, .remu-host-tab-icon, .remu-host-tab-alias, .remu-host-meta-chip, .remu-server-scroll-slot, .remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-pack-list, .remu-native-menu-ext, .remu-new-in-pack-pill, .remu-quota-dock-mount";
+
+  const domObserver = new MutationObserver((records) => {
+    for (const m of records) {
+      const target = m.target as Element;
+      if (target instanceof HTMLElement && target.closest(OWN_CONTAINERS) !== null) {
+        continue;
+      }
+      if (m.type === "attributes" && m.attributeName?.startsWith("data-cx-ext-remu-studio-")) {
+        continue;
+      }
+      if (m.type === "childList") {
+        // Ignore pure extension mount insertions/removals inside foreign parents.
+        const touched = [...m.addedNodes, ...m.removedNodes];
+        if (
+          touched.length > 0 &&
+          touched.every(
+            (n) => n instanceof HTMLElement && n.hasAttribute("data-cx-web-ext-mount"),
+          )
+        ) {
+          continue;
+        }
+      }
+      scheduleRefresh();
+      return;
+    }
+  });
+  domObserver.observe(document.documentElement, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: [
+      "data-ds-dark-theme",
+      "data-phone",
+      "lang",
+      "aria-expanded",
+      "aria-selected",
+      "data-state",
+      "data-session-status",
+      "data-textpreview-url",
+      "data-document-preview",
+      "data-textpreview-state",
+    ],
+  });
+
+  const periodicTimer = window.setInterval(scheduleRefresh, 2000);
+
+  applyThemeMarks(api.dom, settings);
+  scheduleRefresh();
+
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+    window.clearInterval(periodicTimer);
+    domObserver.disconnect();
+    stopStorage();
+    stopSession();
+    stopTree?.();
+    clearPendingNewPack();
+    activeModalClose?.();
+    quotaOrbDock.dispose();
+    docEnhancer.dispose();
+    taskPacks.dispose();
+    floatingWindows.dispose();
+    serverScroll.detach();
+    decorations.dispose();
+    subthreads.dispose();
+    workspaceTabs.dispose();
+    index.dispose();
+    modalHost?.dispose();
+    for (const name of ["compact", "dragging-any", ...THEME_MARKS, ...ANIM_MARKS]) {
+      safeUnmark(api.dom, document.documentElement, name);
+    }
+  };
+
+  api.signal.addEventListener("abort", dispose, { once: true });
+  return dispose;
+}

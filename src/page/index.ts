@@ -1,0 +1,564 @@
+/**
+ * Cross-platform reMU Studio management page (`page/index.mjs`).
+ * Runs identically in CodexHost Web and Codex Desktop Settings using standard `--cx-page-*` CSS variables.
+ * Includes full theme & animation galleries, module toggles, Connected Host Tag editor (1:1 iPad parity),
+ * and iCodexHost-compatible JSON Export / Import.
+ */
+import { createIconTileElement } from "../shared/icons.js";
+import {
+  HOST_TAG_ICONS,
+  createHostIconSvg,
+  defaultHostIconForKey,
+  type HostTagIconId,
+  type HostTagStyle,
+} from "../shared/host-tags.js";
+import { detectLocale, tr, type StudioLocale } from "../shared/i18n.js";
+import { COLOR_TAGS, THEMES, WORKING_ANIMATIONS, getColorMeta, type ColorTagId } from "../shared/palette.js";
+import {
+  DEFAULT_SETTINGS,
+  normalizeSettings,
+  serializeSettings,
+  type RemuStudioSettings,
+} from "../shared/settings.js";
+import { loadDiscoveredHosts } from "../web/server-scroll.js";
+
+interface HostExtensionPageApi {
+  readonly id: string;
+  readonly hostTarget: "desktop" | "web";
+  readonly locale: string;
+  onLocaleChange(cb: (locale: string) => void): () => void;
+  readonly colorScheme: "light" | "dark";
+  onColorSchemeChange(cb: (scheme: "light" | "dark") => void): () => void;
+  readonly signal: AbortSignal;
+  storage: {
+    get(): Promise<Record<string, unknown>>;
+    set(values: Record<string, unknown>): Promise<Record<string, unknown>>;
+    onChange(cb: (values: Record<string, unknown>) => void): () => void;
+  };
+}
+
+export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promise<() => void> {
+  let settings: RemuStudioSettings = normalizeSettings(await api.storage.get().catch(() => ({})));
+  let locale: StudioLocale = detectLocale(api.locale);
+  let isDark = api.colorScheme === "dark";
+  let statusMessage = "";
+  let statusTimer: number | null = null;
+  let editingHostKey: string | null = null;
+
+  const flashStatus = (msg: string): void => {
+    statusMessage = msg;
+    if (statusTimer !== null) window.clearTimeout(statusTimer);
+    render();
+    statusTimer = window.setTimeout(() => {
+      statusMessage = "";
+      statusTimer = null;
+      render();
+    }, 2200);
+  };
+
+  const update = (mutator: (cur: RemuStudioSettings) => RemuStudioSettings): void => {
+    settings = mutator(settings);
+    render();
+    void api.storage
+      .set(serializeSettings(settings))
+      .then(() => flashStatus(tr(locale, "savedToast")))
+      .catch((err) => flashStatus(String(err)));
+  };
+
+  const render = (): void => {
+    root.replaceChildren();
+
+    const shell = document.createElement("div");
+    shell.className = "rmp-shell";
+
+    // Header
+    const head = document.createElement("header");
+    head.className = "rmp-header";
+    const headText = document.createElement("div");
+    const h1 = document.createElement("h1");
+    h1.textContent = tr(locale, "studioTitle");
+    const sub = document.createElement("p");
+    sub.textContent = tr(locale, "studioSubtitle");
+    headText.append(h1, sub);
+
+    const headRight = document.createElement("div");
+    headRight.className = "rmp-header-actions";
+    if (statusMessage) {
+      const toast = document.createElement("span");
+      toast.className = "rmp-toast";
+      toast.textContent = statusMessage;
+      headRight.append(toast);
+    }
+    const exportBtn = document.createElement("button");
+    exportBtn.type = "button";
+    exportBtn.className = "rmp-btn";
+    exportBtn.textContent = tr(locale, "exportConfig");
+    exportBtn.addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(serializeSettings(settings), null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "remu-studio-config.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.className = "rmp-btn";
+    importBtn.textContent = tr(locale, "importConfig");
+    importBtn.addEventListener("click", () => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "application/json,.json";
+      input.addEventListener("change", async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        try {
+          const parsed = JSON.parse(await file.text());
+          update(() => normalizeSettings(parsed));
+        } catch (err) {
+          flashStatus(String(err));
+        }
+      });
+      input.click();
+    });
+
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "rmp-btn rmp-btn-danger";
+    resetBtn.textContent = tr(locale, "resetAll");
+    resetBtn.addEventListener("click", () => {
+      editingHostKey = null;
+      update(() => ({ ...DEFAULT_SETTINGS }));
+    });
+
+    headRight.append(exportBtn, importBtn, resetBtn);
+    head.append(headText, headRight);
+    shell.append(head);
+
+    // 1. Visual Theme Gallery
+    const themeSec = makeSection(tr(locale, "themeLabel"));
+    const themeGrid = document.createElement("div");
+    themeGrid.className = "rmp-theme-grid";
+    for (const theme of THEMES) {
+      const pal = isDark ? theme.previewDark : theme.previewLight;
+      const active = settings.theme === theme.id;
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `rmp-theme-card ${active ? "is-active" : ""}`;
+      card.innerHTML =
+        `<div class="rmp-theme-mockup" style="background:${pal.bg};border-color:${pal.border}">` +
+        `<div class="rmp-mock-sidebar" style="background:${pal.sidebar};border-color:${pal.border}">` +
+        `<span class="rmp-mock-bar" style="background:${pal.accent}"></span>` +
+        `<span class="rmp-mock-line" style="background:${pal.ink}"></span>` +
+        `<span class="rmp-mock-line short" style="background:${pal.ink}"></span>` +
+        `</div>` +
+        `<div class="rmp-mock-main">` +
+        `<div class="rmp-mock-tabs" style="border-color:${pal.border}"><span style="background:${pal.accent}"></span><span style="background:${pal.border}"></span></div>` +
+        `<div class="rmp-mock-card" style="background:${pal.card};border-color:${pal.border}">` +
+        `<span class="rmp-mock-pill" style="background:${pal.accent}"></span>` +
+        `<span class="rmp-mock-line" style="background:${pal.ink}"></span>` +
+        `</div>` +
+        `</div></div>` +
+        `<div class="rmp-theme-meta"><strong></strong><span></span></div>`;
+      const strong = card.querySelector("strong");
+      const span = card.querySelector(".rmp-theme-meta span");
+      if (strong) strong.textContent = theme.name[locale];
+      if (span) span.textContent = theme.subtitle[locale];
+      card.addEventListener("click", () => update((cur) => ({ ...cur, theme: theme.id })));
+      themeGrid.append(card);
+    }
+    themeSec.append(themeGrid);
+    shell.append(themeSec);
+
+    // 2. Working Avatar Animation Gallery
+    const animSec = makeSection(tr(locale, "animationLabel"));
+    const animGrid = document.createElement("div");
+    animGrid.className = "rmp-anim-grid";
+    for (const anim of WORKING_ANIMATIONS) {
+      const active = settings.workingAnimation === anim.id;
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `rmp-anim-card ${active ? "is-active" : ""}`;
+      const badge = document.createElement("span");
+      badge.className = "rmp-anim-badge";
+      badge.dataset.anim = anim.id;
+      badge.textContent = "AI";
+      const meta = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "rmp-anim-title";
+      title.textContent = anim.name[locale];
+      const desc = document.createElement("div");
+      desc.className = "rmp-anim-sub";
+      desc.textContent = anim.subtitle[locale];
+      meta.append(title, desc);
+      card.append(badge, meta);
+      card.addEventListener("click", () =>
+        update((cur) => ({ ...cur, workingAnimation: anim.id })),
+      );
+      animGrid.append(card);
+    }
+    animSec.append(animGrid);
+    shell.append(animSec);
+
+    // 3. Connected Hosts Customization (iPad iCodexHost parity)
+    const hostSec = makeSection(tr(locale, "customizedHosts"));
+    const discovered = loadDiscoveredHosts();
+    const hostMap = new Map<string, string>();
+    hostMap.set("local", locale === "zh-CN" ? "本地" : "Local");
+    for (const h of discovered) hostMap.set(h.key, h.defaultName);
+    for (const k of Object.keys(settings.hostTagStyles)) {
+      if (!hostMap.has(k)) hostMap.set(k, k);
+    }
+
+    const hostList = document.createElement("div");
+    hostList.className = "rmp-inv-list";
+    for (const [hostKey, defaultName] of hostMap) {
+      const st = settings.hostTagStyles[hostKey];
+      const iconId: HostTagIconId = st?.iconName ?? defaultHostIconForKey(hostKey);
+      const colorMeta = st?.color ? getColorMeta(st.color) : undefined;
+
+      const wrap = document.createElement("div");
+      wrap.className = "rmp-host-card";
+
+      const row = document.createElement("div");
+      row.className = "rmp-inv-row";
+
+      const badge = document.createElement("span");
+      badge.className = "rmp-host-badge";
+      if (colorMeta) {
+        badge.style.background = isDark ? colorMeta.darkTint : colorMeta.lightTint;
+        badge.style.color = colorMeta.swatch;
+        badge.style.borderColor = colorMeta.swatch;
+      }
+      badge.append(createHostIconSvg(iconId, 15));
+
+      const info = document.createElement("div");
+      info.className = "rmp-inv-info";
+      const k = document.createElement("div");
+      k.className = "rmp-inv-key";
+      k.textContent = st?.customName ? `${st.customName} (${defaultName})` : defaultName;
+      info.append(k);
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "rmp-btn";
+      editBtn.textContent = editingHostKey === hostKey ? tr(locale, "cancel") : tr(locale, "editItem");
+      editBtn.addEventListener("click", () => {
+        editingHostKey = editingHostKey === hostKey ? null : hostKey;
+        render();
+      });
+
+      row.append(badge, info, editBtn);
+      if (st) {
+        const clr = document.createElement("button");
+        clr.type = "button";
+        clr.className = "rmp-btn";
+        clr.textContent = tr(locale, "clearItem");
+        clr.addEventListener("click", () => {
+          update((cur) => {
+            const hostTagStyles = { ...cur.hostTagStyles };
+            delete hostTagStyles[hostKey];
+            return { ...cur, hostTagStyles };
+          });
+        });
+        row.append(clr);
+      }
+      wrap.append(row);
+
+      if (editingHostKey === hostKey) {
+        wrap.append(renderInlineHostEditor(hostKey, defaultName, st, locale, isDark, (next) => {
+          editingHostKey = null;
+          update((cur) => {
+            const hostTagStyles = { ...cur.hostTagStyles };
+            if (next) hostTagStyles[hostKey] = next;
+            else delete hostTagStyles[hostKey];
+            return { ...cur, hostTagStyles };
+          });
+        }));
+      }
+
+      hostList.append(wrap);
+    }
+    hostSec.append(hostList);
+    shell.append(hostSec);
+
+    // 4. Workspace Module Toggles
+    const toggleSec = makeSection(tr(locale, "featureToggles"));
+    const toggleList = document.createElement("div");
+    toggleList.className = "rmp-toggle-list";
+    const toggles: ReadonlyArray<{
+      key:
+        | "autoSuggestProjectIcons"
+        | "enableServerScroll"
+        | "enableSubthreadFolding"
+        | "openSubthreadsInFloatingWindow"
+        | "enableSquadBar"
+        | "enableTwoLevelTabs"
+        | "showStickersOnTabs"
+        | "compactSidebarCards"
+        | "enableEmbedPdf"
+        | "enableTextEditor"
+        | "dockQuotaOrbInFooter";
+      label: string;
+      desc?: string;
+    }> = [
+      { key: "autoSuggestProjectIcons", label: tr(locale, "toggleAutoIcons"), desc: tr(locale, "toggleAutoIconsDesc") },
+      { key: "enableServerScroll", label: tr(locale, "toggleServerScroll"), desc: tr(locale, "toggleServerScrollDesc") },
+      { key: "enableSubthreadFolding", label: tr(locale, "toggleSubthreadFold"), desc: tr(locale, "toggleSubthreadFoldDesc") },
+      { key: "openSubthreadsInFloatingWindow", label: tr(locale, "toggleFloatingSubthreads"), desc: tr(locale, "toggleFloatingSubthreadsDesc") },
+      { key: "enableSquadBar", label: tr(locale, "toggleSquadBar"), desc: tr(locale, "toggleSquadBarDesc") },
+      { key: "enableTwoLevelTabs", label: tr(locale, "toggleTwoLevelTabs"), desc: tr(locale, "toggleTwoLevelTabsDesc") },
+      { key: "enableEmbedPdf", label: tr(locale, "toggleEmbedPdf"), desc: tr(locale, "toggleEmbedPdfDesc") },
+      { key: "enableTextEditor", label: tr(locale, "toggleTextEditor"), desc: tr(locale, "toggleTextEditorDesc") },
+      { key: "dockQuotaOrbInFooter", label: tr(locale, "toggleDockQuotaOrb"), desc: tr(locale, "toggleDockQuotaOrbDesc") },
+      { key: "showStickersOnTabs", label: tr(locale, "toggleStickersOnTabs") },
+      { key: "compactSidebarCards", label: tr(locale, "toggleCompactCards") },
+    ];
+
+    for (const item of toggles) {
+      const row = document.createElement("label");
+      row.className = "rmp-toggle-row";
+      const info = document.createElement("div");
+      const lbl = document.createElement("div");
+      lbl.className = "rmp-toggle-label";
+      lbl.textContent = item.label;
+      info.append(lbl);
+      if (item.desc) {
+        const d = document.createElement("div");
+        d.className = "rmp-toggle-desc";
+        d.textContent = item.desc;
+        info.append(d);
+      }
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.className = "rmp-switch";
+      input.checked = settings[item.key];
+      input.addEventListener("change", () => {
+        update((cur) => ({ ...cur, [item.key]: input.checked }));
+      });
+      row.append(info, input);
+      toggleList.append(row);
+    }
+    toggleSec.append(toggleList);
+    shell.append(toggleSec);
+
+    // 5. Customized Projects & Conversations Inventory
+    const invSec = makeSection(tr(locale, "customizedItems"));
+    const projEntries = Object.entries(settings.workspaceIcons);
+    const threadIds = new Set([
+      ...Object.keys(settings.threadIcons),
+      ...Object.keys(settings.threadDecorations),
+    ]);
+
+    if (projEntries.length === 0 && threadIds.size === 0) {
+      const empty = document.createElement("p");
+      empty.className = "rmp-empty";
+      empty.textContent = tr(locale, "noCustomItems");
+      invSec.append(empty);
+    } else {
+      const list = document.createElement("div");
+      list.className = "rmp-inv-list";
+
+      for (const [key, icon] of projEntries) {
+        const row = document.createElement("div");
+        row.className = "rmp-inv-row";
+        row.append(createIconTileElement(icon, { size: 26, shape: "squircle", isDark }));
+        const info = document.createElement("div");
+        info.className = "rmp-inv-info";
+        const k = document.createElement("div");
+        k.className = "rmp-inv-key";
+        k.textContent = `${tr(locale, "customizedProjects")} · ${key}`;
+        info.append(k);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "rmp-btn";
+        btn.textContent = tr(locale, "clearItem");
+        btn.addEventListener("click", () => {
+          update((cur) => {
+            const workspaceIcons = { ...cur.workspaceIcons };
+            const workspaceColors = { ...cur.workspaceColors };
+            delete workspaceIcons[key];
+            delete workspaceColors[key];
+            return { ...cur, workspaceIcons, workspaceColors };
+          });
+        });
+        row.append(info, btn);
+        list.append(row);
+      }
+
+      for (const tid of threadIds) {
+        const icon = settings.threadIcons[tid];
+        const deco = settings.threadDecorations[tid];
+        const row = document.createElement("div");
+        row.className = "rmp-inv-row";
+        if (icon) {
+          row.append(createIconTileElement(icon, { size: 26, shape: "circle", isDark }));
+        } else {
+          const dot = document.createElement("span");
+          dot.className = "rmp-inv-sticker";
+          dot.textContent = deco?.sticker || "💬";
+          row.append(dot);
+        }
+        const info = document.createElement("div");
+        info.className = "rmp-inv-info";
+        const k = document.createElement("div");
+        k.className = "rmp-inv-key";
+        k.textContent = `${tr(locale, "customizedThreads")} · ${tid} ${deco?.sticker ?? ""}`;
+        info.append(k);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "rmp-btn";
+        btn.textContent = tr(locale, "clearItem");
+        btn.addEventListener("click", () => {
+          update((cur) => {
+            const threadIcons = { ...cur.threadIcons };
+            const threadDecorations = { ...cur.threadDecorations };
+            delete threadIcons[tid];
+            delete threadDecorations[tid];
+            return { ...cur, threadIcons, threadDecorations };
+          });
+        });
+        row.append(info, btn);
+        list.append(row);
+      }
+
+      invSec.append(list);
+    }
+    shell.append(invSec);
+
+    root.append(shell);
+  };
+
+  const stopStorage = api.storage.onChange((raw) => {
+    settings = normalizeSettings(raw);
+    render();
+  });
+  const stopLocale = api.onLocaleChange((next) => {
+    locale = detectLocale(next);
+    render();
+  });
+  const stopScheme = api.onColorSchemeChange((next) => {
+    isDark = next === "dark";
+    render();
+  });
+
+  render();
+
+  return () => {
+    if (statusTimer !== null) window.clearTimeout(statusTimer);
+    stopStorage();
+    stopLocale();
+    stopScheme();
+    root.replaceChildren();
+  };
+}
+
+function renderInlineHostEditor(
+  hostKey: string,
+  defaultName: string,
+  existing: HostTagStyle | undefined,
+  locale: StudioLocale,
+  _isDark: boolean,
+  onSave: (next: HostTagStyle | undefined) => void,
+): HTMLElement {
+  let customName = existing?.customName ?? "";
+  let iconName: HostTagIconId = existing?.iconName ?? defaultHostIconForKey(hostKey);
+  let color: ColorTagId | undefined = existing?.color;
+
+  const box = document.createElement("div");
+  box.className = "rmp-host-editor";
+
+  const draw = (): void => {
+    box.replaceChildren();
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "rmp-text-input";
+    nameInput.value = customName;
+    nameInput.placeholder = `${defaultName} — ${tr(locale, "hostCustomNamePlaceholder")}`;
+    nameInput.addEventListener("input", () => {
+      customName = nameInput.value;
+    });
+    box.append(nameInput);
+
+    const iconRow = document.createElement("div");
+    iconRow.className = "rmp-host-icon-row";
+    for (const preset of HOST_TAG_ICONS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `rmp-mini-btn ${iconName === preset.id ? "is-active" : ""}`;
+      btn.title = preset.label[locale];
+      btn.append(createHostIconSvg(preset.id, 14));
+      const sp = document.createElement("span");
+      sp.textContent = preset.label[locale];
+      btn.append(sp);
+      btn.addEventListener("click", () => {
+        iconName = preset.id;
+        draw();
+      });
+      iconRow.append(btn);
+    }
+    box.append(iconRow);
+
+    const colorRow = document.createElement("div");
+    colorRow.className = "rmp-host-color-row";
+    const noneBtn = document.createElement("button");
+    noneBtn.type = "button";
+    noneBtn.className = `rmp-color-chip ${color === undefined ? "is-active" : ""}`;
+    noneBtn.textContent = tr(locale, "noBgColor");
+    noneBtn.addEventListener("click", () => {
+      color = undefined;
+      draw();
+    });
+    colorRow.append(noneBtn);
+    for (const c of COLOR_TAGS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `rmp-color-chip ${color === c.id ? "is-active" : ""}`;
+      btn.title = c.name[locale];
+      const dot = document.createElement("i");
+      dot.style.background = c.swatch;
+      btn.append(dot);
+      btn.addEventListener("click", () => {
+        color = c.id;
+        draw();
+      });
+      colorRow.append(btn);
+    }
+    box.append(colorRow);
+
+    const actions = document.createElement("div");
+    actions.className = "rmp-host-editor-actions";
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "rmp-btn rmp-btn-primary";
+    saveBtn.textContent = tr(locale, "save");
+    saveBtn.addEventListener("click", () => {
+      const trimmed = customName.trim();
+      const next: HostTagStyle = {
+        ...(trimmed && trimmed !== defaultName ? { customName: trimmed } : {}),
+        iconName,
+        ...(color ? { color } : {}),
+      };
+      onSave(next);
+    });
+    actions.append(saveBtn);
+    box.append(actions);
+  };
+
+  draw();
+  return box;
+}
+
+function makeSection(title: string): HTMLElement {
+  const sec = document.createElement("section");
+  sec.className = "rmp-section";
+  const h2 = document.createElement("h2");
+  h2.textContent = title;
+  sec.append(h2);
+  return sec;
+}

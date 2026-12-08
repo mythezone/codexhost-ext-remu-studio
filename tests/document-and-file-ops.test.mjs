@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { build } from "esbuild";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const tempDir = await mkdtemp(path.join(tmpdir(), "remu-doc-test-"));
+
+async function importTs(relPath, platform = "node") {
+  const out = path.join(tempDir, `${relPath.replace(/[/.]/g, "_")}.mjs`);
+  await build({
+    entryPoints: [path.resolve(relPath)],
+    outfile: out,
+    format: "esm",
+    platform,
+    target: "node20",
+    bundle: true,
+  });
+  return import(pathToFileURL(out).href);
+}
+
+const fileOps = await importTs("src/backend/file-ops.ts", "node");
+const docMod = await importTs("src/web/document-enhancer.ts", "neutral");
+const splitMod = await importTs("src/web/split-model.ts", "neutral");
+const packMod = await importTs("src/shared/task-packs.ts", "neutral");
+
+test.after(async () => {
+  await rm(tempDir, { recursive: true, force: true });
+});
+
+test("parseDshFileAddress decodes session and absolute URIs and classifies preview renderers", () => {
+  const sess = docMod.parseDshFileAddress("dsh-resource://file/session/s%3A1/docs/my%20paper.pdf");
+  assert.deepEqual(sess, { scope: "session", sessionId: "s:1", path: "docs/my paper.pdf" });
+
+  const abs = docMod.parseDshFileAddress("dsh-resource://file/absolute/Users/me/notes.md");
+  assert.deepEqual(abs, { scope: "absolute", path: "/Users/me/notes.md" });
+
+  assert.equal(docMod.parseDshFileAddress("https://example.com/a.pdf"), undefined);
+
+  assert.equal(docMod.isPdfPreviewId("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/pdf", "text"), true);
+  assert.equal(docMod.isPdfPreviewId("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/code", "text"), false);
+  assert.equal(docMod.isEditablePreviewId("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/markdown", "text"), true);
+  assert.equal(docMod.isEditablePreviewId("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/code", "text"), true);
+  assert.equal(docMod.isEditablePreviewId("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/plain", "text"), true);
+  assert.equal(docMod.isEditablePreviewId("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/text", "text"), true);
+  assert.equal(docMod.isEditablePreviewId("", "text"), true);
+  assert.equal(docMod.isEditablePreviewId("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/pdf", "text"), false);
+  assert.equal(docMod.isEditablePreviewId("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/excel", "text"), false);
+  assert.equal(docMod.isEditablePreviewId("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/image", "text"), false);
+  assert.equal(docMod.isEditablePreviewId("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/plain", "unsupported"), false);
+  assert.equal(docMod.isEditablePreviewId("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/text", "unsupported"), false);
+});
+
+test("file-ops supports atomic text read/write, optimistic conflict guard, BOM, symlinks, and rejects binary", async () => {
+  const workDir = await mkdtemp(path.join(tempDir, "ws-"));
+  const filePath = path.join(workDir, "notes.md");
+  await writeFile(filePath, "\uFEFF# Hello\nLine 2\n", "utf8");
+
+  // Relative path resolution via cwd + BOM detection
+  const read1 = await fileOps.readLocalTextFile("notes.md", workDir);
+  assert.equal(read1.absolutePath, filePath);
+  assert.equal(read1.hasBom, true);
+  assert.equal(read1.content, "# Hello\nLine 2\n");
+  assert.equal(read1.eol, "LF");
+
+  // Save with matching SHA-256 succeeds and preserves BOM
+  const write1 = await fileOps.writeLocalTextFile({
+    path: "notes.md",
+    cwd: workDir,
+    content: "# Hello\nLine 2 updated\n",
+    expectedSha256: read1.sha256,
+    preserveBom: read1.hasBom,
+  });
+  assert.equal(write1.ok, true);
+  const rawAfter = await readFile(filePath);
+  assert.equal(rawAfter[0], 0xef);
+  assert.equal(rawAfter[1], 0xbb);
+  assert.equal(rawAfter[2], 0xbf);
+  assert.equal(rawAfter.subarray(3).toString("utf8"), "# Hello\nLine 2 updated\n");
+
+  // External concurrent edit triggers optimistic conflict guard unless force=true
+  await writeFile(filePath, "# Agent edited externally\n", "utf8");
+  const conflictRes = await fileOps.writeLocalTextFile({
+    path: filePath,
+    content: "# User edit\n",
+    expectedSha256: write1.sha256,
+  });
+  assert.equal(conflictRes.ok, false);
+  assert.equal(conflictRes.conflict, true);
+
+  const forcedRes = await fileOps.writeLocalTextFile({
+    path: filePath,
+    content: "# Forced save\n",
+    expectedSha256: write1.sha256,
+    force: true,
+  });
+  assert.equal(forcedRes.ok, true);
+  assert.equal(await readFile(filePath, "utf8"), "# Forced save\n");
+
+  // Symlink write updates symlink target without breaking the symlink
+  const linkPath = path.join(workDir, "notes-link.md");
+  await symlink(filePath, linkPath);
+  const symRes = await fileOps.writeLocalTextFile({
+    path: linkPath,
+    content: "# Via symlink\n",
+    force: true,
+  });
+  assert.equal(symRes.ok, true);
+  assert.equal(await readFile(filePath, "utf8"), "# Via symlink\n");
+
+  // Binary file with NUL bytes is rejected cleanly
+  const binPath = path.join(workDir, "sample.bin");
+  await writeFile(binPath, Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0x01, 0x02]));
+  await assert.rejects(() => fileOps.readLocalTextFile(binPath), { code: "BINARY_FILE" });
+});
+
+test("findThreadInWorkspace locates open tabs across split panes for tab-first sub-thread routing", () => {
+  let state = splitMod.createInitialWorkspaceState();
+  state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "projA", threadId: "root-1" });
+  const split = splitMod.splitPane(state, "pane-1", "right", { projectKey: "projA", threadId: "sub-1" });
+  state = split.state;
+
+  assert.equal(splitMod.countTotalOpenThreads(state), 2);
+  assert.deepEqual(splitMod.findThreadInWorkspace(state, "sub-1"), {
+    paneId: split.newPaneId,
+    projectKey: "projA",
+  });
+  assert.equal(splitMod.findThreadInWorkspace(state, "sub-not-open"), null);
+});
+
+test("task-packs CRUD supports project scoping, custom icon/style, exclusive assignment, rename, and ungroup", () => {
+  const r1 = packMod.createTaskPack([], {
+    projectKey: "projA",
+    name: "UI Polish",
+    icon: { preset: "uiDesign", color: "terracotta", colorMode: "duotone" },
+    color: "terracotta",
+    borderStyle: "subtle",
+    initialSessionId: "s1",
+  });
+  let packs = r1.packs;
+  assert.equal(packs.length, 1);
+  assert.deepEqual(packs[0].sessionIds, ["s1"]);
+  assert.equal(packs[0].icon.preset, "uiDesign");
+
+  // Create second pack seeded with s1 -> automatically detaches s1 from pack 1!
+  const r2 = packMod.createTaskPack(packs, {
+    projectKey: "projA",
+    name: "Paper Figures",
+    initialSessionId: "s1",
+  });
+  packs = r2.packs;
+  assert.deepEqual(packMod.findPackById(packs, r1.created.id).sessionIds, []);
+  assert.deepEqual(packMod.findPackById(packs, r2.created.id).sessionIds, ["s1"]);
+
+  // Assign s2 to pack 1 and rename pack 1
+  packs = packMod.assignSessionToTaskPack(packs, "projA", "s2", r1.created.id);
+  packs = packMod.updateTaskPack(packs, r1.created.id, { name: "Frontend Polish", collapsed: true });
+  assert.equal(packMod.findPackById(packs, r1.created.id).name, "Frontend Polish");
+  assert.equal(packMod.findPackById(packs, r1.created.id).collapsed, true);
+
+  // Assigning s2 to pack 2 moves it cleanly and auto-expands pack 2
+  packs = packMod.assignSessionToTaskPack(packs, "projA", "s2", r2.created.id);
+  assert.deepEqual(packMod.findPackById(packs, r1.created.id).sessionIds, []);
+  assert.deepEqual(packMod.findPackById(packs, r2.created.id).sessionIds, ["s2", "s1"]);
+
+  // Sanitizer enforces 1-pack-per-session invariant and drops invalid entries
+  const clean = packMod.sanitizeTaskPacks([
+    ...packs,
+    { id: "bad-empty-name", projectKey: "projA", name: "   ", sessionIds: [] },
+  ]);
+  assert.equal(clean.length, 2);
+
+  // Remove session back to project root & delete pack
+  packs = packMod.removeSessionFromTaskPacks(packs, "projA", "s2");
+  assert.deepEqual(packMod.findPackById(packs, r2.created.id).sessionIds, ["s1"]);
+  packs = packMod.deleteTaskPack(packs, r2.created.id);
+  assert.equal(packs.length, 1);
+});
