@@ -329,3 +329,89 @@ test("all 9 themes including 5 dark-crafted palettes normalize cleanly", () => {
   }
   assert.equal(settingsMod.normalizeSettings({ theme: "nonexistent-theme" }).theme, "editorial-studio");
 });
+
+test("hiddenHosts settings sanitize duplicates, ignore reserved All keys, and round-trip cleanly", () => {
+  const clean = settingsMod.normalizeSettings({
+    hiddenHosts: ["  A6000  ", "all", "全部", "", "local", "A6000", 42, null, "GPU-2"],
+  });
+  assert.deepEqual(clean.hiddenHosts, ["A6000", "local", "GPU-2"]);
+
+  const roundTrip = settingsMod.normalizeSettings(settingsMod.serializeSettings(clean));
+  assert.deepEqual(roundTrip.hiddenHosts, ["A6000", "local", "GPU-2"]);
+});
+
+test("deduplication across real projects and unclassified/remote-fallback ('未归类') buckets", () => {
+  const b64u = (obj) =>
+    Buffer.from(JSON.stringify(obj), "utf8")
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/g, "");
+
+  const realRemoteKey = `remote-workspace:${b64u(["remote-peer:gpu-box", "proj-1"])}`;
+  const fallbackRemoteKey = `remote-workspace:${b64u(["remote-peer:gpu-box", null])}`;
+
+  assert.equal(sidebarMod.isUnclassifiedProjectKey(""), true);
+  assert.equal(sidebarMod.isUnclassifiedProjectKey(sidebarMod.UNGROUPED_PROJECT_KEY), true);
+  assert.equal(sidebarMod.isUnclassifiedProjectKey(fallbackRemoteKey), true);
+  assert.equal(sidebarMod.isUnclassifiedProjectKey(realRemoteKey), false);
+  assert.equal(sidebarMod.isUnclassifiedProjectKey("local-proj"), false);
+
+  // 1. openThreadInPane removes duplicate from fallback/ungrouped tab when opened under real project
+  let state = splitMod.createInitialWorkspaceState();
+  state = splitMod.openThreadInPane(state, "pane-1", {
+    projectKey: fallbackRemoteKey,
+    threadId: "t-remote-1",
+  });
+  state = splitMod.openThreadInPane(state, "pane-1", {
+    projectKey: realRemoteKey,
+    threadId: "t-remote-1",
+  });
+  const leafAfterOpen = splitMod.findLeaf(state.root, "pane-1");
+  assert.equal(leafAfterOpen.projects.length, 1);
+  assert.equal(leafAfterOpen.projects[0].projectKey, realRemoteKey);
+  assert.deepEqual(leafAfterOpen.projects[0].threadIds, ["t-remote-1"]);
+
+  // 2. reclassifyThreadsInState collapses a pre-existing persisted state where t-dup lives in BOTH
+  //    realRemoteKey AND fallbackRemoteKey ('未归类'), AND migrates t-migrate out of fallbackRemoteKey
+  const persistedDup = splitMod.sanitizeWorkspaceState({
+    root: {
+      kind: "leaf",
+      id: "pane-1",
+      activeProjectKey: fallbackRemoteKey,
+      projects: [
+        { projectKey: realRemoteKey, threadIds: ["t-dup"], activeThreadId: "t-dup" },
+        {
+          projectKey: fallbackRemoteKey,
+          threadIds: ["t-dup", "t-migrate", "t-only-fallback"],
+          activeThreadId: "t-dup",
+        },
+      ],
+    },
+    primaryPaneId: "pane-1",
+    focusedPaneId: "pane-1",
+    nextSeq: 2,
+  });
+
+  const isUnclassified = (k) => sidebarMod.isUnclassifiedProjectKey(k);
+  const cleaned = splitMod.reclassifyThreadsInState(
+    persistedDup,
+    (tid, cur) => {
+      if (isUnclassified(cur) && tid === "t-migrate") return realRemoteKey;
+      return undefined;
+    },
+    isUnclassified,
+  );
+  const cleanedLeaf = splitMod.findLeaf(cleaned.root, "pane-1");
+  assert.deepEqual(
+    cleanedLeaf.projects.find((p) => p.projectKey === realRemoteKey)?.threadIds,
+    ["t-dup", "t-migrate"],
+  );
+  assert.deepEqual(
+    cleanedLeaf.projects.find((p) => p.projectKey === fallbackRemoteKey)?.threadIds,
+    ["t-only-fallback"],
+  );
+  // Active focus followed t-dup into realRemoteKey!
+  assert.equal(cleanedLeaf.activeProjectKey, realRemoteKey);
+  assert.equal(splitMod.getActiveThreadOfLeaf(cleanedLeaf), "t-dup");
+});

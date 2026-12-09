@@ -44,6 +44,7 @@ import {
   type ThreadTreeData,
   type WebActiveSessionInfo,
 } from "./sidebar-index.js";
+import { SidebarDedupManager } from "./sidebar-dedup.js";
 import { SubthreadFoldManager } from "./subthreads.js";
 import { PANE_QUERY_PARAM, WorkspaceTabsController } from "./workspace-tabs.js";
 import { DocumentPreviewEnhancer } from "./document-enhancer.js";
@@ -633,7 +634,25 @@ export function activate(api: CodexHostWebApi): () => void {
     }
   };
 
-  const serverScroll = new ServerScrollEnhancer(api.dom, openHostPicker);
+  const serverScroll = new ServerScrollEnhancer(api.dom, {
+    onCustomizeHost: openHostPicker,
+    onToggleHostHidden: (hostKey, hidden) => {
+      persistSettings((cur) => {
+        const next = hidden
+          ? cur.hiddenHosts.includes(hostKey)
+            ? cur.hiddenHosts
+            : [...cur.hiddenHosts, hostKey]
+          : cur.hiddenHosts.filter((k) => k !== hostKey);
+        return { ...cur, hiddenHosts: next };
+      });
+    },
+    onShowAllHosts: () => {
+      persistSettings((cur) =>
+        cur.hiddenHosts.length === 0 ? cur : { ...cur, hiddenHosts: [] },
+      );
+    },
+  });
+  const sidebarDedup = new SidebarDedupManager(api.dom);
   const decorations = new IconDecorationManager(api.dom, {
     onCustomizeProject: openProjectPicker,
     onCustomizeThread: openThreadPicker,
@@ -753,9 +772,16 @@ export function activate(api: CodexHostWebApi): () => void {
     index.scan(document, activeSession);
     checkPendingNewPackSession(activeSession);
 
-    serverScroll.setConfig(settings.enableServerScroll, locale, settings.hostTagStyles, isDark);
+    serverScroll.setConfig(
+      settings.enableServerScroll,
+      locale,
+      settings.hostTagStyles,
+      isDark,
+      settings.hiddenHosts,
+    );
     serverScroll.sync(document);
 
+    sidebarDedup.sync(document, index, settings, activeSession);
     decorations.sync(document, settings, index, isDark, locale);
 
     subthreads.setConfig(settings.enableSubthreadFolding, settings.openSubthreadsInFloatingWindow);
@@ -869,7 +895,7 @@ export function activate(api: CodexHostWebApi): () => void {
 
   // Watch DOM changes in sidebar, theme attributes, live status dots, and panel transitions.
   const OWN_CONTAINERS =
-    ".remu-single-chrome, .remu-iframe-layer, .remu-split-shell, .remu-overlay-root, .remu-modal-host, .remu-float-layer, .remu-subcount-mount, .remu-work-ring-mount, .remu-icon-slot-mount, .remu-sticker-mount, .remu-customize-trigger-mount, .remu-host-tab-icon, .remu-host-tab-alias, .remu-host-meta-chip, .remu-server-scroll-slot, .remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-pack-list, .remu-native-menu-ext, .remu-new-in-pack-pill, .remu-quota-dock-mount";
+    ".remu-single-chrome, .remu-iframe-layer, .remu-split-shell, .remu-overlay-root, .remu-modal-host, .remu-float-layer, .remu-subcount-mount, .remu-work-ring-mount, .remu-icon-slot-mount, .remu-sticker-mount, .remu-customize-trigger-mount, .remu-host-tab-icon, .remu-host-tab-alias, .remu-host-meta-chip, .remu-host-visibility-section, .remu-server-scroll-slot, .remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-pack-list, .remu-native-menu-ext, .remu-new-in-pack-pill, .remu-quota-dock-mount";
 
   const domObserver = new MutationObserver((records) => {
     for (const m of records) {
@@ -936,6 +962,7 @@ export function activate(api: CodexHostWebApi): () => void {
     taskPacks.dispose();
     floatingWindows.dispose();
     serverScroll.detach();
+    sidebarDedup.dispose();
     decorations.dispose();
     subthreads.dispose();
     workspaceTabs.dispose();

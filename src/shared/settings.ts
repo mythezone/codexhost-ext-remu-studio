@@ -51,6 +51,8 @@ export interface RemuStudioSettings {
   threadDecorations: Record<string, ThreadDecoration>;
   /** Matches iCodexHost `LocalDisplayCustomization.hostTagStyles` 1:1. */
   hostTagStyles: Record<string, HostTagStyle>;
+  /** Host tab keys hidden from the sidebar HostScopeTabBar (`local` or remote host display name). */
+  hiddenHosts: string[];
   /** Custom project task-pack folders ("任务包") grouping conversations inside each project. */
   taskPacks: TaskPack[];
 }
@@ -74,6 +76,7 @@ export const DEFAULT_SETTINGS: RemuStudioSettings = {
   threadIcons: {},
   threadDecorations: {},
   hostTagStyles: {},
+  hiddenHosts: [],
   taskPacks: [],
 };
 
@@ -176,6 +179,22 @@ function sanitizeHostTagStyles(raw: unknown): Record<string, HostTagStyle> {
   return out;
 }
 
+function sanitizeHiddenHosts(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const key = item.trim();
+    if (!key || key.length > 256 || key === "all" || key === "全部") continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+    if (out.length >= 128) break;
+  }
+  return out;
+}
+
 export function normalizeSettings(raw: unknown): RemuStudioSettings {
   if (!isRecord(raw)) return { ...DEFAULT_SETTINGS };
   // Support both `remu-studio` settings and imported iCodexHost `LocalDisplayCustomization` snapshots!
@@ -239,6 +258,7 @@ export function normalizeSettings(raw: unknown): RemuStudioSettings {
     threadIcons: sanitizeIconRecord(raw.threadIcons),
     threadDecorations: sanitizeDecorationRecord(raw.threadDecorations),
     hostTagStyles: sanitizeHostTagStyles(rawHosts),
+    hiddenHosts: sanitizeHiddenHosts(raw.hiddenHosts),
     taskPacks: sanitizeTaskPacks(raw.taskPacks),
   };
 }

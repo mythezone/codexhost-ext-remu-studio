@@ -27,6 +27,15 @@ const DISCOVERED_HOSTS_STORAGE_KEY = "remu-studio:discovered-hosts:v1";
 export interface DiscoveredHostEntry {
   readonly key: string;
   readonly defaultName: string;
+  readonly dotColor?: string;
+  readonly dotBg?: string;
+  readonly dotState?: string;
+}
+
+export interface ServerScrollCallbacks {
+  onCustomizeHost?: (hostKey: string, defaultName: string) => void;
+  onToggleHostHidden?: (hostKey: string, hidden: boolean) => void;
+  onShowAllHosts?: () => void;
 }
 
 interface BoundServerBar {
@@ -40,10 +49,16 @@ interface BoundServerBar {
   readonly abort: AbortController;
 }
 
+interface PopoverVisibilityMount {
+  readonly dialog: HTMLElement;
+  readonly mount: { container: HTMLElement; dispose(): void };
+  sig: string;
+}
+
 function resolveHostTabIdentity(
   tab: HTMLElement,
   indexInList: number,
-): { key: string; defaultName: string } | null {
+): DiscoveredHostEntry | null {
   const labelEl = tab.querySelector<HTMLElement>('[class*="tabLabel"]') ?? tab;
   if (!tab.dataset.remuHostOrigName) {
     const raw = labelEl.textContent?.trim() || "";
@@ -55,25 +70,42 @@ function resolveHostTabIdentity(
   if (indexInList === 0 && (lower === "all" || origName === "全部")) {
     return null;
   }
-  const key = lower === "local" || origName === "本地" ? "local" : origName;
-  return { key, defaultName: origName };
+  const key = lower === "local" || origName === "本地" || origName === "本机" ? "local" : origName;
+  const dotEl = tab.querySelector<HTMLElement>('[class*="tabDot"]');
+  const dotColor = dotEl?.getAttribute("data-color") || undefined;
+  const dotState = dotEl?.getAttribute("data-state") || undefined;
+  const dotBg = dotEl ? window.getComputedStyle(dotEl).backgroundColor || undefined : undefined;
+  return {
+    key,
+    defaultName: origName,
+    ...(dotColor ? { dotColor } : {}),
+    ...(dotBg ? { dotBg } : {}),
+    ...(dotState ? { dotState } : {}),
+  };
 }
 
 export class ServerScrollEnhancer {
   private bound: BoundServerBar | null = null;
+  private boundTrigger: { btn: HTMLButtonElement; abort: AbortController } | null = null;
+  private popoverMount: PopoverVisibilityMount | null = null;
   private enabled = true;
   private locale: StudioLocale = "zh-CN";
   private isDark = false;
   private hostTagStyles: Record<string, HostTagStyle> = {};
+  private hiddenHostSet = new Set<string>();
+  private lastDiscoveredHosts: DiscoveredHostEntry[] = [];
   private readonly hostIconMounts = new Map<HTMLElement, { container: HTMLElement; dispose(): void }>();
   private readonly hostAliasMounts = new Map<HTMLElement, { container: HTMLElement; dispose(): void }>();
   private readonly hostTabSigs = new WeakMap<HTMLElement, string>();
   private readonly styledTabs = new Set<HTMLElement>();
+  private readonly hiddenTabs = new Set<HTMLElement>();
+  private readonly markedFilterTriggers = new Set<HTMLElement>();
   private lastDiscoveredSig = "";
+  private switchingHiddenTab = false;
 
   constructor(
     private readonly dom: DomBridge,
-    private readonly onCustomizeHost?: (hostKey: string, defaultName: string) => void,
+    private readonly callbacks: ServerScrollCallbacks = {},
   ) {}
 
   setConfig(
@@ -81,11 +113,13 @@ export class ServerScrollEnhancer {
     locale: StudioLocale,
     hostTagStyles: Record<string, HostTagStyle>,
     isDark: boolean,
+    hiddenHosts: readonly string[] = [],
   ): void {
     this.enabled = enabled;
     this.locale = locale;
     this.hostTagStyles = hostTagStyles;
     this.isDark = isDark;
+    this.hiddenHostSet = new Set(hiddenHosts);
     if (!enabled) {
       this.detachScrollOnly();
     } else if (this.bound) {
@@ -116,10 +150,13 @@ export class ServerScrollEnhancer {
       this.detachScrollOnly();
     }
 
-    this.syncHostTabCustomizations(tablist);
+    const row = tablist.parentElement ?? tablist;
+    this.syncHostTabCustomizations(tablist, row);
+    this.bindFilterTrigger(doc, row);
+    this.syncFilterPopover(doc, row);
   }
 
-  private syncHostTabCustomizations(tablist: HTMLElement): void {
+  private syncHostTabCustomizations(tablist: HTMLElement, row: HTMLElement): void {
     // Prune disconnected mounts
     for (const map of [this.hostIconMounts, this.hostAliasMounts]) {
       for (const [tab, mount] of map) {
@@ -129,18 +166,41 @@ export class ServerScrollEnhancer {
         }
       }
     }
+    for (const tab of this.hiddenTabs) {
+      if (!tab.isConnected) this.hiddenTabs.delete(tab);
+    }
 
     const tabs = Array.from(tablist.querySelectorAll<HTMLElement>('[role="tab"]'));
     const discovered: DiscoveredHostEntry[] = [];
+    let allTabEl: HTMLElement | null = null;
+    let firstVisibleHostTab: HTMLElement | null = null;
+    let activeTabHidden = false;
 
     for (let i = 0; i < tabs.length; i += 1) {
       const tab = tabs[i];
       const identity = resolveHostTabIdentity(tab, i);
-      if (!identity) continue;
+      if (!identity) {
+        if (i === 0) allTabEl = tab;
+        continue;
+      }
       discovered.push(identity);
 
       tab.dataset.remuHostKey = identity.key;
       tab.dataset.remuHostDefaultName = identity.defaultName;
+
+      // Apply host tab visibility mark (checked = visible, unchecked = hidden).
+      const isHidden = this.hiddenHostSet.has(identity.key);
+      if (isHidden) {
+        safeMark(this.dom, tab, "host-hidden");
+        this.hiddenTabs.add(tab);
+        if (tab.getAttribute("aria-selected") === "true") {
+          activeTabHidden = true;
+        }
+      } else {
+        safeUnmark(this.dom, tab, "host-hidden");
+        this.hiddenTabs.delete(tab);
+        if (!firstVisibleHostTab) firstVisibleHostTab = tab;
+      }
 
       const style = this.hostTagStyles[identity.key];
       const sig = JSON.stringify({
@@ -227,9 +287,39 @@ export class ServerScrollEnhancer {
       }
     }
 
+    this.lastDiscoveredHosts = discovered;
+
+    // If the currently active host tab was just hidden, seamlessly fall back to "All" (or first visible tab).
+    if (activeTabHidden && !this.switchingHiddenTab) {
+      const fallbackTab = allTabEl ?? firstVisibleHostTab;
+      if (fallbackTab && fallbackTab.getAttribute("aria-selected") !== "true") {
+        this.switchingHiddenTab = true;
+        requestAnimationFrame(() => {
+          this.switchingHiddenTab = false;
+          if (fallbackTab.isConnected && fallbackTab.getAttribute("aria-selected") !== "true") {
+            fallbackTab.click();
+          }
+        });
+      }
+    }
+
+    // Show a subtle indicator on the funnel filter icon whenever any present host tab is hidden.
+    const filterTrigger = row.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+    const anyHidden = discovered.some((h) => this.hiddenHostSet.has(h.key));
+    if (filterTrigger) {
+      if (anyHidden) {
+        safeMark(this.dom, filterTrigger, "host-filter-has-hidden");
+        this.markedFilterTriggers.add(filterTrigger);
+      } else {
+        safeUnmark(this.dom, filterTrigger, "host-filter-has-hidden");
+        this.markedFilterTriggers.delete(filterTrigger);
+      }
+    }
+
     // Persist discovered hosts so the Studio management page can also list & edit them.
-    const discSig = JSON.stringify(discovered);
-    if (discovered.length > 0 && discSig !== this.lastDiscoveredSig) {
+    const minimalDiscovered = discovered.map(({ key, defaultName }) => ({ key, defaultName }));
+    const discSig = JSON.stringify(minimalDiscovered);
+    if (minimalDiscovered.length > 0 && discSig !== this.lastDiscoveredSig) {
       this.lastDiscoveredSig = discSig;
       try {
         window.localStorage.setItem(DISCOVERED_HOSTS_STORAGE_KEY, discSig);
@@ -241,6 +331,186 @@ export class ServerScrollEnhancer {
     if (this.bound && this.bound.tablist === tablist) {
       this.updateOverflowState(this.bound);
     }
+  }
+
+  private bindFilterTrigger(doc: Document, row: HTMLElement): void {
+    const trigger = row.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+    if (!trigger || !trigger.isConnected) {
+      this.boundTrigger?.abort.abort();
+      this.boundTrigger = null;
+      return;
+    }
+    if (this.boundTrigger?.btn === trigger) return;
+    this.boundTrigger?.abort.abort();
+    const abort = new AbortController();
+    trigger.addEventListener(
+      "click",
+      () => {
+        requestAnimationFrame(() => this.syncFilterPopover(doc, row));
+        window.setTimeout(() => this.syncFilterPopover(doc, row), 45);
+      },
+      { signal: abort.signal },
+    );
+    this.boundTrigger = { btn: trigger, abort };
+  }
+
+  private disposeFilterPopoverMount(): void {
+    if (!this.popoverMount) return;
+    this.popoverMount.mount.dispose();
+    this.popoverMount = null;
+  }
+
+  private syncFilterPopover(doc: Document, row: HTMLElement): void {
+    const trigger = row.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+    if (!trigger || trigger.getAttribute("aria-expanded") !== "true") {
+      this.disposeFilterPopoverMount();
+      return;
+    }
+    const dialogId = trigger.getAttribute("aria-controls");
+    const dialog = dialogId ? doc.getElementById(dialogId) : null;
+    if (!dialog || !dialog.isConnected || this.lastDiscoveredHosts.length === 0) {
+      if (!dialog || !dialog.isConnected) this.disposeFilterPopoverMount();
+      return;
+    }
+
+    const scrollArea =
+      dialog.querySelector<HTMLElement>('[class*="scrollArea"]') ?? dialog;
+
+    const sig = JSON.stringify({
+      hosts: this.lastDiscoveredHosts,
+      hidden: [...this.hiddenHostSet].sort(),
+      styles: this.lastDiscoveredHosts.map((h) => this.hostTagStyles[h.key] ?? null),
+      locale: this.locale,
+      isDark: this.isDark,
+    });
+
+    if (
+      this.popoverMount &&
+      this.popoverMount.dialog === dialog &&
+      this.popoverMount.mount.container.isConnected &&
+      this.popoverMount.mount.container.parentElement === scrollArea &&
+      this.popoverMount.sig === sig
+    ) {
+      return;
+    }
+
+    let mount =
+      this.popoverMount &&
+      this.popoverMount.dialog === dialog &&
+      this.popoverMount.mount.container.isConnected &&
+      this.popoverMount.mount.container.parentElement === scrollArea
+        ? this.popoverMount.mount
+        : null;
+
+    if (!mount) {
+      this.disposeFilterPopoverMount();
+      const created = this.dom.mount(scrollArea, "append");
+      if (!created) return;
+      created.container.className = "remu-host-visibility-section";
+      created.container.addEventListener("click", (e) => e.stopPropagation());
+      mount = created;
+      this.popoverMount = { dialog, mount, sig };
+    } else {
+      this.popoverMount!.sig = sig;
+    }
+
+    const container = mount.container;
+    container.replaceChildren();
+
+    const divider = doc.createElement("div");
+    divider.className = "remu-host-vis-divider";
+    divider.setAttribute("role", "separator");
+
+    const section = doc.createElement("div");
+    section.className = "remu-host-vis-body";
+
+    const header = doc.createElement("div");
+    header.className = "remu-host-vis-header";
+
+    const title = doc.createElement("span");
+    title.className = "remu-host-vis-title";
+    title.textContent = tr(this.locale, "hostVisibilityTitle");
+    header.append(title);
+
+    const anyHidden = this.lastDiscoveredHosts.some((h) => this.hiddenHostSet.has(h.key));
+    if (anyHidden && this.callbacks.onShowAllHosts) {
+      const showAllBtn = doc.createElement("button");
+      showAllBtn.type = "button";
+      showAllBtn.className = "remu-host-vis-reset";
+      showAllBtn.textContent = tr(this.locale, "hostVisibilityShowAll");
+      showAllBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.callbacks.onShowAllHosts?.();
+      });
+      header.append(showAllBtn);
+    }
+
+    const list = doc.createElement("div");
+    list.className = "remu-host-vis-list";
+    list.setAttribute("role", "group");
+    list.setAttribute("aria-label", tr(this.locale, "hostVisibilityTitle"));
+
+    for (const host of this.lastDiscoveredHosts) {
+      const style = this.hostTagStyles[host.key];
+      const isHidden = this.hiddenHostSet.has(host.key);
+      const displayName = style?.customName || host.defaultName;
+
+      const label = doc.createElement("label");
+      label.className = `remu-host-vis-row${isHidden ? " is-hidden" : ""}`;
+      label.dataset.remuHostVisKey = host.key;
+      label.title = style?.customName
+        ? `${style.customName} (${host.defaultName}) · ${tr(this.locale, "hostVisibilityHint")}`
+        : `${host.defaultName} · ${tr(this.locale, "hostVisibilityHint")}`;
+
+      const checkbox = doc.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "remu-host-vis-checkbox";
+      checkbox.checked = !isHidden;
+      checkbox.addEventListener("change", () => {
+        this.callbacks.onToggleHostHidden?.(host.key, !checkbox.checked);
+      });
+      label.append(checkbox);
+
+      if (style?.iconName) {
+        const iconSpan = doc.createElement("span");
+        iconSpan.className = "remu-host-vis-icon";
+        if (style.color) {
+          iconSpan.style.color = getColorMeta(style.color).swatch;
+        }
+        iconSpan.append(createHostIconSvg(style.iconName, 12));
+        label.append(iconSpan);
+      } else if (host.dotState || host.dotColor || host.dotBg) {
+        const dot = doc.createElement("span");
+        dot.className = "remu-host-vis-dot";
+        if (host.dotState) dot.dataset.state = host.dotState;
+        if (style?.color) {
+          dot.style.background = getColorMeta(style.color).swatch;
+        } else if (host.dotBg && host.dotBg !== "rgba(0, 0, 0, 0)" && host.dotBg !== "transparent") {
+          dot.style.background = host.dotBg;
+        } else if (host.dotColor) {
+          dot.dataset.color = host.dotColor;
+        }
+        label.append(dot);
+      }
+
+      const nameSpan = doc.createElement("span");
+      nameSpan.className = "remu-host-vis-name";
+      nameSpan.textContent = displayName;
+      label.append(nameSpan);
+
+      if (isHidden) {
+        const tag = doc.createElement("span");
+        tag.className = "remu-host-vis-tag";
+        tag.textContent = tr(this.locale, "hostTabHiddenBadge");
+        label.append(tag);
+      }
+
+      list.append(label);
+    }
+
+    section.append(header, list);
+    container.append(divider, section);
   }
 
   private attach(tablist: HTMLElement): void {
@@ -328,14 +598,14 @@ export class ServerScrollEnhancer {
 
     // 2. Host tag customize triggers: Right-Click, Alt+Click, or Double-Click
     const triggerHostCustomize = (target: EventTarget | null, event: Event): boolean => {
-      if (!this.onCustomizeHost) return false;
+      if (!this.callbacks.onCustomizeHost) return false;
       const tab = (target as Element | null)?.closest<HTMLElement>('[role="tab"]');
       const hostKey = tab?.dataset.remuHostKey;
       const defaultName = tab?.dataset.remuHostDefaultName;
       if (!tab || !hostKey || !defaultName) return false;
       event.preventDefault();
       event.stopPropagation();
-      this.onCustomizeHost(hostKey, defaultName);
+      this.callbacks.onCustomizeHost(hostKey, defaultName);
       return true;
     };
 
@@ -499,6 +769,9 @@ export class ServerScrollEnhancer {
 
   detach(): void {
     this.detachScrollOnly();
+    this.boundTrigger?.abort.abort();
+    this.boundTrigger = null;
+    this.disposeFilterPopoverMount();
     for (const map of [this.hostIconMounts, this.hostAliasMounts]) {
       for (const mount of map.values()) mount.dispose();
       map.clear();
@@ -512,6 +785,14 @@ export class ServerScrollEnhancer {
       tab.style.removeProperty("--remu-host-border");
     }
     this.styledTabs.clear();
+    for (const tab of this.hiddenTabs) {
+      safeUnmark(this.dom, tab, "host-hidden");
+    }
+    this.hiddenTabs.clear();
+    for (const btn of this.markedFilterTriggers) {
+      safeUnmark(this.dom, btn, "host-filter-has-hidden");
+    }
+    this.markedFilterTriggers.clear();
   }
 }
 

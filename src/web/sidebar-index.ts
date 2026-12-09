@@ -178,6 +178,20 @@ export function isRemoteFallbackWorkspaceKey(key: string | undefined | null): bo
   return decoded !== null && decoded.projectId === null;
 }
 
+/**
+ * Returns true if `key` represents an unclassified / fallback bucket rather than a real Project:
+ * empty string, synthetic `__ungrouped__`, or CodexHost's per-host remote fallback (`projectId === null`).
+ */
+export function isUnclassifiedProjectKey(
+  key: string | undefined | null,
+  projects?: ReadonlyMap<string, Pick<IndexedProject, "isRemoteFallback">>,
+): boolean {
+  if (!key || key === UNGROUPED_PROJECT_KEY) return true;
+  if (isRemoteFallbackWorkspaceKey(key)) return true;
+  if (projects?.get(key)?.isRemoteFallback) return true;
+  return false;
+}
+
 /** Decode `web-remote:<base64url(JSON([hostId, threadId]))>`. */
 export function decodeRemoteSessionId(sessionId: string): DecodedRemoteSessionId | null {
   if (!sessionId || !sessionId.startsWith("web-remote:")) return null;
@@ -412,11 +426,36 @@ export class SidebarIndex {
 
     let cacheDirty = false;
 
+    const pickBestProjectKey = (...candidates: Array<string | undefined>): string => {
+      let firstFallback: string | undefined;
+      for (const cand of candidates) {
+        if (!cand) continue;
+        if (!isUnclassifiedProjectKey(cand, nextProjects)) return cand;
+        if (!firstFallback && cand !== UNGROUPED_PROJECT_KEY) firstFallback = cand;
+      }
+      return firstFallback ?? UNGROUPED_PROJECT_KEY;
+    };
+
     if (sidebar) {
       const selectedRemoteTabName = readSelectedHostTabName(sidebar);
 
       // 1. Scan all project (workspace) rows and their nested session groups.
-      const workspaceRows = sidebar.querySelectorAll<HTMLElement>('[data-row-key^="workspace:"]');
+      //    Process real projects BEFORE remote fallback ("未归类") buckets so real projects always win!
+      const rawWorkspaceRows = Array.from(sidebar.querySelectorAll<HTMLElement>('[data-row-key^="workspace:"]'));
+      const realWorkspaceRows: HTMLElement[] = [];
+      const fallbackWorkspaceRows: HTMLElement[] = [];
+      for (const row of rawWorkspaceRows) {
+        const key = extractWorkspaceKeyFromRowKey(row.getAttribute("data-row-key"));
+        if (!key) continue;
+        const decoded = decodeRemoteWorkspaceKey(key);
+        const isFallback =
+          (decoded ? decoded.projectId === null : false) ||
+          Boolean(this.cache.projects[key]?.isRemoteFallback);
+        if (isFallback) fallbackWorkspaceRows.push(row);
+        else realWorkspaceRows.push(row);
+      }
+      const workspaceRows = [...realWorkspaceRows, ...fallbackWorkspaceRows];
+
       for (const row of workspaceRows) {
         const key = extractWorkspaceKeyFromRowKey(row.getAttribute("data-row-key"));
         if (!key) continue;
@@ -493,8 +532,17 @@ export class SidebarIndex {
             if (owningSection && section && owningSection !== section) continue;
             const sid = extractSessionIdFromRowKey(sRow.getAttribute("data-row-key"), key);
             if (!sid) continue;
+            const existing = nextSessions.get(sid);
+            // Never let a remote fallback ("未归类") bucket hijack or duplicate a session already in a real project!
+            if (
+              isRemoteFallback &&
+              existing &&
+              !isUnclassifiedProjectKey(existing.projectKey, nextProjects)
+            ) {
+              continue;
+            }
             if (!proj.sessionIds.includes(sid)) proj.sessionIds.push(sid);
-            const parsed = this.parseSessionRow(sRow, sid, key, nextSessions.get(sid));
+            const parsed = this.parseSessionRow(sRow, sid, key, existing);
             nextSessions.set(sid, parsed);
             if (this.syncSessionCache(parsed)) cacheDirty = true;
           }
@@ -516,7 +564,7 @@ export class SidebarIndex {
       }
 
       // 2. Scan all remaining session & recent rows (e.g. Pinned, Recent, Ungrouped).
-      //    NEVER downgrade an already-classified session to UNGROUPED_PROJECT_KEY!
+      //    NEVER downgrade an already-classified session to UNGROUPED_PROJECT_KEY or a remote fallback bucket!
       const allSessionRows = sidebar.querySelectorAll<HTMLElement>(
         ':is([data-row-key^="session:"], [data-row-key^="recent:"], [data-row-key^="linked:"])',
       );
@@ -528,11 +576,9 @@ export class SidebarIndex {
         if (!sid) continue;
         const existing = nextSessions.get(sid);
         const cachedKey = this.cache.sessions[sid]?.projectKey;
-        const inferredProject =
-          (existing?.projectKey && existing.projectKey !== UNGROUPED_PROJECT_KEY ? existing.projectKey : undefined) ??
-          (owningGroupKey && owningGroupKey !== "" && nextProjects.has(owningGroupKey) ? owningGroupKey : undefined) ??
-          (cachedKey && cachedKey !== UNGROUPED_PROJECT_KEY ? cachedKey : undefined) ??
-          UNGROUPED_PROJECT_KEY;
+        const validOwningKey =
+          owningGroupKey && nextProjects.has(owningGroupKey) ? owningGroupKey : undefined;
+        const inferredProject = pickBestProjectKey(existing?.projectKey, validOwningKey, cachedKey);
         const parsed = this.parseSessionRow(sRow, sid, inferredProject, existing);
         nextSessions.set(sid, parsed);
         if (this.syncSessionCache(parsed)) cacheDirty = true;
@@ -579,11 +625,11 @@ export class SidebarIndex {
       while (cursor && !seen.has(cursor)) {
         seen.add(cursor);
         const parentSession = nextSessions.get(cursor);
-        if (parentSession && parentSession.projectKey && parentSession.projectKey !== UNGROUPED_PROJECT_KEY) {
+        if (parentSession && !isUnclassifiedProjectKey(parentSession.projectKey, nextProjects)) {
           return parentSession.projectKey;
         }
         const cachedParent = this.cache.sessions[cursor]?.projectKey;
-        if (cachedParent && cachedParent !== UNGROUPED_PROJECT_KEY) {
+        if (cachedParent && !isUnclassifiedProjectKey(cachedParent, nextProjects)) {
           return cachedParent;
         }
         cursor = this.tree.parents[cursor];
@@ -592,7 +638,7 @@ export class SidebarIndex {
     };
 
     // 3. Merge ThreadTree metadata for sessions not currently rendered in sidebar,
-    //    AND upgrade any existing UNGROUPED session via its parent chain.
+    //    AND upgrade any existing UNGROUPED / fallback session via its parent chain.
     for (const [sid, node] of Object.entries(this.tree.nodes)) {
       if (node.archived) continue;
       const existing = nextSessions.get(sid);
@@ -601,7 +647,7 @@ export class SidebarIndex {
       if (existing) {
         if (!existing.title && node.title) existing.title = node.title;
         if (!existing.harnessId && node.harnessId) existing.harnessId = node.harnessId;
-        if (existing.projectKey === UNGROUPED_PROJECT_KEY) {
+        if (isUnclassifiedProjectKey(existing.projectKey, nextProjects)) {
           const inherited = resolveParentChainProjectKey(sid);
           if (inherited) {
             existing.projectKey = inherited;
@@ -612,10 +658,7 @@ export class SidebarIndex {
         if (node.updatedAtMs) existing.updatedAtMs = node.updatedAtMs;
       } else {
         const cachedKey = this.cache.sessions[sid]?.projectKey;
-        const projectKey =
-          (cachedKey && cachedKey !== UNGROUPED_PROJECT_KEY ? cachedKey : undefined) ??
-          resolveParentChainProjectKey(sid) ??
-          UNGROUPED_PROJECT_KEY;
+        const projectKey = pickBestProjectKey(cachedKey, resolveParentChainProjectKey(sid));
         const prevLive = this.sessions.get(sid);
         nextSessions.set(sid, {
           id: sid,
@@ -631,9 +674,9 @@ export class SidebarIndex {
       }
     }
 
-    // 3b. Also propagate real projectKey across DOM-discovered parent chains for ungrouped sessions.
+    // 3b. Also propagate real projectKey across DOM-discovered parent chains for unclassified sessions.
     for (const session of nextSessions.values()) {
-      if (session.projectKey === UNGROUPED_PROJECT_KEY) {
+      if (isUnclassifiedProjectKey(session.projectKey, nextProjects)) {
         const inherited = resolveParentChainProjectKey(session.id);
         if (inherited) {
           session.projectKey = inherited;
@@ -645,25 +688,27 @@ export class SidebarIndex {
     // 4. Enrich from active session API snapshot (authoritative workspaceId & cwd!).
     if (activeSession && activeSession.id) {
       const existing = nextSessions.get(activeSession.id);
-      let projectKey =
-        existing?.projectKey && existing.projectKey !== UNGROUPED_PROJECT_KEY
-          ? existing.projectKey
-          : UNGROUPED_PROJECT_KEY;
+      let projectKey = existing?.projectKey || UNGROUPED_PROJECT_KEY;
 
       if (activeSession.workspaceId) {
-        if (nextProjects.has(activeSession.workspaceId)) {
-          projectKey = activeSession.workspaceId;
-        } else {
+        let resolvedWs = activeSession.workspaceId;
+        if (!nextProjects.has(resolvedWs)) {
           const matched = [...nextProjects.values()].find(
-            (p) => p.key === activeSession.workspaceId || p.key.endsWith(`:${activeSession.workspaceId}`),
+            (p) => p.key === resolvedWs || p.key.endsWith(`:${resolvedWs}`),
           );
-          projectKey = matched ? matched.key : activeSession.workspaceId;
+          if (matched) resolvedWs = matched.key;
+        }
+        // Authoritative real workspace always wins; a fallback workspace never downgrades a real project.
+        if (!isUnclassifiedProjectKey(resolvedWs, nextProjects)) {
+          projectKey = resolvedWs;
+        } else if (isUnclassifiedProjectKey(projectKey, nextProjects)) {
+          projectKey = resolvedWs;
         }
       }
 
-      // If workspaceId is momentarily null (e.g. peer still syncing or host filter active),
+      // If still unclassified (e.g. peer still syncing or remote fallback bucket),
       // try matching normalized `cwd` against known non-fallback projects on the same host.
-      if (projectKey === UNGROUPED_PROJECT_KEY && activeSession.cwd) {
+      if (isUnclassifiedProjectKey(projectKey, nextProjects) && activeSession.cwd) {
         const targetCwd = normalizeComparePath(activeSession.cwd);
         const sessionHostId = decodeRemoteSessionId(activeSession.id)?.hostId;
         let bestMatch: IndexedProject | undefined;
@@ -685,7 +730,7 @@ export class SidebarIndex {
         }
       }
 
-      if (projectKey === UNGROUPED_PROJECT_KEY) {
+      if (isUnclassifiedProjectKey(projectKey, nextProjects)) {
         const inherited = resolveParentChainProjectKey(activeSession.id);
         if (inherited) projectKey = inherited;
       }
@@ -763,12 +808,12 @@ export class SidebarIndex {
       nextSessions.set(activeSession.id, merged);
       if (!activeSession.isBlank && this.syncSessionCache(merged)) cacheDirty = true;
 
-      // Also upgrade any descendants of the active session that were still ungrouped.
-      if (projectKey !== UNGROUPED_PROJECT_KEY) {
+      // Also upgrade any descendants of the active session that were still unclassified.
+      if (!isUnclassifiedProjectKey(projectKey, nextProjects)) {
         for (const [childId, parentId] of Object.entries(this.tree.parents)) {
           if (parentId !== activeSession.id) continue;
           const child = nextSessions.get(childId);
-          if (child && child.projectKey === UNGROUPED_PROJECT_KEY) {
+          if (child && isUnclassifiedProjectKey(child.projectKey, nextProjects)) {
             child.projectKey = projectKey;
             if (this.syncSessionCache(child)) cacheDirty = true;
           }
@@ -776,13 +821,23 @@ export class SidebarIndex {
       }
     }
 
-    // Ensure every session is linked back to its project's sessionIds list.
+    // Ensure every session is linked back to its resolved project's sessionIds list,
+    // and strictly deduplicate classified sessions out of all unclassified / fallback ("未归类") buckets!
+    const classifiedSessionIds = new Set<string>();
     for (const session of nextSessions.values()) {
+      if (!isUnclassifiedProjectKey(session.projectKey, nextProjects)) {
+        classifiedSessionIds.add(session.id);
+      }
       if (session.projectKey && session.projectKey !== UNGROUPED_PROJECT_KEY) {
         const proj = nextProjects.get(session.projectKey);
         if (proj && !proj.sessionIds.includes(session.id)) {
           proj.sessionIds.push(session.id);
         }
+      }
+    }
+    for (const proj of nextProjects.values()) {
+      if (isUnclassifiedProjectKey(proj.key, nextProjects)) {
+        proj.sessionIds = proj.sessionIds.filter((sid) => !classifiedSessionIds.has(sid));
       }
     }
 
@@ -893,11 +948,11 @@ export class SidebarIndex {
 
   private syncSessionCache(session: IndexedSession): boolean {
     const prev = this.cache.sessions[session.id];
-    // Never downgrade a previously classified session back into UNGROUPED_PROJECT_KEY in cache.
+    // Never downgrade a previously classified session back into UNGROUPED or remote fallback ("未归类") in cache.
     const nextProjectKey =
-      session.projectKey === UNGROUPED_PROJECT_KEY &&
+      isUnclassifiedProjectKey(session.projectKey) &&
       prev?.projectKey &&
-      prev.projectKey !== UNGROUPED_PROJECT_KEY
+      !isUnclassifiedProjectKey(prev.projectKey)
         ? prev.projectKey
         : session.projectKey;
     const nextIconUrl = session.harnessIconUrl ?? prev?.harnessIconUrl;

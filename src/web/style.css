@@ -1054,6 +1054,172 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   display: none !important;
 }
 
+/* Hidden host tab (unchecked in HostScopeFilter dropdown) */
+[data-cx-ext-remu-studio-host-hidden],
+[data-cx-ext-remu-studio-server-bar] [role="tab"][data-cx-ext-remu-studio-host-hidden] {
+  display: none !important;
+}
+
+/* Subtle dot on the filter funnel icon when one or more host tabs are hidden */
+[data-cx-ext-remu-studio-host-filter-has-hidden] {
+  position: relative !important;
+  color: var(--remu-accent) !important;
+}
+
+[data-cx-ext-remu-studio-host-filter-has-hidden]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--remu-accent);
+  pointer-events: none;
+}
+
+/* Host Tab Visibility checklist injected into native HostScopeFilter popover */
+.remu-host-visibility-section {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.remu-host-vis-divider {
+  height: 1px;
+  margin: 4px 10px;
+  background: var(--dsw-alias-border-l1, var(--remu-border));
+}
+
+.remu-host-vis-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px 8px;
+}
+
+.remu-host-vis-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.remu-host-vis-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary, var(--remu-ink-2));
+  letter-spacing: 0.01em;
+}
+
+.remu-host-vis-reset {
+  border: none;
+  background: transparent;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--remu-accent);
+  cursor: pointer;
+}
+
+.remu-host-vis-reset:hover {
+  background: var(--remu-accent-soft);
+}
+
+.remu-host-vis-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+.remu-host-vis-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--dsw-alias-label-primary, var(--remu-ink));
+  user-select: none;
+  transition: background-color 110ms ease, opacity 110ms ease;
+}
+
+.remu-host-vis-row:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--remu-accent-soft));
+}
+
+.remu-host-vis-row.is-hidden {
+  color: var(--dsw-alias-label-secondary, var(--remu-ink-2));
+}
+
+.remu-host-vis-row.is-hidden .remu-host-vis-name {
+  opacity: 0.65;
+}
+
+.remu-host-vis-checkbox {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--remu-accent);
+  cursor: pointer;
+}
+
+.remu-host-vis-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--remu-accent);
+}
+
+.remu-host-vis-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--remu-ink-3);
+}
+
+.remu-host-vis-dot[data-state="connected"] {
+  background: var(--remu-running, #22c55e);
+}
+
+.remu-host-vis-dot[data-state="connecting"] {
+  background: var(--remu-waiting, #f59e0b);
+}
+
+.remu-host-vis-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remu-host-vis-tag {
+  flex: none;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--remu-ink-3) 18%, transparent);
+  color: var(--dsw-alias-label-secondary, var(--remu-ink-2));
+}
+
+/* Deduplicated conversations inside external unclassified / "未归类" sidebar sections */
+[data-cx-ext-remu-studio-dup-hidden],
+[data-cx-ext-remu-studio-dup-empty-group] {
+  display: none !important;
+}
+
 .remu-host-tab-icon {
   display: inline-flex !important;
   align-items: center !important;

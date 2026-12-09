@@ -21,6 +21,7 @@ import {
   decodeRemoteWorkspaceKey,
   formatRemoteHostFallbackName,
   isRemoteFallbackWorkspaceKey,
+  isUnclassifiedProjectKey,
   type IndexedProject,
   type IndexedSession,
   type SidebarIndex,
@@ -426,28 +427,42 @@ export class WorkspaceTabsController {
   }
 
   private resolveProjectKeyForSession(sessionId: string, fallbackWorkspaceId?: string | null): string {
+    const projects = this.index?.projects;
     const indexed = this.index?.sessions.get(sessionId);
-    if (indexed?.projectKey && indexed.projectKey !== UNGROUPED_PROJECT_KEY) {
-      return indexed.projectKey;
+    const indexedKey = indexed?.projectKey;
+    if (indexedKey && !isUnclassifiedProjectKey(indexedKey, projects)) {
+      return indexedKey;
     }
+
+    let resolvedFallbackWs: string | undefined;
     if (fallbackWorkspaceId && fallbackWorkspaceId !== UNGROUPED_PROJECT_KEY) {
-      if (this.index?.projects.has(fallbackWorkspaceId)) return fallbackWorkspaceId;
-      const match = [...(this.index?.projects.values() ?? [])].find(
-        (p) => p.key === fallbackWorkspaceId || p.key.endsWith(`:${fallbackWorkspaceId}`),
-      );
-      return match ? match.key : fallbackWorkspaceId;
+      if (projects?.has(fallbackWorkspaceId)) {
+        resolvedFallbackWs = fallbackWorkspaceId;
+      } else {
+        const match = [...(projects?.values() ?? [])].find(
+          (p) => p.key === fallbackWorkspaceId || p.key.endsWith(`:${fallbackWorkspaceId}`),
+        );
+        resolvedFallbackWs = match ? match.key : fallbackWorkspaceId;
+      }
+      if (!isUnclassifiedProjectKey(resolvedFallbackWs, projects)) {
+        return resolvedFallbackWs;
+      }
     }
+
     // Walk parent chain if this is a sub-thread whose parent already resolved to a real project.
     let cursor = this.index?.tree.parents[sessionId];
     const seen = new Set<string>([sessionId]);
     while (cursor && !seen.has(cursor)) {
       seen.add(cursor);
       const parentSess = this.index?.sessions.get(cursor);
-      if (parentSess?.projectKey && parentSess.projectKey !== UNGROUPED_PROJECT_KEY) {
+      if (parentSess?.projectKey && !isUnclassifiedProjectKey(parentSess.projectKey, projects)) {
         return parentSess.projectKey;
       }
       cursor = this.index?.tree.parents[cursor];
     }
+
+    if (indexedKey && indexedKey !== UNGROUPED_PROJECT_KEY) return indexedKey;
+    if (resolvedFallbackWs) return resolvedFallbackWs;
     return UNGROUPED_PROJECT_KEY;
   }
 
@@ -523,17 +538,22 @@ export class WorkspaceTabsController {
       }
     }
 
-    // Automatically migrate any previously-ungrouped threads (e.g. remote server threads opened
-    // before their remote peer finished connecting) into their resolved real Project tabs!
-    const migrated = reclassifyThreadsInState(this.state, (tid, currentKey) => {
-      const authoritativeWs = activeSession && activeSession.id === tid ? activeSession.workspaceId : null;
-      const resolved = this.resolveProjectKeyForSession(tid, authoritativeWs);
-      if (resolved === UNGROUPED_PROJECT_KEY) return undefined;
-      if (currentKey === UNGROUPED_PROJECT_KEY) return resolved;
-      // Also repair if a session is currently active and its authoritative workspace changed.
-      if (authoritativeWs && resolved !== currentKey) return resolved;
-      return undefined;
-    });
+    // Automatically migrate any unclassified threads (from either `__ungrouped__` OR remote fallback
+    // "未归类") into their resolved real Project tabs, and deduplicate any thread appearing in both!
+    const isUnclassified = (k: string): boolean => isUnclassifiedProjectKey(k, this.index.projects);
+    const migrated = reclassifyThreadsInState(
+      this.state,
+      (tid, currentKey) => {
+        const authoritativeWs = activeSession && activeSession.id === tid ? activeSession.workspaceId : null;
+        const resolved = this.resolveProjectKeyForSession(tid, authoritativeWs);
+        if (isUnclassified(resolved)) return undefined;
+        if (isUnclassified(currentKey)) return resolved;
+        // Also repair if a session is currently active and its authoritative real workspace changed.
+        if (authoritativeWs && resolved !== currentKey) return resolved;
+        return undefined;
+      },
+      isUnclassified,
+    );
     if (migrated !== this.state) {
       this.state = migrated;
       this.saveState();
@@ -2108,11 +2128,27 @@ export class WorkspaceTabsController {
       list.append(newBtn);
     }
 
-    const sessions = projectKey && projectKey !== UNGROUPED_PROJECT_KEY
-      ? (this.index.projects.get(projectKey)?.sessionIds ?? [])
-          .map((id) => this.index.sessions.get(id))
-          .filter((s): s is IndexedSession => Boolean(s))
-      : [...this.index.sessions.values()].slice(0, 30);
+    const sessions =
+      projectKey && projectKey !== UNGROUPED_PROJECT_KEY
+        ? (this.index.projects.get(projectKey)?.sessionIds ?? [])
+            .map((id) => this.index.sessions.get(id))
+            .filter((s): s is IndexedSession => {
+              if (!s) return false;
+              if (
+                isUnclassifiedProjectKey(projectKey, this.index.projects) &&
+                !isUnclassifiedProjectKey(s.projectKey, this.index.projects)
+              ) {
+                return false;
+              }
+              return true;
+            })
+        : [...this.index.sessions.values()]
+            .filter((s) =>
+              projectKey === UNGROUPED_PROJECT_KEY
+                ? isUnclassifiedProjectKey(s.projectKey, this.index.projects)
+                : true,
+            )
+            .slice(0, 30);
 
     for (const sess of sessions) {
       const btn = document.createElement("button");
@@ -2281,8 +2317,15 @@ export class WorkspaceTabsController {
       return out.slice(0, 40);
     }
 
+    const isFallbackTarget = isUnclassifiedProjectKey(projectKey, this.index.projects);
     const proj = this.index.projects.get(projectKey);
-    for (const sid of proj?.sessionIds ?? []) addCandidate(sid);
+    for (const sid of proj?.sessionIds ?? []) {
+      const s = this.index.sessions.get(sid);
+      if (isFallbackTarget && s && !isUnclassifiedProjectKey(s.projectKey, this.index.projects)) {
+        continue;
+      }
+      addCandidate(sid);
+    }
     for (const s of this.index.sessions.values()) {
       if (s.projectKey === projectKey) addCandidate(s.id);
     }

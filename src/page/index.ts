@@ -261,21 +261,26 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
     const hostSec = makeSection(tr(locale, "customizedHosts"));
     const discovered = loadDiscoveredHosts();
     const hostMap = new Map<string, string>();
-    hostMap.set("local", locale === "zh-CN" ? "本地" : "Local");
+    hostMap.set("local", locale === "zh-CN" ? "本机" : "Local");
     for (const h of discovered) hostMap.set(h.key, h.defaultName);
     for (const k of Object.keys(settings.hostTagStyles)) {
       if (!hostMap.has(k)) hostMap.set(k, k);
     }
+    for (const k of settings.hiddenHosts) {
+      if (!hostMap.has(k)) hostMap.set(k, k);
+    }
 
+    const hiddenSet = new Set(settings.hiddenHosts);
     const hostList = document.createElement("div");
     hostList.className = "rmp-inv-list";
     for (const [hostKey, defaultName] of hostMap) {
       const st = settings.hostTagStyles[hostKey];
+      const isHidden = hiddenSet.has(hostKey);
       const iconId: HostTagIconId = st?.iconName ?? defaultHostIconForKey(hostKey);
       const colorMeta = st?.color ? getColorMeta(st.color) : undefined;
 
       const wrap = document.createElement("div");
-      wrap.className = "rmp-host-card";
+      wrap.className = `rmp-host-card${isHidden ? " is-hidden" : ""}`;
 
       const row = document.createElement("div");
       row.className = "rmp-inv-row";
@@ -294,7 +299,26 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
       const k = document.createElement("div");
       k.className = "rmp-inv-key";
       k.textContent = st?.customName ? `${st.customName} (${defaultName})` : defaultName;
+      if (isHidden) {
+        const pill = document.createElement("span");
+        pill.className = "rmp-host-hidden-pill";
+        pill.textContent = tr(locale, "hostTabHiddenBadge");
+        k.append(pill);
+      }
       info.append(k);
+
+      const visBtn = document.createElement("button");
+      visBtn.type = "button";
+      visBtn.className = "rmp-btn";
+      visBtn.textContent = tr(locale, isHidden ? "hostTabShowAction" : "hostTabHideAction");
+      visBtn.addEventListener("click", () => {
+        update((cur) => {
+          const nextHidden = cur.hiddenHosts.includes(hostKey)
+            ? cur.hiddenHosts.filter((x) => x !== hostKey)
+            : [...cur.hiddenHosts, hostKey];
+          return { ...cur, hiddenHosts: nextHidden };
+        });
+      });
 
       const editBtn = document.createElement("button");
       editBtn.type = "button";
@@ -305,7 +329,7 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
         render();
       });
 
-      row.append(badge, info, editBtn);
+      row.append(badge, info, visBtn, editBtn);
       if (st) {
         const clr = document.createElement("button");
         clr.type = "button";

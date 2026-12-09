@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.3.9-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.3.10-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -118,6 +118,9 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.3.10**
+  - **主机标签栏支持勾选显示 / 隐藏**：在主机栏右侧筛选漏斗下拉菜单中新增「显示的主机标签」勾选区，取消勾选即可隐藏对应主机标签（隐藏当前选中主机时自动切回「全部」，支持一键「全部显示」并持久化，亦可在「reMU 界面工坊」页管理与随 JSON 配置导入导出）；修复中文宿主下 `本机` 主机键识别。
+  - **已归属项目对话与外部「未归类」全面去重**：在侧栏 DOM、`SidebarIndex` 索引与顶部双层标签状态三层同步去重——已进入真实项目（含已折叠项目或项目任务包）的对话不再重复出现在远程「未归类」或外部未分组列表中，空重复分组自动收起；若项目被移除则自动恢复显示，置顶区不受影响。
 - **v0.3.9**
   - 修复 Windows 端与远程服务器文件查看/编辑问题：统一规范化远程路径分隔符（`\` → `/`）、保留子路径 / Relay 前缀、失败预览卡片不再误挂编辑按钮或 EmbedPDF 遮罩，并在 EmbedPDF 无法读取远程 PDF 时自动回退至 CodexHost 原生预览。
   - 修复少量本机文件在编辑器中误报「文件不存在」或「二进制文件」的问题：支持 Windows 前导斜杠盘符路径（`/C:/...`）、`file://` URI、UNC/`~/` 路径、`:line:col` 后缀容错、macOS NFC/NFD Unicode 文件名回退、Windows UTF-16 LE/BE 文本读写，以及按会话解析 `cwd` 并在直读失败时自动回退至宿主工作区文件流。

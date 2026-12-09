@@ -120,10 +120,32 @@ export function openThreadInPane(
   const { projectKey, threadId } = target;
   if (!projectKey || !threadId) return state;
   const updated = updateLeaf(state, paneId, (leaf) => {
-    const existingIndex = leaf.projects.findIndex((p) => p.projectKey === projectKey);
+    // Deduplicate: ensure `threadId` does not remain simultaneously in another project tab
+    // (e.g. `__ungrouped__` or remote fallback "未归类") within the same pane.
+    const cleaned: PaneProjectTab[] = [];
+    for (const proj of leaf.projects) {
+      if (proj.projectKey === projectKey) {
+        cleaned.push(proj);
+        continue;
+      }
+      const dupIdx = proj.threadIds.indexOf(threadId);
+      if (dupIdx < 0) {
+        cleaned.push(proj);
+        continue;
+      }
+      const nextIds = proj.threadIds.filter((id) => id !== threadId);
+      if (nextIds.length === 0) continue;
+      const nextActive =
+        proj.activeThreadId === threadId
+          ? nextIds[Math.min(dupIdx, nextIds.length - 1)]
+          : proj.activeThreadId;
+      cleaned.push({ ...proj, threadIds: nextIds, activeThreadId: nextActive });
+    }
+
+    const existingIndex = cleaned.findIndex((p) => p.projectKey === projectKey);
     let projects: PaneProjectTab[];
     if (existingIndex >= 0) {
-      const existing = leaf.projects[existingIndex];
+      const existing = cleaned[existingIndex];
       const threadIds = existing.threadIds.includes(threadId)
         ? existing.threadIds
         : [...existing.threadIds, threadId].slice(-MAX_THREADS_PER_PROJECT);
@@ -132,14 +154,14 @@ export function openThreadInPane(
         threadIds,
         activeThreadId: threadId,
       };
-      projects = leaf.projects.map((p, i) => (i === existingIndex ? nextProj : p));
+      projects = cleaned.map((p, i) => (i === existingIndex ? nextProj : p));
     } else {
       const nextProj: PaneProjectTab = {
         projectKey,
         threadIds: [threadId],
         activeThreadId: threadId,
       };
-      projects = [...leaf.projects, nextProj].slice(-MAX_PROJECTS_PER_PANE);
+      projects = [...cleaned, nextProj].slice(-MAX_PROJECTS_PER_PANE);
     }
     return {
       ...leaf,
@@ -729,12 +751,14 @@ export function countTotalOpenThreads(state: WorkspaceSplitState): number {
 
 /**
  * Automatically migrate already-open threads (e.g. remote sessions initially opened under
- * `__ungrouped__` before remote workspaces finished syncing) into their newly resolved
- * authoritative project tabs, preserving active pane/project/thread focus seamlessly.
+ * `__ungrouped__` or remote fallback "未归类" before remote workspaces finished syncing) into their
+ * newly resolved authoritative project tabs, AND deduplicate any thread sitting in both a real
+ * project tab and an unclassified bucket within the same pane.
  */
 export function reclassifyThreadsInState(
   state: WorkspaceSplitState,
   resolveProjectKey: (threadId: string, currentProjectKey: string) => string | undefined,
+  isUnclassifiedKey?: (projectKey: string) => boolean,
 ): WorkspaceSplitState {
   let anyChanged = false;
 
@@ -744,11 +768,28 @@ export function reclassifyThreadsInState(
     let leafChanged = false;
     const moves: Array<{ fromKey: string; toKey: string; threadId: string }> = [];
 
+    // Track real project ownership already present inside this pane so duplicates in unclassified
+    // tabs are always collapsed into the real project tab even before sidebar indexing catches up.
+    const realOwnerInPane = new Map<string, string>();
+    if (isUnclassifiedKey) {
+      for (const proj of node.projects) {
+        if (isUnclassifiedKey(proj.projectKey)) continue;
+        for (const tid of proj.threadIds) {
+          if (!realOwnerInPane.has(tid)) realOwnerInPane.set(tid, proj.projectKey);
+        }
+      }
+    }
+
     for (const proj of node.projects) {
       for (const tid of proj.threadIds) {
         const resolved = resolveProjectKey(tid, proj.projectKey);
         if (resolved && resolved !== proj.projectKey) {
           moves.push({ fromKey: proj.projectKey, toKey: resolved, threadId: tid });
+        } else if (isUnclassifiedKey?.(proj.projectKey)) {
+          const existingReal = realOwnerInPane.get(tid);
+          if (existingReal && existingReal !== proj.projectKey) {
+            moves.push({ fromKey: proj.projectKey, toKey: existingReal, threadId: tid });
+          }
         }
       }
     }
