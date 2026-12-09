@@ -115,7 +115,11 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
     const sub = document.createElement("p");
     sub.textContent = tr(locale, "studioSubtitle");
     headText.append(h1, sub);
-    headLeft.append(backBtn, headText);
+    // Avoid duplicating the Back button when the universal web PanelBackBar is already active above this page.
+    if (!document.documentElement.hasAttribute("data-cx-ext-remu-studio-panel-back-bar")) {
+      headLeft.append(backBtn);
+    }
+    headLeft.append(headText);
 
     const headRight = document.createElement("div");
     headRight.className = "rmp-header-actions";
@@ -379,11 +383,15 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
         | "compactSidebarCards"
         | "enableEmbedPdf"
         | "enableTextEditor"
-        | "dockQuotaOrbInFooter";
+        | "dockQuotaOrbInFooter"
+        | "enableUnreadGlow"
+        | "collapseNewSessionRow";
       label: string;
       desc?: string;
     }> = [
       { key: "autoSuggestProjectIcons", label: tr(locale, "toggleAutoIcons"), desc: tr(locale, "toggleAutoIconsDesc") },
+      { key: "enableUnreadGlow", label: tr(locale, "toggleUnreadGlow"), desc: tr(locale, "toggleUnreadGlowDesc") },
+      { key: "collapseNewSessionRow", label: tr(locale, "toggleCollapseNewSession"), desc: tr(locale, "toggleCollapseNewSessionDesc") },
       { key: "enableServerScroll", label: tr(locale, "toggleServerScroll"), desc: tr(locale, "toggleServerScrollDesc") },
       { key: "enableSubthreadFolding", label: tr(locale, "toggleSubthreadFold"), desc: tr(locale, "toggleSubthreadFoldDesc") },
       { key: "openSubthreadsInFloatingWindow", label: tr(locale, "toggleFloatingSubthreads"), desc: tr(locale, "toggleFloatingSubthreadsDesc") },

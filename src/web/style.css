@@ -5213,6 +5213,300 @@ body[data-ds-dark-theme] .remu-quota-dock-pill {
   transform-origin: bottom center;
 }
 
+/* ── 12. Universal Panel Back Bar (all non-conversation panels: plugins, roles, extensions) ── */
+.remu-panel-back-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 5px 14px 5px calc(12px + var(--dsh-frame-leading-clearance, 0px));
+  box-sizing: border-box;
+  background: var(--remu-tab-well, var(--dsw-specific-sidebar-fill));
+  border-bottom: 1px solid color-mix(in srgb, var(--remu-border) 82%, transparent);
+  z-index: 6;
+}
+
+[data-cx-region="app"][data-phone] .remu-panel-back-bar {
+  padding-left: max(52px, calc(12px + var(--dsh-frame-leading-clearance, 0px)));
+}
+
+.remu-panel-back-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--remu-accent) 34%, var(--remu-border));
+  background: color-mix(in srgb, var(--remu-accent) 11%, var(--remu-surface));
+  color: var(--remu-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.remu-panel-back-btn:hover {
+  background: color-mix(in srgb, var(--remu-accent) 18%, var(--remu-surface));
+  border-color: color-mix(in srgb, var(--remu-accent) 55%, var(--remu-border));
+  color: var(--remu-accent);
+}
+
+.remu-panel-back-btn:active {
+  transform: translateY(0.5px);
+}
+
+.remu-panel-back-ctx {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--remu-ink-2);
+  pointer-events: none;
+}
+
+.remu-panel-back-sep {
+  flex: none;
+  opacity: 0.48;
+}
+
+.remu-panel-back-project {
+  flex: none;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--remu-ink) 7%, transparent);
+  color: var(--remu-ink-2);
+}
+
+.remu-panel-back-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--remu-ink-2);
+}
+
+/* ── 13. Collapsible Top-Left New Session Bar (toggle immediately after CodexHost icon/logo) ── */
+[data-cx-ext-remu-studio-logo-row-enhanced] {
+  justify-content: flex-start !important;
+  gap: 4px !important;
+}
+
+[data-cx-ext-remu-studio-brand-compact] {
+  flex: 0 1 auto !important;
+  min-width: 0 !important;
+}
+
+[data-cx-ext-remu-studio-sidebar-toggle-end] {
+  margin-left: auto !important;
+}
+
+.remu-new-session-fold-slot {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 2px;
+  -webkit-app-region: no-drag;
+}
+
+.remu-new-session-fold-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--remu-ink-2));
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.remu-new-session-fold-btn:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--remu-accent-soft));
+  color: var(--remu-ink);
+}
+
+.remu-new-session-fold-btn[data-collapsed="true"] {
+  background: color-mix(in srgb, var(--remu-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--remu-accent) 28%, transparent);
+  color: var(--remu-accent);
+}
+
+.remu-new-session-fold-chevron {
+  display: block;
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform: rotate(0deg);
+}
+
+.remu-new-session-fold-btn[data-collapsed="true"] .remu-new-session-fold-chevron {
+  transform: rotate(-90deg);
+}
+
+[data-cx-ext-remu-studio-new-session-collapsed] {
+  display: none !important;
+}
+
+/* ── 14. Finished-but-Unread Breathing Glow (Conversations, Sub-threads, Projects, Packs & Tabs) ── */
+@keyframes remuUnreadBreatheCircle {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(0.95);
+    filter: drop-shadow(0 0 2px rgba(16, 185, 129, 0.35));
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+    filter: drop-shadow(0 0 6px rgba(16, 185, 129, 0.85));
+  }
+}
+
+@keyframes remuUnreadHaloPulse {
+  0%, 100% {
+    opacity: 0.16;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.56;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes remuUnreadBreatheRect {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px rgba(16, 185, 129, 0.32),
+      0 0 4px rgba(16, 185, 129, 0.22);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px rgba(16, 185, 129, 0.72),
+      0 0 12px rgba(16, 185, 129, 0.62);
+  }
+}
+
+@keyframes remuUnreadBreatheRectDark {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px rgba(52, 211, 153, 0.36),
+      0 0 5px rgba(52, 211, 153, 0.26);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px rgba(52, 211, 153, 0.82),
+      0 0 14px rgba(52, 211, 153, 0.68);
+  }
+}
+
+@keyframes remuUnreadTabIconGlow {
+  0%, 100% {
+    filter: drop-shadow(0 0 1.5px rgba(16, 185, 129, 0.32));
+  }
+  50% {
+    filter: drop-shadow(0 0 5px rgba(52, 211, 153, 0.92));
+  }
+}
+
+/* Circular SVG breathing aura around finished-unread conversation & sub-thread avatars */
+.remu-work-ring-unread .remu-svg-unread-breathe {
+  transform-box: view-box;
+  transform-origin: 14px 14px;
+  animation: remuUnreadBreatheCircle 2.2s ease-in-out infinite;
+}
+
+.remu-work-ring-unread .remu-svg-unread-halo {
+  transform-box: view-box;
+  transform-origin: 14px 14px;
+  animation: remuUnreadHaloPulse 2.2s ease-in-out infinite;
+}
+
+[data-cx-ext-remu-studio-conv-unread] {
+  box-shadow:
+    inset 0 0 0 1px rgba(16, 185, 129, 0.36),
+    0 0 8px rgba(16, 185, 129, 0.24) !important;
+}
+
+body[data-ds-dark-theme] [data-cx-ext-remu-studio-conv-unread] {
+  box-shadow:
+    inset 0 0 0 1px rgba(52, 211, 153, 0.44),
+    0 0 10px rgba(52, 211, 153, 0.32) !important;
+}
+
+[data-cx-ext-remu-studio-row-unread] [data-session-title],
+.remu-pack-session-row.is-unread .remu-pack-session-title {
+  font-weight: 560 !important;
+}
+
+/* Squircle breathing glow on Project & Task Pack icons with finished-unread chats */
+[data-cx-ext-remu-studio-project-unread] {
+  border-radius: 6px !important;
+  animation: remuUnreadBreatheRect 2.4s ease-in-out infinite;
+}
+
+body[data-ds-dark-theme] [data-cx-ext-remu-studio-project-unread] {
+  animation-name: remuUnreadBreatheRectDark;
+}
+
+[data-cx-ext-remu-studio-project-has-unread] [class*="titleText"],
+[data-cx-ext-remu-studio-project-has-unread] [class*="title"] {
+  font-weight: 600 !important;
+}
+
+.remu-pack-icon-slot.is-unread {
+  border-radius: 6px;
+  animation: remuUnreadBreatheRect 2.4s ease-in-out infinite;
+}
+
+body[data-ds-dark-theme] .remu-pack-icon-slot.is-unread {
+  animation-name: remuUnreadBreatheRectDark;
+}
+
+/* Folded sub-thread unread pill breathing glow */
+.remu-subcount-pill.is-unread {
+  border-color: color-mix(in srgb, #10b981 55%, var(--remu-border)) !important;
+  animation: remuUnreadBreatheRect 2.3s ease-in-out infinite;
+}
+
+body[data-ds-dark-theme] .remu-subcount-pill.is-unread {
+  border-color: color-mix(in srgb, #34d399 58%, var(--remu-border)) !important;
+  animation-name: remuUnreadBreatheRectDark;
+}
+
+/* Top 3-Tier Tabs: breathing glow on unread Project / Conversation / Sub-thread icons & done dot */
+.remu-proj-tab.is-unread > .remu-icon-tile,
+.remu-proj-tab.is-unread > .remu-proj-fallback-icon,
+.remu-thread-tab.is-unread > .remu-icon-tile,
+.remu-thread-tab.is-unread > .remu-tab-harness-badge,
+.remu-sub-tab.is-unread > .remu-icon-tile,
+.remu-sub-tab.is-unread > .remu-tab-harness-badge {
+  animation: remuUnreadTabIconGlow 2.2s ease-in-out infinite;
+}
+
+.is-unread .remu-status-dot.is-done {
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.72);
+  animation: remuUnreadBreatheCircle 2.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .remu-work-ring,
   .remu-svg-spin,
@@ -5223,12 +5517,24 @@ body[data-ds-dark-theme] .remu-quota-dock-pill {
   .remu-svg-wave,
   .remu-svg-relay-track,
   .remu-svg-relay-orbit,
+  .remu-svg-unread-breathe,
+  .remu-svg-unread-halo,
   .remu-work-sheen-clip,
   [data-remu-preview-anim]::after,
   [data-cx-ext-remu-studio-card-border-flowing-rainbow],
+  [data-cx-ext-remu-studio-project-unread],
+  .remu-pack-icon-slot.is-unread,
+  .remu-subcount-pill.is-unread,
+  .remu-proj-tab.is-unread > .remu-icon-tile,
+  .remu-proj-tab.is-unread > .remu-proj-fallback-icon,
+  .remu-thread-tab.is-unread > .remu-icon-tile,
+  .remu-thread-tab.is-unread > .remu-tab-harness-badge,
+  .remu-sub-tab.is-unread > .remu-icon-tile,
+  .remu-sub-tab.is-unread > .remu-tab-harness-badge,
   .remu-preview-border-flowingRainbow,
   .remu-status-dot.is-running,
   .remu-status-dot.is-awaiting-subs,
+  .remu-status-dot.is-done,
   .remu-subcount-dot.is-running,
   .remu-thread-tab.is-flash {
     animation: none !important;

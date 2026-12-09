@@ -45,6 +45,8 @@ export interface RemuStudioSettings {
   enableEmbedPdf: boolean;
   enableTextEditor: boolean;
   dockQuotaOrbInFooter: boolean;
+  enableUnreadGlow: boolean;
+  collapseNewSessionRow: boolean;
   workspaceIcons: Record<string, CustomIconStyle>;
   workspaceColors: Record<string, ColorTagId>;
   threadIcons: Record<string, CustomIconStyle>;
@@ -71,6 +73,8 @@ export const DEFAULT_SETTINGS: RemuStudioSettings = {
   enableEmbedPdf: true,
   enableTextEditor: true,
   dockQuotaOrbInFooter: true,
+  enableUnreadGlow: true,
+  collapseNewSessionRow: false,
   workspaceIcons: {},
   workspaceColors: {},
   threadIcons: {},
@@ -253,6 +257,14 @@ export function normalizeSettings(raw: unknown): RemuStudioSettings {
       typeof raw.dockQuotaOrbInFooter === "boolean"
         ? raw.dockQuotaOrbInFooter
         : DEFAULT_SETTINGS.dockQuotaOrbInFooter,
+    enableUnreadGlow:
+      typeof raw.enableUnreadGlow === "boolean"
+        ? raw.enableUnreadGlow
+        : DEFAULT_SETTINGS.enableUnreadGlow,
+    collapseNewSessionRow:
+      typeof raw.collapseNewSessionRow === "boolean"
+        ? raw.collapseNewSessionRow
+        : DEFAULT_SETTINGS.collapseNewSessionRow,
     workspaceIcons: sanitizeIconRecord(raw.workspaceIcons),
     workspaceColors: sanitizeColorRecord(raw.workspaceColors),
     threadIcons: sanitizeIconRecord(raw.threadIcons),

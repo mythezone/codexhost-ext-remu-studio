@@ -15,6 +15,8 @@ export interface IndexedProject {
   isRemote: boolean;
   /** True for CodexHost's synthetic per-host remote fallback bucket (`projectId === null`). */
   isRemoteFallback?: boolean;
+  /** True when the project (collapsed or expanded) contains at least one finished-unread conversation or sub-thread. */
+  hasUnread?: boolean;
   expanded: boolean;
   sessionIds: string[];
   rowEl?: HTMLElement;
@@ -32,6 +34,8 @@ export interface IndexedSession {
   status: SessionLiveStatus;
   /** True when the session itself is not actively running, but one or more delegated sub-threads are running. */
   awaitingSubthreads?: boolean;
+  /** True when one or more delegated sub-threads finished running and remain unread. */
+  hasUnreadSubthreads?: boolean;
   isRemote: boolean;
   isBlank?: boolean;
   updatedAtMs?: number;
@@ -484,6 +488,7 @@ export class SidebarIndex {
           (isRemote ? selectedRemoteTabName : undefined);
         if (hostId && hostName) hostNameByHostId.set(hostId, hostName);
         const expanded = row.getAttribute("aria-expanded") === "true";
+        const domHasUnread = row.querySelector('[data-project-activity="done"]') !== null;
 
         const proj: IndexedProject = {
           key,
@@ -493,6 +498,7 @@ export class SidebarIndex {
           cwd: this.cache.projects[key]?.cwd,
           isRemote,
           ...(isRemoteFallback ? { isRemoteFallback: true } : {}),
+          ...(domHasUnread ? { hasUnread: true } : {}),
           expanded,
           sessionIds: [],
           rowEl: row,
@@ -841,7 +847,7 @@ export class SidebarIndex {
       }
     }
 
-    // Propagate "awaiting running sub-threads" bottom-up from any running descendant to idle ancestors.
+    // Propagate "awaiting running sub-threads" & "has unread finished sub-threads" bottom-up.
     const markAncestorsAwaiting = (childId: string): void => {
       const seen = new Set<string>([childId]);
       let parentId = this.tree.parents[childId];
@@ -854,14 +860,38 @@ export class SidebarIndex {
         parentId = this.tree.parents[parentId];
       }
     };
+    const markAncestorsUnread = (childId: string): void => {
+      const seen = new Set<string>([childId]);
+      let parentId = this.tree.parents[childId];
+      while (parentId && !seen.has(parentId) && seen.size < 16) {
+        seen.add(parentId);
+        const parentSess = nextSessions.get(parentId);
+        if (parentSess) {
+          parentSess.hasUnreadSubthreads = true;
+        }
+        parentId = this.tree.parents[parentId];
+      }
+    };
     for (const session of nextSessions.values()) {
       if (session.status === "running" || session.awaitingSubthreads) {
         markAncestorsAwaiting(session.id);
+      }
+      if (session.status === "done" || session.hasUnreadSubthreads) {
+        markAncestorsUnread(session.id);
       }
     }
     for (const [sid, node] of Object.entries(this.tree.nodes)) {
       if (!node.archived && node.status === "running") {
         markAncestorsAwaiting(sid);
+      }
+    }
+
+    // Propagate unread completion status up to owning Projects (covers both expanded & collapsed projects).
+    for (const session of nextSessions.values()) {
+      if (session.status !== "done" && !session.hasUnreadSubthreads) continue;
+      if (session.projectKey && session.projectKey !== UNGROUPED_PROJECT_KEY) {
+        const proj = nextProjects.get(session.projectKey);
+        if (proj) proj.hasUnread = true;
       }
     }
 
@@ -916,6 +946,9 @@ export class SidebarIndex {
     const hasSubagentRunningLabel = hiddenTexts.some((t) =>
       /(?:子智能体运行中|subagents?\s+running)/i.test(t),
     );
+    const hasFoldedUnreadSub =
+      row.querySelector('[data-thread-ring="completed"], [data-thread-ring] [data-state="done"]') !== null ||
+      hiddenTexts.some((t) => /\d+\s*(?:条?未读|unread)/i.test(t));
     const isSubagentOnlyOngoing =
       rawStatus === "ongoing" && hasSubagentRunningLabel && !hasSelfRunningLabel;
     const mappedStatus: SessionLiveStatus = isSubagentOnlyOngoing
@@ -924,6 +957,7 @@ export class SidebarIndex {
     const status = mergeStatus(existing?.status ?? "", mappedStatus);
     const awaitingSubthreads =
       status !== "running" && (Boolean(existing?.awaitingSubthreads) || isSubagentOnlyOngoing);
+    const hasUnreadSubthreads = Boolean(existing?.hasUnreadSubthreads) || hasFoldedUnreadSub;
     const isRemote =
       existing?.isRemote ||
       id.startsWith("web-remote:") ||
@@ -940,6 +974,7 @@ export class SidebarIndex {
       harnessIconSvg,
       status,
       ...(awaitingSubthreads ? { awaitingSubthreads: true } : {}),
+      ...(hasUnreadSubthreads ? { hasUnreadSubthreads: true } : {}),
       isRemote,
       updatedAtMs: existing?.updatedAtMs,
       rowEl: row.getBoundingClientRect().width > 0 ? row : (existing?.rowEl ?? row),

@@ -606,10 +606,10 @@ export class WorkspaceTabsController {
                 const s = this.index.sessions.get(tid);
                 const deco = this.settings.threadDecorations[tid];
                 const tIcon = this.settings.threadIcons[tid];
-                return `${tid}:${s?.title ?? ""}:${s?.status ?? ""}:${s?.awaitingSubthreads ? 1 : 0}:${s?.harnessId ?? ""}:${s?.harnessIconUrl ?? ""}:${deco?.sticker ?? ""}:${tIcon?.preset ?? ""}`;
+                return `${tid}:${s?.title ?? ""}:${s?.status ?? ""}:${s?.awaitingSubthreads ? 1 : 0}:${s?.hasUnreadSubthreads ? 1 : 0}:${s?.harnessId ?? ""}:${s?.harnessIconUrl ?? ""}:${deco?.sticker ?? ""}:${tIcon?.preset ?? ""}`;
               })
               .join(",");
-            return `${p.projectKey}:${proj?.label ?? ""}:${proj?.hostName ?? ""}:${icon?.preset ?? ""}:${icon?.color ?? ""}:${p.activeThreadId ?? ""}[${tMeta}]`;
+            return `${p.projectKey}:${proj?.label ?? ""}:${proj?.hostName ?? ""}:${proj?.hasUnread ? 1 : 0}:${icon?.preset ?? ""}:${icon?.color ?? ""}:${p.activeThreadId ?? ""}[${tMeta}]`;
           })
           .join("|");
         const activeRoot = activeTid ? buildThreadRelations(this.index.tree).rootOf(activeTid) : "";
@@ -628,7 +628,7 @@ export class WorkspaceTabsController {
       .join("||");
 
     const isPhone = Boolean(this.appFrame?.hasAttribute("data-phone"));
-    const sig = `${multiPane}|${isPhone}|${this.state.focusedPaneId}|${this.state.maximizedPaneId ?? ""}|${this.settings.theme}|${this.isDark}|${this.locale}|${tabMetaFingerprint}`;
+    const sig = `${multiPane}|${isPhone}|${this.state.focusedPaneId}|${this.state.maximizedPaneId ?? ""}|${this.settings.theme}|${this.settings.enableUnreadGlow ? 1 : 0}|${this.isDark}|${this.locale}|${tabMetaFingerprint}`;
     if (!this.forceRender && sig === this.lastRenderSig) {
       if (this.splitMount && !this.splitMount.container.hidden) this.syncPaneRects();
       return;
@@ -1046,13 +1046,17 @@ export class WorkspaceTabsController {
           projStatus = "running";
         } else if (s?.awaitingSubthreads && projStatus !== "running") {
           projStatus = "awaiting-subs";
-        } else if (st === "done" && !projStatus) {
+        } else if ((st === "done" || s?.hasUnreadSubthreads) && !projStatus) {
           projStatus = "done";
         }
       }
+      if (!projStatus && projMeta?.hasUnread) {
+        projStatus = "done";
+      }
 
+      const isProjUnread = this.settings.enableUnreadGlow && projStatus === "done";
       const tab = document.createElement("div");
-      tab.className = `remu-proj-tab ${isActive ? "is-active" : ""}`;
+      tab.className = `remu-proj-tab ${isActive ? "is-active" : ""}${isProjUnread ? " is-unread" : ""}`;
       tab.setAttribute("role", "tab");
       tab.setAttribute("aria-selected", String(isActive));
       tab.draggable = false;
@@ -1365,6 +1369,7 @@ export class WorkspaceTabsController {
           (node?.status === "waiting" ? "waiting" : node?.status === "running" ? "running" : "");
         if (aggStatus !== "waiting" && aggStatus !== "running") {
           let hasRunningDesc = Boolean(sess?.awaitingSubthreads);
+          let hasUnreadDesc = Boolean(sess?.hasUnreadSubthreads);
           for (const d of descendants) {
             const ds = this.index.sessions.get(d.id)?.status || this.index.tree.nodes[d.id]?.status || "";
             if (ds === "waiting") {
@@ -1372,14 +1377,18 @@ export class WorkspaceTabsController {
               break;
             }
             if (ds === "running") hasRunningDesc = true;
+            else if (ds === "done") hasUnreadDesc = true;
           }
           if (aggStatus !== "waiting" && hasRunningDesc) {
             aggStatus = "awaiting-subs";
+          } else if (!aggStatus && hasUnreadDesc) {
+            aggStatus = "done";
           }
         }
 
+        const isThreadUnread = this.settings.enableUnreadGlow && aggStatus === "done";
         const tab = document.createElement("div");
-        tab.className = `remu-thread-tab ${isCurrent ? "is-active" : ""}`;
+        tab.className = `remu-thread-tab ${isCurrent ? "is-active" : ""}${isThreadUnread ? " is-unread" : ""}`;
         tab.setAttribute("role", "tab");
         tab.setAttribute("aria-selected", String(isCurrent));
         tab.draggable = false;
@@ -1637,8 +1646,9 @@ export class WorkspaceTabsController {
       this.enableWheelScroll(subList);
 
       for (const member of subMembers) {
+        const isSubUnread = this.settings.enableUnreadGlow && member.status === "done";
         const subTab = document.createElement("div");
-        subTab.className = `remu-sub-tab ${member.isCurrent ? "is-active" : ""} ${member.isRoot ? "is-root" : ""}`;
+        subTab.className = `remu-sub-tab ${member.isCurrent ? "is-active" : ""} ${member.isRoot ? "is-root" : ""}${isSubUnread ? " is-unread" : ""}`;
         subTab.setAttribute("role", "tab");
         subTab.setAttribute("aria-selected", String(member.isCurrent));
         subTab.dataset.remuThreadId = member.id;

@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.3.10-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.3.11-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -118,6 +118,10 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.3.11**
+  - **全界面通用「返回对话」顶栏**：进入技能鸭等任意第三方插件页，以及默认的角色、插件、导入等非对话界面时，主区域顶部自动挂载清爽的「← 返回对话」导航条并显示将返回的原项目与对话标题，一键回到进入前的对话（且自动避让 macOS 红绿灯与移动端抽屉按钮，不与插件页自身标题栏重叠）。
+  - **未读已完成对话 / 子对话 / 项目图标呼吸发光**：当任务完成且尚未阅读时，为侧栏对话与子对话的圆形头像添加正圆形翡翠绿 SVG 呼吸发光环，为含未读子对话的主对话提供柔和虚线光晕，为含未读完成项的项目图标、任务包图标及顶部三层标签同步呈现呼吸发光效果，点开阅读后自动消退（可在「reMU 界面工坊」开关）。
+  - **左上角「新会话」与功能导航区支持折叠**：在侧栏左上角 CodexHost 图标与品牌名正后方新增紧凑折叠按钮，一键收起/展开「新会话」与下方功能入口以腾出更多项目与对话空间；侧栏收起为窄 Rail 时自动让位，状态持久化保存。
 - **v0.3.10**
   - **主机标签栏支持勾选显示 / 隐藏**：在主机栏右侧筛选漏斗下拉菜单中新增「显示的主机标签」勾选区，取消勾选即可隐藏对应主机标签（隐藏当前选中主机时自动切回「全部」，支持一键「全部显示」并持久化，亦可在「reMU 界面工坊」页管理与随 JSON 配置导入导出）；修复中文宿主下 `本机` 主机键识别。
   - **已归属项目对话与外部「未归类」全面去重**：在侧栏 DOM、`SidebarIndex` 索引与顶部双层标签状态三层同步去重——已进入真实项目（含已折叠项目或项目任务包）的对话不再重复出现在远程「未归类」或外部未分组列表中，空重复分组自动收起；若项目被移除则自动恢复显示，置顶区不受影响。

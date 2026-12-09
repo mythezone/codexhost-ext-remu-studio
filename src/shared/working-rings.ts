@@ -129,3 +129,29 @@ export function buildSubagentRelayRingElement(isDark: boolean, sizePx = 28): HTM
     `</svg>`;
   return wrap;
 }
+
+/**
+ * Calm circular breathing glow ring for conversations / sub-threads that have finished running
+ * and have not yet been read (`completionUnread` / `data-state="done"`).
+ */
+export function buildUnreadGlowRingElement(
+  isDark: boolean,
+  options: { readonly subtle?: boolean; readonly sizePx?: number } = {},
+): HTMLElement {
+  const sizePx = options.sizePx ?? 28;
+  const subtle = Boolean(options.subtle);
+  const wrap = document.createElement("span");
+  wrap.className = `remu-work-ring remu-work-ring-unread${subtle ? " is-subtle" : ""}`;
+  wrap.setAttribute("aria-hidden", "true");
+  wrap.style.width = `${sizePx}px`;
+  wrap.style.height = `${sizePx}px`;
+  const glowColor = isDark ? "#34D399" : "#10B981";
+  wrap.style.setProperty("--remu-unread-color", glowColor);
+
+  wrap.innerHTML =
+    `<svg width="${sizePx}" height="${sizePx}" viewBox="0 0 28 28" class="remu-work-svg" aria-hidden="true">` +
+    `<circle class="remu-svg-unread-halo" cx="14" cy="14" r="12.4" fill="none" stroke="${glowColor}" stroke-width="${subtle ? "2.4" : "3.2"}" stroke-opacity="${subtle ? "0.24" : "0.34"}"/>` +
+    `<circle class="remu-svg-unread-breathe" cx="14" cy="14" r="12.1" fill="none" stroke="${glowColor}" stroke-width="${subtle ? "1.45" : "1.85"}"${subtle ? ' stroke-dasharray="3.2 2.4"' : ""}/>` +
+    `</svg>`;
+  return wrap;
+}

@@ -19,6 +19,7 @@ import {
 } from "../shared/palette.js";
 import {
   buildSubagentRelayRingElement,
+  buildUnreadGlowRingElement,
   buildWorkingRingElement,
 } from "../shared/working-rings.js";
 import { tr, type StudioLocale } from "../shared/i18n.js";
@@ -147,7 +148,14 @@ export class IconDecorationManager {
       const origHost = hostMetaEl ? this.captureOrigText(hostMetaEl) : "";
       const hostStyle = origHost ? settings.hostTagStyles[origHost] : undefined;
 
-      const sig = JSON.stringify({ iconStyle, colorTag, hostStyle, isDark, locale });
+      const projActivityEl = row.querySelector<HTMLElement>("[data-project-activity]");
+      const projActivity = projActivityEl?.getAttribute("data-project-activity") ?? "";
+      const isProjectUnread =
+        settings.enableUnreadGlow &&
+        projActivity !== "ongoing" &&
+        (projActivity === "done" || Boolean(index.projects.get(key)?.hasUnread));
+
+      const sig = JSON.stringify({ iconStyle, colorTag, hostStyle, isProjectUnread, isDark, locale });
       const hasTrigger = this.triggerMounts.get(row)?.mount.container.isConnected === true;
       if (this.sigs.get(row) === sig && hasTrigger) continue;
       this.sigs.set(row, sig);
@@ -162,6 +170,16 @@ export class IconDecorationManager {
         safeUnmark(this.dom, slot, "icon-replaced");
         safeUnmark(this.dom, slot, "project-rect-slot");
         this.disposeMount(this.iconMounts, slot);
+      }
+
+      if (slot && isProjectUnread) {
+        safeMark(this.dom, slot, "project-unread");
+        safeMark(this.dom, row, "project-has-unread");
+        this.markedEls.add(slot);
+        this.markedEls.add(row);
+      } else {
+        if (slot) safeUnmark(this.dom, slot, "project-unread");
+        safeUnmark(this.dom, row, "project-has-unread");
       }
 
       if (colorTag) {
@@ -233,6 +251,27 @@ export class IconDecorationManager {
         : isAwaitingSubthreads
           ? "awaiting-subs"
           : "none";
+      const hasDomDone =
+        row.querySelector('[data-session-status="done"]') !== null ||
+        row.querySelector('[class*="timeStatus"] [data-state="done"]') !== null ||
+        row.querySelector('[class*="trailing"] [data-state="done"]') !== null;
+      const hasDomChildDone = Boolean(
+        owningBranch &&
+          owningBranch.getAttribute("data-thread-branch") === sid &&
+          owningBranch.querySelector(
+            ':scope > [role="group"] [data-session-status="done"], :scope > [role="group"] [data-state="done"]',
+          ),
+      );
+      const isSelfUnread = hasDomDone || sess?.status === "done";
+      const isSubsUnread = !isSelfUnread && (Boolean(sess?.hasUnreadSubthreads) || hasDomChildDone);
+      const unreadMode: "none" | "self" | "subs" =
+        settings.enableUnreadGlow && runMode === "none"
+          ? isSelfUnread
+            ? "self"
+            : isSubsUnread
+              ? "subs"
+              : "none"
+          : "none";
       const anim = settings.workingAnimation;
 
       const hostBadge = row.querySelector<HTMLElement>('[class*="hostBadge"]');
@@ -269,7 +308,7 @@ export class IconDecorationManager {
         );
       }
 
-      const sig = JSON.stringify({ iconStyle, deco, runMode, anim, hostStyle, nativeImgBroken, isDark, locale });
+      const sig = JSON.stringify({ iconStyle, deco, runMode, unreadMode, anim, hostStyle, nativeImgBroken, isDark, locale });
       const hasTrigger = this.triggerMounts.get(row)?.mount.container.isConnected === true;
       if (this.sigs.get(row) === sig && hasTrigger) continue;
       this.sigs.set(row, sig);
@@ -277,9 +316,15 @@ export class IconDecorationManager {
       // Mark the row itself when running or awaiting sub-threads so CSS cancels CodexHost's native right-side spinner.
       if (runMode !== "none") {
         safeMark(this.dom, row, "row-running");
+        safeUnmark(this.dom, row, "row-unread");
+        this.markedEls.add(row);
+      } else if (unreadMode !== "none") {
+        safeUnmark(this.dom, row, "row-running");
+        safeMark(this.dom, row, "row-unread");
         this.markedEls.add(row);
       } else {
         safeUnmark(this.dom, row, "row-running");
+        safeUnmark(this.dom, row, "row-unread");
       }
 
       if (avatarSlot) {
@@ -302,6 +347,8 @@ export class IconDecorationManager {
         if (runMode === "running") {
           safeMark(this.dom, avatarSlot, "conv-running");
           safeUnmark(this.dom, avatarSlot, "conv-awaiting-subs");
+          safeUnmark(this.dom, avatarSlot, "conv-unread");
+          safeUnmark(this.dom, avatarSlot, "conv-unread-subs");
           const accent = iconStyle
             ? getColorMeta(iconStyle.color).swatch
             : isDark
@@ -311,10 +358,21 @@ export class IconDecorationManager {
         } else if (runMode === "awaiting-subs") {
           safeUnmark(this.dom, avatarSlot, "conv-running");
           safeMark(this.dom, avatarSlot, "conv-awaiting-subs");
+          safeUnmark(this.dom, avatarSlot, "conv-unread");
+          safeUnmark(this.dom, avatarSlot, "conv-unread-subs");
           this.mountAwaitingSubthreadsRing(avatarSlot, isDark);
+        } else if (unreadMode !== "none") {
+          safeUnmark(this.dom, avatarSlot, "conv-running");
+          safeUnmark(this.dom, avatarSlot, "conv-awaiting-subs");
+          safeMark(this.dom, avatarSlot, "conv-unread");
+          if (unreadMode === "subs") safeMark(this.dom, avatarSlot, "conv-unread-subs");
+          else safeUnmark(this.dom, avatarSlot, "conv-unread-subs");
+          this.mountUnreadGlowRing(avatarSlot, isDark, unreadMode === "subs");
         } else {
           safeUnmark(this.dom, avatarSlot, "conv-running");
           safeUnmark(this.dom, avatarSlot, "conv-awaiting-subs");
+          safeUnmark(this.dom, avatarSlot, "conv-unread");
+          safeUnmark(this.dom, avatarSlot, "conv-unread-subs");
           this.disposeMount(this.workRingMounts, avatarSlot);
         }
       }
@@ -493,6 +551,25 @@ export class IconDecorationManager {
     rec.mount.container.replaceChildren(ring);
   }
 
+  private mountUnreadGlowRing(slot: HTMLElement, isDark: boolean, subtle: boolean): void {
+    let rec = this.workRingMounts.get(slot);
+    if (!rec || !rec.mount.container.isConnected || rec.mount.container.parentElement !== slot) {
+      rec?.mount.dispose();
+      const mount = this.dom.mount(slot, "append");
+      if (!mount) return;
+      mount.container.className = "remu-work-ring-mount";
+      rec = { mount };
+      this.workRingMounts.set(slot, rec);
+    }
+    const sig = `unread|${isDark ? 1 : 0}|${subtle ? 1 : 0}`;
+    if (rec.mount.container.dataset.remuWorkSig === sig) return;
+    rec.mount.container.dataset.remuWorkSig = sig;
+    rec.mount.container.style.setProperty("--remu-work-color", isDark ? "#34D399" : "#10B981");
+
+    const ring = buildUnreadGlowRingElement(isDark, { subtle });
+    rec.mount.container.replaceChildren(ring);
+  }
+
   private mountSticker(row: HTMLElement, sticker: string): void {
     let rec = this.badgeMounts.get(row);
     if (!rec || !rec.mount.container.isConnected || rec.mount.container.parentElement !== row) {
@@ -596,10 +673,15 @@ export class IconDecorationManager {
       for (const attr of [
         "icon-replaced",
         "project-rect-slot",
+        "project-unread",
+        "project-has-unread",
         "conv-circle-slot",
         "conv-running",
         "conv-awaiting-subs",
+        "conv-unread",
+        "conv-unread-subs",
         "row-running",
+        "row-unread",
         "project-tinted",
         "card-tinted",
         "host-meta-styled",

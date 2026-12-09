@@ -45,6 +45,8 @@ import {
   type WebActiveSessionInfo,
 } from "./sidebar-index.js";
 import { SidebarDedupManager } from "./sidebar-dedup.js";
+import { PanelBackBarManager } from "./panel-back-bar.js";
+import { SidebarHeaderFoldManager } from "./sidebar-header-fold.js";
 import { SubthreadFoldManager } from "./subthreads.js";
 import { PANE_QUERY_PARAM, WorkspaceTabsController } from "./workspace-tabs.js";
 import { DocumentPreviewEnhancer } from "./document-enhancer.js";
@@ -273,6 +275,8 @@ export function activate(api: CodexHostWebApi): () => void {
   let refreshTimer: number | null = null;
   let activeModalClose: (() => void) | null = null;
   let lastActiveSessionId: string | null = null;
+  let lastActiveSessionTitle = "";
+  let lastActiveProjectLabel = "";
   try {
     lastActiveSessionId = window.sessionStorage.getItem(LAST_SESSION_STORAGE_KEY) || null;
   } catch {
@@ -282,6 +286,7 @@ export function activate(api: CodexHostWebApi): () => void {
   const rememberActiveSession = (session: WebActiveSessionInfo | null): void => {
     if (!session?.id) return;
     lastActiveSessionId = session.id;
+    if (session.title) lastActiveSessionTitle = session.title;
     try {
       window.sessionStorage.setItem(LAST_SESSION_STORAGE_KEY, session.id);
     } catch {
@@ -653,6 +658,14 @@ export function activate(api: CodexHostWebApi): () => void {
     },
   });
   const sidebarDedup = new SidebarDedupManager(api.dom);
+  const sidebarHeaderFold = new SidebarHeaderFoldManager(api.dom, (nextCollapsed) => {
+    persistSettings((cur) =>
+      cur.collapseNewSessionRow === nextCollapsed
+        ? cur
+        : { ...cur, collapseNewSessionRow: nextCollapsed },
+    );
+  });
+  let panelBackBar!: PanelBackBarManager;
   const decorations = new IconDecorationManager(api.dom, {
     onCustomizeProject: openProjectPicker,
     onCustomizeThread: openThreadPicker,
@@ -759,6 +772,74 @@ export function activate(api: CodexHostWebApi): () => void {
     },
   });
 
+  const fallbackReturnToChat = (preferredId?: string): void => {
+    if (preferredId) {
+      const targetRow = document.querySelector<HTMLElement>(
+        `[data-cx-region="sidebar"] [data-row-key="session:${CSS.escape(preferredId)}"], ` +
+          `[data-cx-region="sidebar"] [data-row-key="recent:${CSS.escape(preferredId)}"]`,
+      );
+      if (targetRow) {
+        targetRow.click();
+        return;
+      }
+    }
+    const sidebarRow = document.querySelector<HTMLElement>(
+      '[data-cx-region="sidebar"] [data-row-key^="session:"][aria-selected="true"], ' +
+        '[data-cx-region="sidebar"] [data-row-key^="session:"], ' +
+        '[data-cx-region="sidebar"] [data-row-key^="recent:"]',
+    );
+    if (sidebarRow) {
+      sidebarRow.click();
+      return;
+    }
+    const newChatBtn = document.querySelector<HTMLButtonElement>(
+      '[data-cx-region="sidebar"] button[class*="newSession"], ' +
+        '[data-cx-region="sidebar"] button[aria-label*="新会话"], ' +
+        '[data-cx-region="sidebar"] button[aria-label*="新对话"], ' +
+        '[data-cx-region="sidebar"] button[aria-label*="New thread"], ' +
+        '[data-cx-region="sidebar"] button[aria-label*="New session"], ' +
+        '[data-cx-region="sidebar"] button[aria-label*="New chat"]',
+    );
+    if (newChatBtn) {
+      newChatBtn.click();
+    } else if (window.history.length > 1) {
+      window.history.back();
+    }
+  };
+
+  const returnToPreviousConversation = (): void => {
+    const candidates: string[] = [];
+    if (lastActiveSessionId) candidates.push(lastActiveSessionId);
+    try {
+      const stored = window.sessionStorage.getItem(LAST_SESSION_STORAGE_KEY);
+      if (stored) candidates.push(stored);
+    } catch {
+      // Ignore storage failures.
+    }
+    for (const sid of index.sessions.keys()) {
+      candidates.push(sid);
+      break;
+    }
+    const targetId = candidates.find((id) => typeof id === "string" && id.trim().length > 0);
+    if (targetId && api.navigate) {
+      void api.navigate.openThread(targetId).catch(() => {
+        fallbackReturnToChat(targetId);
+      });
+      // Safety net: if `openThread` didn't exit the panel (e.g. archived/deleted target), fall back cleanly.
+      window.setTimeout(() => {
+        if (disposed) return;
+        const hasConv = Boolean(
+          document.querySelector('[data-cx-region="conversation"], [data-split-workspace]'),
+        );
+        if (!hasConv) fallbackReturnToChat(targetId);
+      }, 140);
+      return;
+    }
+    fallbackReturnToChat(targetId);
+  };
+
+  panelBackBar = new PanelBackBarManager(api.dom, returnToPreviousConversation);
+
   const runRefresh = (): void => {
     refreshTimer = null;
     if (disposed) return;
@@ -772,6 +853,13 @@ export function activate(api: CodexHostWebApi): () => void {
     index.scan(document, activeSession);
     checkPendingNewPackSession(activeSession);
 
+    if (lastActiveSessionId) {
+      const idxSess = index.sessions.get(lastActiveSessionId);
+      if (idxSess?.title) lastActiveSessionTitle = idxSess.title;
+      const idxProj = index.getProjectForSession(lastActiveSessionId);
+      lastActiveProjectLabel = idxProj && !idxProj.isRemoteFallback ? idxProj.label : "";
+    }
+
     serverScroll.setConfig(
       settings.enableServerScroll,
       locale,
@@ -781,6 +869,7 @@ export function activate(api: CodexHostWebApi): () => void {
     );
     serverScroll.sync(document);
 
+    sidebarHeaderFold.sync(document, settings.collapseNewSessionRow, locale);
     sidebarDedup.sync(document, index, settings, activeSession);
     decorations.sync(document, settings, index, isDark, locale);
 
@@ -798,6 +887,12 @@ export function activate(api: CodexHostWebApi): () => void {
       activeSession,
       isDark,
       locale,
+    });
+
+    panelBackBar.sync(document, locale, {
+      sessionId: lastActiveSessionId,
+      title: lastActiveSessionTitle || undefined,
+      projectLabel: lastActiveProjectLabel || undefined,
     });
 
     docEnhancer.setConfig({
@@ -842,49 +937,7 @@ export function activate(api: CodexHostWebApi): () => void {
 
   const onExitExtensionPage = (event: Event): void => {
     event.preventDefault();
-    const candidates: string[] = [];
-    if (lastActiveSessionId) candidates.push(lastActiveSessionId);
-    try {
-      const stored = window.sessionStorage.getItem(LAST_SESSION_STORAGE_KEY);
-      if (stored) candidates.push(stored);
-    } catch {
-      // Ignore storage failures.
-    }
-    for (const sid of index.sessions.keys()) {
-      candidates.push(sid);
-      break;
-    }
-    const targetId = candidates.find((id) => typeof id === "string" && id.trim().length > 0);
-    if (targetId && api.navigate) {
-      void api.navigate.openThread(targetId).catch(() => {
-        const fallbackRow = document.querySelector<HTMLElement>(
-          `[data-cx-region="sidebar"] [data-row-key="session:${CSS.escape(targetId)}"], ` +
-            '[data-cx-region="sidebar"] [data-row-key^="session:"], ' +
-            '[data-cx-region="sidebar"] [data-row-key^="recent:"]',
-        );
-        fallbackRow?.click();
-      });
-      return;
-    }
-    const sidebarRow = document.querySelector<HTMLElement>(
-      '[data-cx-region="sidebar"] [data-row-key^="session:"][aria-selected="true"], ' +
-        '[data-cx-region="sidebar"] [data-row-key^="session:"], ' +
-        '[data-cx-region="sidebar"] [data-row-key^="recent:"]',
-    );
-    if (sidebarRow) {
-      sidebarRow.click();
-      return;
-    }
-    const newChatBtn = document.querySelector<HTMLButtonElement>(
-      '[data-cx-region="sidebar"] button[aria-label*="新对话"], ' +
-        '[data-cx-region="sidebar"] button[aria-label*="New thread"], ' +
-        '[data-cx-region="sidebar"] button[aria-label*="New chat"]',
-    );
-    if (newChatBtn) {
-      newChatBtn.click();
-    } else if (window.history.length > 1) {
-      window.history.back();
-    }
+    returnToPreviousConversation();
   };
   window.addEventListener("remu-studio:exit-page", onExitExtensionPage);
 
@@ -895,7 +948,7 @@ export function activate(api: CodexHostWebApi): () => void {
 
   // Watch DOM changes in sidebar, theme attributes, live status dots, and panel transitions.
   const OWN_CONTAINERS =
-    ".remu-single-chrome, .remu-iframe-layer, .remu-split-shell, .remu-overlay-root, .remu-modal-host, .remu-float-layer, .remu-subcount-mount, .remu-work-ring-mount, .remu-icon-slot-mount, .remu-sticker-mount, .remu-customize-trigger-mount, .remu-host-tab-icon, .remu-host-tab-alias, .remu-host-meta-chip, .remu-host-visibility-section, .remu-server-scroll-slot, .remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-pack-list, .remu-native-menu-ext, .remu-new-in-pack-pill, .remu-quota-dock-mount";
+    ".remu-single-chrome, .remu-iframe-layer, .remu-split-shell, .remu-overlay-root, .remu-modal-host, .remu-float-layer, .remu-subcount-mount, .remu-work-ring-mount, .remu-icon-slot-mount, .remu-sticker-mount, .remu-customize-trigger-mount, .remu-host-tab-icon, .remu-host-tab-alias, .remu-host-meta-chip, .remu-host-visibility-section, .remu-panel-back-bar, .remu-new-session-fold-slot, .remu-server-scroll-slot, .remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-pack-list, .remu-native-menu-ext, .remu-new-in-pack-pill, .remu-quota-dock-mount";
 
   const domObserver = new MutationObserver((records) => {
     for (const m of records) {
@@ -929,11 +982,13 @@ export function activate(api: CodexHostWebApi): () => void {
     attributeFilter: [
       "data-ds-dark-theme",
       "data-phone",
+      "data-sidebar-collapsed",
       "lang",
       "aria-expanded",
       "aria-selected",
       "data-state",
       "data-session-status",
+      "data-project-activity",
       "data-textpreview-url",
       "data-document-preview",
       "data-textpreview-state",
@@ -962,7 +1017,9 @@ export function activate(api: CodexHostWebApi): () => void {
     taskPacks.dispose();
     floatingWindows.dispose();
     serverScroll.detach();
+    sidebarHeaderFold.dispose();
     sidebarDedup.dispose();
+    panelBackBar.dispose();
     decorations.dispose();
     subthreads.dispose();
     workspaceTabs.dispose();

@@ -15,7 +15,11 @@
  */
 import { createIconTileElement } from "../shared/icons.js";
 import { createHarnessIconElement, createUiIconSvg, type UiIconId } from "../shared/ui-icons.js";
-import { buildSubagentRelayRingElement, buildWorkingRingElement } from "../shared/working-rings.js";
+import {
+  buildSubagentRelayRingElement,
+  buildUnreadGlowRingElement,
+  buildWorkingRingElement,
+} from "../shared/working-rings.js";
 import { getColorMeta, hexToRgba } from "../shared/palette.js";
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import type { RemuStudioSettings } from "../shared/settings.js";
@@ -1007,6 +1011,7 @@ export class TaskPackManager {
       if (st === "waiting") return "waiting";
       if (st === "running") status = "running";
       else if (s?.awaitingSubthreads && status !== "running") status = "awaiting-subs";
+      else if ((st === "done" || s?.hasUnreadSubthreads) && !status) status = "done";
     }
     return status;
   }
@@ -1296,6 +1301,10 @@ export class TaskPackManager {
 
     // Aggregate live status dot across packed conversations (especially useful when collapsed!)
     const packStatus = this.aggregatePackStatus(pack, index);
+    if (packStatus === "done" && settings.enableUnreadGlow) {
+      iconSlot.classList.add("is-unread");
+      row.classList.add("is-unread");
+    }
     if (packStatus) {
       const dot = document.createElement("span");
       dot.className = `remu-status-dot is-${packStatus}`;
@@ -1480,8 +1489,14 @@ export class TaskPackManager {
       row.style.background = isDark ? m.darkTint : m.lightTint;
     }
 
+    const isUnreadFallback =
+      settings.enableUnreadGlow &&
+      status !== "running" &&
+      status !== "awaiting-subs" &&
+      (status === "done" || Boolean(sess?.hasUnreadSubthreads));
     const avatar = document.createElement("span");
-    avatar.className = `remu-pack-session-avatar ${status === "running" ? "is-running" : status === "awaiting-subs" ? "is-awaiting-subs" : ""}`;
+    avatar.className = `remu-pack-session-avatar ${status === "running" ? "is-running" : status === "awaiting-subs" ? "is-awaiting-subs" : isUnreadFallback ? "is-unread" : ""}`;
+    if (isUnreadFallback) row.classList.add("is-unread");
     if (customIcon) {
       avatar.append(createIconTileElement(customIcon, { size: 22, shape: "circle", isDark }));
     } else if (harnessId || sess?.harnessIconUrl || sess?.harnessIconSvg || hInfo?.icon) {
@@ -1515,6 +1530,11 @@ export class TaskPackManager {
       const ringHost = document.createElement("span");
       ringHost.className = "remu-work-ring-mount";
       ringHost.append(buildSubagentRelayRingElement(isDark, 28));
+      avatar.append(ringHost);
+    } else if (isUnreadFallback) {
+      const ringHost = document.createElement("span");
+      ringHost.className = "remu-work-ring-mount";
+      ringHost.append(buildUnreadGlowRingElement(isDark, { subtle: status !== "done", sizePx: 28 }));
       avatar.append(ringHost);
     }
 

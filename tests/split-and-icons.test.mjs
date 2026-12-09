@@ -333,11 +333,21 @@ test("all 9 themes including 5 dark-crafted palettes normalize cleanly", () => {
 test("hiddenHosts settings sanitize duplicates, ignore reserved All keys, and round-trip cleanly", () => {
   const clean = settingsMod.normalizeSettings({
     hiddenHosts: ["  A6000  ", "all", "全部", "", "local", "A6000", 42, null, "GPU-2"],
+    enableUnreadGlow: false,
+    collapseNewSessionRow: true,
   });
   assert.deepEqual(clean.hiddenHosts, ["A6000", "local", "GPU-2"]);
+  assert.equal(clean.enableUnreadGlow, false);
+  assert.equal(clean.collapseNewSessionRow, true);
+
+  const defaults = settingsMod.normalizeSettings({});
+  assert.equal(defaults.enableUnreadGlow, true);
+  assert.equal(defaults.collapseNewSessionRow, false);
 
   const roundTrip = settingsMod.normalizeSettings(settingsMod.serializeSettings(clean));
   assert.deepEqual(roundTrip.hiddenHosts, ["A6000", "local", "GPU-2"]);
+  assert.equal(roundTrip.enableUnreadGlow, false);
+  assert.equal(roundTrip.collapseNewSessionRow, true);
 });
 
 test("deduplication across real projects and unclassified/remote-fallback ('未归类') buckets", () => {
