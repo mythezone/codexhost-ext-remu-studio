@@ -6,6 +6,7 @@
  */
 import { createIconTileElement } from "../shared/icons.js";
 import { createUiIconSvg } from "../shared/ui-icons.js";
+import { buildWorkingRingElement } from "../shared/working-rings.js";
 import {
   HOST_TAG_ICONS,
   createHostIconSvg,
@@ -72,15 +73,49 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
     const shell = document.createElement("div");
     shell.className = "rmp-shell";
 
-    // Header
+    // Header with Back button
     const head = document.createElement("header");
     head.className = "rmp-header";
+    const headLeft = document.createElement("div");
+    headLeft.className = "rmp-header-left";
+
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "rmp-back-btn";
+    backBtn.title = tr(locale, "backToChatTitle");
+    backBtn.setAttribute("aria-label", tr(locale, "backToChat"));
+    backBtn.append(createUiIconSvg("arrowLeft", 15));
+    const backLbl = document.createElement("span");
+    backLbl.textContent = tr(locale, "backToChat");
+    backBtn.append(backLbl);
+    backBtn.addEventListener("click", () => {
+      const evt = new CustomEvent("remu-studio:exit-page", {
+        cancelable: true,
+        detail: { hostTarget: api.hostTarget },
+      });
+      window.dispatchEvent(evt);
+      if (!evt.defaultPrevented) {
+        const sidebarRow = document.querySelector<HTMLElement>(
+          '[data-cx-region="sidebar"] [data-row-key^="session:"][aria-selected="true"], ' +
+            '[data-cx-region="sidebar"] [data-row-key^="session:"], ' +
+            '[data-cx-region="sidebar"] [data-row-key^="recent:"]',
+        );
+        if (sidebarRow) {
+          sidebarRow.click();
+        } else if (window.history.length > 1) {
+          window.history.back();
+        }
+      }
+    });
+
     const headText = document.createElement("div");
+    headText.className = "rmp-header-text";
     const h1 = document.createElement("h1");
     h1.textContent = tr(locale, "studioTitle");
     const sub = document.createElement("p");
     sub.textContent = tr(locale, "studioSubtitle");
     headText.append(h1, sub);
+    headLeft.append(backBtn, headText);
 
     const headRight = document.createElement("div");
     headRight.className = "rmp-header-actions";
@@ -137,7 +172,7 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
     });
 
     headRight.append(exportBtn, importBtn, resetBtn);
-    head.append(headText, headRight);
+    head.append(headLeft, headRight);
     shell.append(head);
 
     // 1. Visual Theme Gallery
@@ -150,6 +185,7 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
       const card = document.createElement("button");
       card.type = "button";
       card.className = `rmp-theme-card ${active ? "is-active" : ""}`;
+      card.dataset.themeId = theme.id;
       card.innerHTML =
         `<div class="rmp-theme-mockup" style="background:${pal.bg};border-color:${pal.border}">` +
         `<div class="rmp-mock-sidebar" style="background:${pal.sidebar};border-color:${pal.border}">` +
@@ -164,10 +200,17 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
         `<span class="rmp-mock-line" style="background:${pal.ink}"></span>` +
         `</div>` +
         `</div></div>` +
-        `<div class="rmp-theme-meta"><strong></strong><span></span></div>`;
+        `<div class="rmp-theme-meta"><div class="rmp-theme-title-row"><strong></strong></div><span></span></div>`;
       const strong = card.querySelector("strong");
-      const span = card.querySelector(".rmp-theme-meta span");
+      const titleRow = card.querySelector(".rmp-theme-title-row");
+      const span = card.querySelector(".rmp-theme-meta > span");
       if (strong) strong.textContent = theme.name[locale];
+      if (theme.darkCraft && titleRow) {
+        const pill = document.createElement("em");
+        pill.className = "rmp-theme-pill";
+        pill.textContent = tr(locale, "themeDarkBadge");
+        titleRow.append(pill);
+      }
       if (span) span.textContent = theme.subtitle[locale];
       card.addEventListener("click", () => update((cur) => ({ ...cur, theme: theme.id })));
       themeGrid.append(card);
@@ -175,7 +218,9 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
     themeSec.append(themeGrid);
     shell.append(themeSec);
 
-    // 2. Working Avatar Animation Gallery
+    // 2. Working Avatar Animation Gallery (true circular avatars + real circular SVG rings)
+    const activeThemeMeta = THEMES.find((t) => t.id === settings.theme) ?? THEMES[0];
+    const animAccentHex = (isDark ? activeThemeMeta.previewDark : activeThemeMeta.previewLight).accent;
     const animSec = makeSection(tr(locale, "animationLabel"));
     const animGrid = document.createElement("div");
     animGrid.className = "rmp-anim-grid";
@@ -184,10 +229,17 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
       const card = document.createElement("button");
       card.type = "button";
       card.className = `rmp-anim-card ${active ? "is-active" : ""}`;
-      const badge = document.createElement("span");
-      badge.className = "rmp-anim-badge";
-      badge.dataset.anim = anim.id;
-      badge.textContent = "AI";
+      card.dataset.animId = anim.id;
+      const stage = document.createElement("span");
+      stage.className = "rmp-anim-stage";
+      const avatar = document.createElement("span");
+      avatar.className = "rmp-anim-avatar";
+      avatar.style.background = animAccentHex;
+      avatar.textContent = "AI";
+      const ringHost = document.createElement("span");
+      ringHost.className = "rmp-anim-ring-mount";
+      ringHost.append(buildWorkingRingElement(anim.id, animAccentHex, { sizePx: 38, innerSizePx: 30 }));
+      stage.append(avatar, ringHost);
       const meta = document.createElement("div");
       const title = document.createElement("div");
       title.className = "rmp-anim-title";
@@ -196,7 +248,7 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
       desc.className = "rmp-anim-sub";
       desc.textContent = anim.subtitle[locale];
       meta.append(title, desc);
-      card.append(badge, meta);
+      card.append(stage, meta);
       card.addEventListener("click", () =>
         update((cur) => ({ ...cur, workingAnimation: anim.id })),
       );

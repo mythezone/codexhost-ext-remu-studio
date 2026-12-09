@@ -2213,6 +2213,12 @@ export class WorkspaceTabsController {
       btn.innerHTML = `<span class="remu-theme-dot" style="background:${swatch.bg};border-color:${swatch.accent}"><i style="background:${swatch.accent}"></i></span><span class="remu-popover-item-label"></span>`;
       const sp = btn.querySelector<HTMLElement>(".remu-popover-item-label");
       if (sp) sp.textContent = theme.name[this.locale];
+      if (theme.darkCraft) {
+        const tag = document.createElement("span");
+        tag.className = "remu-theme-pop-tag";
+        tag.textContent = tr(this.locale, "themeDarkBadge");
+        btn.append(tag);
+      }
       btn.addEventListener("click", () => {
         this.closePopover();
         this.callbacks.onChangeTheme(theme.id);

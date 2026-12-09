@@ -246,6 +246,7 @@ test("remote workspace/session decoders, linked row keys, and Windows paths clas
     "edit",
     "palette",
     "sparkles",
+    "arrowLeft",
     "return",
     "branch",
     "chevronRight",
@@ -308,4 +309,23 @@ test("reclassifyThreadsInState migrates remote threads out of __ungrouped__ whil
   // Calling again when nothing needs migration preserves object identity.
   const noop = splitMod.reclassifyThreadsInState(next, () => undefined);
   assert.equal(noop, next);
+});
+
+test("all 9 themes including 5 dark-crafted palettes normalize cleanly", () => {
+  const expectedThemes = [
+    "editorial-studio",
+    "ambient-fluid",
+    "tactical-instrument",
+    "tokyo-midnight",
+    "nordic-aurora",
+    "rose-velvet",
+    "forest-matcha",
+    "obsidian-amber",
+    "native",
+  ];
+  for (const theme of expectedThemes) {
+    const clean = settingsMod.normalizeSettings({ theme });
+    assert.equal(clean.theme, theme);
+  }
+  assert.equal(settingsMod.normalizeSettings({ theme: "nonexistent-theme" }).theme, "editorial-studio");
 });

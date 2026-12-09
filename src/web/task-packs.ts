@@ -15,6 +15,7 @@
  */
 import { createIconTileElement } from "../shared/icons.js";
 import { createHarnessIconElement, createUiIconSvg, type UiIconId } from "../shared/ui-icons.js";
+import { buildSubagentRelayRingElement, buildWorkingRingElement } from "../shared/working-rings.js";
 import { getColorMeta, hexToRgba } from "../shared/palette.js";
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import type { RemuStudioSettings } from "../shared/settings.js";
@@ -1497,6 +1498,24 @@ export class TaskPackManager {
       const dot = document.createElement("span");
       dot.className = "remu-pack-session-dot";
       avatar.append(dot);
+    }
+    if (status === "running") {
+      const accent = customIcon
+        ? getColorMeta(customIcon.color).swatch
+        : deco?.borderColor || deco?.backgroundColor
+          ? getColorMeta(deco.borderColor ?? deco.backgroundColor).swatch
+          : isDark
+            ? "#4ea98f"
+            : "#2d6e5e";
+      const ringHost = document.createElement("span");
+      ringHost.className = "remu-work-ring-mount";
+      ringHost.append(buildWorkingRingElement(settings.workingAnimation, accent, { sizePx: 28, innerSizePx: 22 }));
+      avatar.append(ringHost);
+    } else if (status === "awaiting-subs") {
+      const ringHost = document.createElement("span");
+      ringHost.className = "remu-work-ring-mount";
+      ringHost.append(buildSubagentRelayRingElement(isDark, 28));
+      avatar.append(ringHost);
     }
 
     const titleEl = document.createElement("span");

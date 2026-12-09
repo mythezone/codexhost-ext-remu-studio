@@ -17,6 +17,10 @@ import {
   hexToRgba,
   type WorkingAnimationId,
 } from "../shared/palette.js";
+import {
+  buildSubagentRelayRingElement,
+  buildWorkingRingElement,
+} from "../shared/working-rings.js";
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import type { HostTagStyle, RemuStudioSettings } from "../shared/settings.js";
 import {
@@ -34,105 +38,6 @@ import {
 } from "./sidebar-index.js";
 
 const BORDER_MARKS = CARD_BORDER_STYLES.map((b) => `card-border-${toKebab(b.id)}`);
-
-/**
- * Renders a razor-sharp 28×28 SVG circular halo centered mathematically around the 22×22 circular
- * conversation avatar. Uses direct hex strokes (zero SVG `url(#id)` references) so every ring
- * animates reliably across Safari/WKWebView & Chromium/Edge WebView2 under `<base href="./">`.
- */
-function buildWorkingRingElement(anim: WorkingAnimationId, accentHex: string): HTMLElement {
-  const wrap = document.createElement("span");
-  wrap.className = `remu-work-ring remu-work-ring-${toKebab(anim)}`;
-  wrap.setAttribute("aria-hidden", "true");
-
-  if (anim === "minimalSheen") {
-    // Clipped circular light sheen gliding smoothly across the circular avatar surface
-    const sheen = document.createElement("span");
-    sheen.className = "remu-work-sheen-clip";
-    wrap.append(sheen);
-    return wrap;
-  }
-
-  let inner = "";
-
-  switch (anim) {
-    case "orbitalSweep":
-      inner =
-        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="${accentHex}" stroke-opacity="0.16" stroke-width="1.75"/>` +
-        `<g class="remu-svg-spin">` +
-        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="${accentHex}" stroke-opacity="0.22" stroke-width="2.0" stroke-linecap="round" stroke-dasharray="30 47"/>` +
-        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="${accentHex}" stroke-opacity="0.54" stroke-width="2.1" stroke-linecap="round" stroke-dasharray="19 58" stroke-dashoffset="-10"/>` +
-        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="${accentHex}" stroke-opacity="1" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="9 68" stroke-dashoffset="-20"/>` +
-        `</g>`;
-      break;
-    case "eclipseCorona":
-      inner =
-        `<circle class="remu-svg-breathe" cx="14" cy="14" r="12.1" fill="none" stroke="${accentHex}" stroke-width="2" stroke-opacity="0.88"/>`;
-      break;
-    case "prismSpectrum":
-      inner =
-        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="#818cf8" stroke-opacity="0.2" stroke-width="1.7"/>` +
-        `<g class="remu-svg-spin">` +
-        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="12 65" stroke-dashoffset="0"/>` +
-        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="#818cf8" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="12 65" stroke-dashoffset="-13"/>` +
-        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="#e879f9" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="12 65" stroke-dashoffset="-26"/>` +
-        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="12 65" stroke-dashoffset="-39"/>` +
-        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="11 66" stroke-dashoffset="-52"/>` +
-        `</g>`;
-      break;
-    case "sonarRipple":
-      inner =
-        `<circle class="remu-svg-sonar" cx="14" cy="14" r="11.5" fill="none" stroke="${accentHex}" stroke-width="1.6"/>` +
-        `<circle class="remu-svg-sonar remu-svg-sonar-delay" cx="14" cy="14" r="11.5" fill="none" stroke="${accentHex}" stroke-width="1.4"/>`;
-      break;
-    case "constellationOrbit":
-      inner =
-        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="${accentHex}" stroke-opacity="0.2" stroke-width="1.2" stroke-dasharray="2 3.5"/>` +
-        `<g class="remu-svg-spin-slow">` +
-        `<circle cx="14" cy="1.8" r="1.7" fill="${accentHex}"/>` +
-        `<circle cx="24.5" cy="20" r="1.25" fill="${accentHex}" opacity="0.72"/>` +
-        `<circle cx="3.5" cy="20" r="1" fill="${accentHex}" opacity="0.45"/>` +
-        `</g>`;
-      break;
-    case "quantumArcs":
-      inner =
-        `<circle class="remu-svg-spin" cx="14" cy="14" r="12.2" fill="none" stroke="${accentHex}" stroke-width="2" stroke-linecap="round" stroke-dasharray="18 20.3"/>` +
-        `<circle class="remu-svg-spin-rev" cx="14" cy="14" r="12.2" fill="none" stroke="${accentHex}" stroke-opacity="0.38" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="10 28.3"/>`;
-      break;
-    case "waveformRing":
-      inner =
-        `<circle class="remu-svg-wave" cx="14" cy="14" r="12.2" fill="none" stroke="${accentHex}" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 4"/>`;
-      break;
-  }
-
-  wrap.innerHTML = `<svg width="28" height="28" viewBox="0 0 28 28" class="remu-work-svg" aria-hidden="true">${inner}</svg>`;
-  return wrap;
-}
-
-/**
- * Distinct working avatar halo for parent conversations that are idle/waiting while one or more
- * delegated sub-threads are actively running: a warm amber + violet dashed relay orbit with two
- * orbiting satellite nodes, clearly distinct from direct active generation.
- */
-function buildSubagentRelayRingElement(isDark: boolean): HTMLElement {
-  const wrap = document.createElement("span");
-  wrap.className = "remu-work-ring remu-work-ring-subagent-relay";
-  wrap.setAttribute("aria-hidden", "true");
-  const primary = isDark ? "#FBBF24" : "#D97706";
-  const secondary = isDark ? "#A78BFA" : "#7C3AED";
-
-  wrap.innerHTML =
-    `<svg width="28" height="28" viewBox="0 0 28 28" class="remu-work-svg" aria-hidden="true">` +
-    `<circle class="remu-svg-relay-track" cx="14" cy="14" r="12.2" fill="none" stroke="${primary}" stroke-opacity="0.34" stroke-width="1.35" stroke-dasharray="2.4 3.2"/>` +
-    `<g class="remu-svg-relay-orbit">` +
-    `<circle cx="14" cy="14" r="12.2" fill="none" stroke="${primary}" stroke-width="1.95" stroke-linecap="round" stroke-dasharray="8.5 29.8"/>` +
-    `<circle cx="14" cy="14" r="12.2" fill="none" stroke="${secondary}" stroke-width="1.95" stroke-linecap="round" stroke-dasharray="8.5 29.8" stroke-dashoffset="-19.15"/>` +
-    `<circle class="remu-svg-relay-sat" cx="14" cy="1.8" r="2.05" fill="${primary}"/>` +
-    `<circle class="remu-svg-relay-sat" cx="14" cy="26.2" r="2.05" fill="${secondary}"/>` +
-    `</g>` +
-    `</svg>`;
-  return wrap;
-}
 
 export interface DecorationCallbacks {
   onCustomizeProject(projectKey: string): void;

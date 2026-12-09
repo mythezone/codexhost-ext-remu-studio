@@ -78,6 +78,7 @@ interface CodexHostWebApi {
 }
 
 const PANE_SESSION_STORAGE_KEY = "remu-studio:pane-id";
+const LAST_SESSION_STORAGE_KEY = "remu-studio:last-session-id";
 
 function detectPaneModeId(): string | null {
   try {
@@ -269,6 +270,22 @@ export function activate(api: CodexHostWebApi): () => void {
   let isDark = isDarkThemeActive();
   let refreshTimer: number | null = null;
   let activeModalClose: (() => void) | null = null;
+  let lastActiveSessionId: string | null = null;
+  try {
+    lastActiveSessionId = window.sessionStorage.getItem(LAST_SESSION_STORAGE_KEY) || null;
+  } catch {
+    lastActiveSessionId = null;
+  }
+
+  const rememberActiveSession = (session: WebActiveSessionInfo | null): void => {
+    if (!session?.id) return;
+    lastActiveSessionId = session.id;
+    try {
+      window.sessionStorage.setItem(LAST_SESSION_STORAGE_KEY, session.id);
+    } catch {
+      // Ignore restricted sessionStorage.
+    }
+  };
 
   const index = new SidebarIndex();
   const modalHost = api.dom.mount(document.body, "append");
@@ -713,6 +730,7 @@ export function activate(api: CodexHostWebApi): () => void {
     applyThemeMarks(api.dom, settings);
 
     const activeSession = api.session.getActive();
+    rememberActiveSession(activeSession);
     index.scan(document, activeSession);
     checkPendingNewPackSession(activeSession);
 
@@ -772,9 +790,58 @@ export function activate(api: CodexHostWebApi): () => void {
   });
 
   const stopSession = api.session.onChange((next) => {
+    rememberActiveSession(next);
     checkPendingNewPackSession(next);
     scheduleRefresh();
   });
+
+  const onExitExtensionPage = (event: Event): void => {
+    event.preventDefault();
+    const candidates: string[] = [];
+    if (lastActiveSessionId) candidates.push(lastActiveSessionId);
+    try {
+      const stored = window.sessionStorage.getItem(LAST_SESSION_STORAGE_KEY);
+      if (stored) candidates.push(stored);
+    } catch {
+      // Ignore storage failures.
+    }
+    for (const sid of index.sessions.keys()) {
+      candidates.push(sid);
+      break;
+    }
+    const targetId = candidates.find((id) => typeof id === "string" && id.trim().length > 0);
+    if (targetId && api.navigate) {
+      void api.navigate.openThread(targetId).catch(() => {
+        const fallbackRow = document.querySelector<HTMLElement>(
+          `[data-cx-region="sidebar"] [data-row-key="session:${CSS.escape(targetId)}"], ` +
+            '[data-cx-region="sidebar"] [data-row-key^="session:"], ' +
+            '[data-cx-region="sidebar"] [data-row-key^="recent:"]',
+        );
+        fallbackRow?.click();
+      });
+      return;
+    }
+    const sidebarRow = document.querySelector<HTMLElement>(
+      '[data-cx-region="sidebar"] [data-row-key^="session:"][aria-selected="true"], ' +
+        '[data-cx-region="sidebar"] [data-row-key^="session:"], ' +
+        '[data-cx-region="sidebar"] [data-row-key^="recent:"]',
+    );
+    if (sidebarRow) {
+      sidebarRow.click();
+      return;
+    }
+    const newChatBtn = document.querySelector<HTMLButtonElement>(
+      '[data-cx-region="sidebar"] button[aria-label*="新对话"], ' +
+        '[data-cx-region="sidebar"] button[aria-label*="New thread"], ' +
+        '[data-cx-region="sidebar"] button[aria-label*="New chat"]',
+    );
+    if (newChatBtn) {
+      newChatBtn.click();
+    } else if (window.history.length > 1) {
+      window.history.back();
+    }
+  };
+  window.addEventListener("remu-studio:exit-page", onExitExtensionPage);
 
   const stopTree = api.threads?.watchTree((tree) => {
     index.updateTree(tree);
@@ -839,6 +906,7 @@ export function activate(api: CodexHostWebApi): () => void {
     if (refreshTimer !== null) window.clearTimeout(refreshTimer);
     window.clearInterval(periodicTimer);
     domObserver.disconnect();
+    window.removeEventListener("remu-studio:exit-page", onExitExtensionPage);
     stopStorage();
     stopSession();
     stopTree?.();

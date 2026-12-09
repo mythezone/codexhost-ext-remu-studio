@@ -9,7 +9,10 @@ const MESSAGES: Record<StudioLocale, Record<string, string>> = {
   "zh-CN": {
     studioTitle: "reMU 界面工坊",
     studioSubtitle: "源自 iCodexHost 的主题美学、项目/对话图标、子对话折叠与 VS Code 式双层标签分屏",
+    backToChat: "返回对话",
+    backToChatTitle: "退出插件页面并返回上次对话",
     themeLabel: "界面视觉主题",
+    themeDarkBadge: "夜间配色",
     animationLabel: "工作中头像流光动效",
     featureToggles: "工作台模块开关",
     toggleAutoIcons: "为未自定义项目自动智能匹配图标",
@@ -225,7 +228,10 @@ const MESSAGES: Record<StudioLocale, Record<string, string>> = {
   en: {
     studioTitle: "reMU Studio",
     studioSubtitle: "iCodexHost-inspired themes, custom icons, sub-thread folding & VS Code two-tier tab splits",
+    backToChat: "Back to Chat",
+    backToChatTitle: "Exit plugin page and return to your conversation",
     themeLabel: "Visual Theme",
+    themeDarkBadge: "Dark Craft",
     animationLabel: "Working Avatar Animation",
     featureToggles: "Workspace Modules",
     toggleAutoIcons: "Auto-suggest icons for uncustomized projects",

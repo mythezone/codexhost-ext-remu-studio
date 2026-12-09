@@ -28,6 +28,7 @@ import {
 } from "../shared/palette.js";
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import { createUiIconSvg } from "../shared/ui-icons.js";
+import { buildWorkingRingElement } from "../shared/working-rings.js";
 import type { RemuStudioSettings, ThreadDecoration } from "../shared/settings.js";
 import type { IndexedProject, IndexedSession } from "./sidebar-index.js";
 
@@ -398,7 +399,6 @@ export function openThreadStyleModal(options: {
 
     const avatarWrap = document.createElement("div");
     avatarWrap.className = "remu-preview-avatar-wrap";
-    avatarWrap.dataset.remuPreviewAnim = workingAnim;
     avatarWrap.style.setProperty("--remu-work-color", accentMeta.swatch);
     const iconPreview = currentIcon();
     if (iconPreview) {
@@ -409,6 +409,12 @@ export function openThreadStyleModal(options: {
       fallback.textContent = (session.harnessId || "AI").slice(0, 2).toUpperCase();
       avatarWrap.append(fallback);
     }
+    const previewRingMount = document.createElement("span");
+    previewRingMount.className = "remu-preview-ring-mount";
+    previewRingMount.append(
+      buildWorkingRingElement(workingAnim, accentMeta.swatch, { sizePx: 46, innerSizePx: 36 }),
+    );
+    avatarWrap.append(previewRingMount);
 
     const previewMeta = document.createElement("div");
     previewMeta.className = "remu-preview-meta";

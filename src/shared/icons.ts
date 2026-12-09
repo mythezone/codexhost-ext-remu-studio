@@ -458,11 +458,16 @@ export function createIconTileElement(
   el.setAttribute("aria-hidden", "true");
   el.dataset.remuIconPreset = style.preset;
   el.dataset.remuIconMode = mode;
+  el.dataset.remuShape = shape;
 
   const radius = shape === "circle" ? "50%" : `${Math.max(5, Math.round(size * 0.27))}px`;
   el.style.width = `${size}px`;
   el.style.height = `${size}px`;
   el.style.borderRadius = radius;
+  if (shape === "circle") {
+    el.style.overflow = "hidden";
+    el.style.setProperty("corner-shape", "round");
+  }
 
   if (mode === "monochrome") {
     el.style.background = `linear-gradient(135deg, ${primaryHex}, ${hexToRgba(primaryHex, isDark ? 0.78 : 0.85)})`;

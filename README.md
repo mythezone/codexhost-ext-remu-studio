@@ -1,50 +1,134 @@
+<div align="center">
+
+<img src="assets/icon.png" width="84" height="84" alt="reMU Studio UI icon" />
+
 # reMU Studio UI (`remu-studio`)
 
-An iCodexHost (reMU)-inspired visual studio and multi-tasking workspace extension for **CodexHost** (Desktop Shell & Web).
+**源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
+*An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-## Highlights
+[![Version](https://img.shields.io/badge/version-v0.3.8-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
+[![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
-- **Three Switchable Visual Themes**: *Editorial Studio* (warm paper & ink), *Ambient Fluid* (liquid glass & aura), and *Tactical Instrument* (industrial hairlines), tuned for both Light and Dark modes.
-- **Custom Project, Conversation & Host Styling (iPad Parity)**:
-  - 48 curated vector icons across 6 categories, 16 adaptive Light/Dark colors, 4 icon coloring modes, 7 card border styles (including animated `flowingRainbow`), and 20+ stickers.
-  - Distinct icon shapes: rounded-rectangle (`squircle`) for Projects, `22×22` circles for Conversations.
-  - 8 circular SVG working avatar animations for active threads + a distinct amber/violet dual-satellite relay orbit animation when a parent thread is waiting on running sub-threads.
-  - Compact outward-flared connected Host Tabs in the left sidebar with horizontal wheel/drag panning and iCodexHost-compatible custom host icons, aliases, and colors.
-- **Three-Tier Connected Browser Tabs & VS Code-Style Splits**:
-  - Row 1 **Project Tabs** → Row 2 **Conversation Tabs** → Row 3 **Sub-Thread Tabs**, with outward-flared active tabs and full-width layout so opening the right sidebar splits only the conversation body underneath.
-  - Right-click context menus on every tier to browse/add project conversations or sub-threads, rename via CodexHost's native rename dialog (CJK IME safe), customize styles, pop out to floating windows, or split.
-  - Drag tabs to reorder, move across panes, or split horizontally/vertically/grid with resizable sashes.
-- **Sidebar Project Task Packs (`任务包`)**:
-  - Create customizable folder-like containers under any project (`New Task Pack…`), drag conversations in/out, start new chats directly inside a pack, and retain full native CodexHost row features (working animations, rename, sub-threads, context menus).
-- **Smart Sub-Thread Folding & Pinnable Floating Windows**:
-  - Folds sub-threads behind right-aligned numeric badges; clicking a sub-thread focuses its Tab if already open, or opens a draggable/resizable floating window with always-on-top Pin & Picture-in-Picture support.
-- **Offline EmbedPDF Viewer & Inline Text Editor (CodexHost 0.38+ Ready)**:
-  - Replaces default PDF previews with bundled same-origin offline **EmbedPDF v3** (PDFium WASM via Shadow DOM, zero external CDN requests, search, thumbnails, outline, annotations, signatures, theme sync).
-  - Adds an inline text/code/Markdown/plain-text editor (`Edit` / `⌘E`) with line numbers, Find & Replace, `⌘S` atomic write, and optimistic concurrency conflict detection.
-- **Horizontal Quota Orb Dock**:
-  - Docks CodexHost 0.38+'s right-edge floating quota orb horizontally into the conversation footer bar alongside status pills and GitLab Connect, while preserving the native account quotas details popover anchored directly above the footer.
+</div>
 
-## Installation
+---
 
-### Option 1: Install ZIP directly in CodexHost (Recommended for sharing)
+## 界面预览 / Screenshots
 
-1. Download `remu-studio.zip` from the [GitHub Releases](https://github.com/mythezone/codexhost-ext-remu-studio/releases) page.
-2. In CodexHost, open **Plugins** → **Install from ZIP** (or drag-and-drop `remu-studio.zip`) and enable **reMU Studio UI**.
+### 夜间工作台 · 东京午夜主题（三层联动标签 + 任务包 + 正圆形 SVG 流光环）
+![reMU Studio Dark Workspace — Tokyo Midnight](assets/screenshot-workspace-dark.png)
 
-### Option 2: Build & Install Locally from Source
+### reMU 界面工坊设置页（9 套主题画廊 + 8 款正圆形运行动效 + 一键返回对话）
+![reMU Studio Settings Page — 9 Themes & 8 Circular Working Rings](assets/screenshot-studio-dark.png)
 
+### 浅色阅读模式 · Editorial Studio（暖白纸墨）
+![reMU Studio Light Workspace — Editorial Studio](assets/screenshot-workspace-light.png)
+
+### 深色原生无缝适配 & 顶部快捷主题切换器
+![CodexHost Native Dark Mode & 9-Theme Quick Switcher](assets/screenshot-native-dark-themes.png)
+
+---
+
+## 核心特性 / Features
+
+### 1. 9 套视觉主题引擎（浅色 & 深色全适配）
+| 主题名称 | 风格定位 | 深色推荐 |
+| --- | --- | :---: |
+| **Editorial Studio** | 暖白纸墨 / 浓缩咖啡深色，阅读优先 | — |
+| **Ambient Fluid** | Grok × Liquid Glass 光感流体与柔光氛围 | — |
+| **Tactical Instrument** | 高对比度工业精密仪表控制台 | — |
+| **东京午夜 (Tokyo Midnight)** | 深邃靛蓝夜幕，高对比代码聚焦 | 🌙 夜间配色 |
+| **北欧极夜 (Nordic Aurora)** | 极地青灰与冰川蓝，久看不累低视觉疲劳 | 🌙 夜间配色 |
+| **暮色丝绒 (Rosé Velvet)** | 暗梅绒夜与玫瑰金，柔和暮光质感 | 🌙 夜间配色 |
+| **深夜苔林 (Forest Matcha)** | 幽林松炭与翡翠绿，沉静专注氛围 | 🌙 夜间配色 |
+| **黑曜流金 (Obsidian Amber)** | 深邃 OLED 黑曜石与暖珀金，低蓝光无眩光 | 🌙 夜间配色 |
+| **原生默认配色 (Native)** | 完整融合 CodexHost 原生浅色与深色变量，仅启用增强交互 | — |
+
+### 2. 正圆形对话头像、48 款矢量图标与 8 种圆形 SVG 运行动效
+- **全自研内嵌矢量图标**：内置 6 大分类 **48 款项目/对话图标**、12 款主机图标与常用 Harness 兜底图标，完全脱离系统字体/Emoji 依赖，在 macOS 与 Windows 上均无空白方块。
+- **清晰几何语义**：项目统一使用圆角矩形（`squircle`），对话头像强制正圆形裁切（`corner-shape: round` + `clip-path: circle(50%)`）。
+- **8 种正圆形 SVG 流光环**：彗星流光、日冕光晕、棱镜极光、声呐涟漪、星轨微光、双弧律动、声波共振、极简流影——全部采用纯 SVG `<circle>` 数学圆环，旋转丝滑不晃动。
+- **子代理等待中继态**：当主对话正在等待委派的子对话完成时，头像外圈自动切换为专属的琥珀/紫罗兰双星中继轨道动画。
+- **卡片个性装饰**：支持 16 色自适应深浅色填充、4 种图标着色模式（单色/双色/渐变/多彩）、7 种卡片边框（含流光彩虹 `flowingRainbow`）与 20+ 贴纸。
+- **iPad 端配置互通**：支持一键导出 / 导入 JSON，主机标签（`hostTagStyles`）、项目与对话样式与 iCodexHost iPad 端保持字段兼容。
+
+### 3. 三层联动标签栏 & VS Code 风格自由分屏
+- **浏览器外翻式三层联动标签**：第一层「项目标签」→ 第二层「对话标签」→ 第三层「子对话标签」，顶部标签栏全宽横跨，打开右侧预览/终端栏时仅在对话内部切分，不挤压顶部标签布局。
+- **自由分屏与拖拽**：支持单窗、左右、上下、三列、左一右二、四宫格预设，支持拖拽标签页调整顺序、跨窗移动以及拖拽至边缘自动拆分，窗格间距可自由拖拽调整。
+- **全层级右键菜单**：项目标签可快速列出并添加项目对话到下级标签；对话标签可添加子对话到次级标签、调用原生重命名（中文 IME 输入安全）、自定义样式、浮出或分屏。
+- **紧凑型服务器栏**：左侧多主机标签采用紧凑外翻标签样式，支持鼠标滚轮横向滚动、按住拖拽平移以及自定义主机别名/图标/颜色，并准确归类远程服务器项目与对话。
+
+### 4. 侧栏项目任务包（`任务包`）与子对话浮窗
+- **项目任务包**：右键项目可新建任务包文件夹（支持自定义图标、配色与重命名），直接拖拽本项目对话进出任务包，或右键任务包直接在包内新建对话。包内对话与外部保持 100% 一致的运行动效、子对话展开、重命名和右键菜单。
+- **智能子对话折叠与可置顶浮窗**：子对话默认折叠为右侧紧凑数字徽章；点击已在标签页打开的子对话时直接聚焦对应标签，否则弹出可自由拖拽/缩放的悬浮窗口；顶部支持 **Pin 置顶**（跨对话常驻）与 **跨应用画中画置顶**。
+
+### 5. 离线 EmbedPDF 预览、文本在线编辑保存与用量球停靠
+- **离线 EmbedPDF v3（PDFium WASM）**：完整离线打包在扩展内部，零外部网络请求、不误跳系统浏览器，支持全文检索、缩略图、目录大纲、批注高亮、签名、表单与深浅色主题同步，也可一键切回原生预览。
+- **文档在线编辑保存**：在右侧文本 / 代码 / Markdown 预览栏增加「编辑」按钮（快捷键 `Ctrl/⌘+E`），支持行号、查找替换、`Ctrl/⌘+S` 原子写入以及并发修改冲突检测（防止覆盖 Agent 刚刚改写的文件）。
+- **悬浮配额球水平停靠**：将新版 CodexHost 右侧边缘的悬浮用量球水平收纳至对话底部状态栏（与 GitLab 仓库等插件同行排列），点击依然完整弹出各 Harness 用量详情。
+- **便捷导航**：`reMU 界面工坊` 设置页左上角新增「← 返回对话」按钮，无需手动点选侧栏对话即可一键回到上次会话。
+
+---
+
+## 安装方式 / Installation
+
+### 方式一：通过 CodexHost 插件市场安装（推荐）
+在 CodexHost 中打开左侧 **插件中心（Plugins）**，搜索 **reMU Studio UI**（或 `remu-studio`），点击 **安装** 并启用即可。
+
+### 方式二：通过 GitHub Release ZIP 安装
+1. 前往 [GitHub Releases](https://github.com/mythezone/codexhost-ext-remu-studio/releases) 下载最新版本的 `remu-studio.zip`。
+2. 在 CodexHost 中打开 **插件 → 安装 → 上传 ZIP**（或直接拖入 `remu-studio.zip`），启用 **reMU Studio UI**。
+
+### 方式三：从源码构建并安装到本机
 ```bash
+git clone https://github.com/mythezone/codexhost-ext-remu-studio.git
+cd codexhost-ext-remu-studio
 npm install
 npm run install:local
 ```
 
-## Development
+---
+
+## 常用交互与快捷键 / Quick Tips
+
+| 操作 | 效果 |
+| --- | --- |
+| `Alt + 点击` 侧栏项目 / 对话 / 主机标签 | 快速打开对应的图标与样式自定义弹窗 |
+| 右键项目行 / 顶部项目标签 | 新建任务包、浏览并打开该项目对话、重命名、自定义样式 |
+| 右键对话标签 | 浮出为浮动窗口、浮出并置顶、向右侧/下方分屏、展开子对话标签 |
+| 拖拽对话行到任务包 | 将对话归入或移出任务包（任务包中仍保留完整子对话与运行状态） |
+| 文本预览栏 `Ctrl/⌘ + E` / `Ctrl/⌘ + S` | 切换在线编辑模式 / 原子保存修改到磁盘 |
+| 顶部右上角主题按钮 | 一键在 9 套主题间切换，实时同步至所有分屏与浮窗 |
+
+---
+
+## 本地开发 / Development
 
 ```bash
-npm run typecheck   # TypeScript type-check
-npm test            # Run unit tests
-npm run pack        # Build dist/ and package dist-release/remu-studio.zip
+npm install
+npm run typecheck   # TypeScript 类型检查
+npm test            # 运行核心模块单元测试
+npm run build       # 构建 dist/（含离线 EmbedPDF 资源）
+npm run pack        # 打包发布用 dist-release/remu-studio.zip
 ```
+
+---
+
+## 更新日志 / Recent Changelog
+
+- **v0.3.8**
+  - 修复对话头像与外圈工作流光环受宿主 `superellipse` 影响呈圆角矩形的问题，全部升级为真圆形裁切与共享圆形 SVG 动效环。
+  - 为「reMU 界面工坊」插件页左上角新增「返回对话」按钮，一键退出回到上次会话。
+  - 修复夜间模式下选择「原生默认配色」时顶部标签栏与左侧主机栏发白割裂的问题。
+  - 新增 5 套护眼夜间主题：**东京午夜、北欧极夜、暮色丝绒、深夜苔林、黑曜流金**。
+  - 全新整理 README 与 4 张中英双语市场预览截图，完善插件市场元数据。
+- **v0.3.7**
+  - 全面内嵌自研矢量图标，修复 Windows 图标空白与项目标题展示问题。
+  - 修复远程连接服务器对话误归入「未分类」的问题，支持远程项目动态重归类。
+
+---
 
 ## License
 

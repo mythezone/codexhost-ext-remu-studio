@@ -1,23 +1,29 @@
 {
   "manifestVersion": 2,
   "id": "remu-studio",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "name": {
     "en": "reMU Studio UI",
     "zh-CN": "reMU 界面美学工坊"
   },
   "description": {
-    "en": "iCodexHost-inspired visual studio for CodexHost: 3 switchable themes, 48 custom icons, sub-thread folding & pinnable floating windows, two-level tabs with VS Code splits, scrollable customizable server tabs, EmbedPDF viewer, and inline text file editor.",
-    "zh-CN": "源自 iCodexHost (reMU) 的 CodexHost 界面美化与高效工作台：3 套主题引擎、48 款自定义图标、子对话折叠与可置顶悬浮窗、右侧双层标签与 VS Code 风格分屏、可自定义滚动服务器栏、EmbedPDF 专业 PDF 预览与文本文件在线编辑保存。"
+    "en": "iCodexHost-inspired visual studio for CodexHost: 9 themes (incl. 5 dark-crafted palettes & fixed Dark Native), 48 icons, circular SVG working rings, Task Packs, 3-tier tabs with VS Code splits, pinnable floating sub-threads, offline EmbedPDF, and inline text editor.",
+    "zh-CN": "源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效工作台：9 套视觉主题（含 5 套护眼夜间配色与深色原生适配）、48 款图标、正圆形 SVG 运行动效、项目任务包、三层联动标签与 VS Code 分屏、可置顶子对话浮窗、离线 EmbedPDF 与文本文件在线编辑保存。"
   },
   "details": {
-    "en": "Brings the iCodexHost (reMU) visual craft and multi-tasking ergonomics to CodexHost Web and Desktop Shell.\n\n- **Three Switchable Themes**: Editorial Studio (warm paper & ink), Ambient Fluid (liquid glass & aura), and Tactical Instrument (industrial hairlines), each tuned for both Light and Dark modes.\n- **Custom Project, Conversation & Host Styling**: 48 curated icons across 6 categories, 16 adaptive Light/Dark colors, 4 icon coloring modes, 7 card border styles, 20+ stickers, 8 circular SVG working avatar animations, and iCodexHost-compatible server host tags.\n- **Smart Sub-Thread Folding & Pinnable Floating Windows**: Folds delegated child threads into right-aligned numeric badges; clicking a sub-thread focuses its Tab if already open, or opens a draggable floating window. Right-click any conversation Tab to pop it out into a floating window, pin it on top across all views, or pop out via Picture-in-Picture across apps.\n- **Two-Level Right Panel Tabs & VS Code Splits**: Connected browser-style Project tabs over Conversation tabs with cross-pane drag-to-move, intra-pane reorder, and arbitrary horizontal/vertical splits.\n- **EmbedPDF Viewer & Inline Text Editor**: Replaces default PDF preview with bundled offline EmbedPDF (PDFium WASM with search, thumbnails, outline, annotations, forms, signatures, and theme sync) and adds direct text/code/Markdown editing with atomic save and conflict detection.",
-    "zh-CN": "将 iCodexHost (reMU) 的界面美学与多任务效率带入 CodexHost Web 与桌面壳。\n\n- **三套切换主题**：Editorial Studio（暖白纸墨）、Ambient Fluid（光感流体玻璃）、Tactical Instrument（精密仪表），全面适配浅色与深色模式。\n- **自定义项目、对话与主机样式**：内置 6 大分类 48 款矢量图标、16 种自适应配色、4 种着色模式、7 种卡片边框、20+ 贴纸、8 种圆形 SVG 运行动效，以及与 iPad 端兼容的服务器标签定制。\n- **智能子对话折叠与可置顶浮动窗口**：右侧对齐数字徽章按需展开子对话；点击已在标签页打开的子对话时直接跳转对应标签，否则打开可拖动悬浮窗；右键任意对话标签可浮出为浮动窗口，顶部支持 Pin 置顶与跨应用画中画置顶。\n- **右侧双层联动标签栏与 VS Code 风格分屏**：浏览器外翻融合式项目标签 + 对话标签，支持跨窗口拖拽移动、窗内重排与任意水平/垂直分屏。\n- **EmbedPDF 专业预览与文本文件编辑保存**：离线内置 PDFium WASM 驱动的 EmbedPDF 替代默认 PDF 预览（支持批注、高亮、检索、目录、缩略图、签名与主题同步），并为代码/Markdown/文本预览提供带查找替换、冲突检测与原子写入的在线编辑保存能力。"
+    "en": "Brings the iCodexHost (reMU) visual craft and multi-tasking ergonomics to CodexHost Web and Desktop Shell.\n\n- **Nine Switchable Themes (Dark Mode First)**: Editorial Studio, Ambient Fluid, Tactical Instrument, CodexHost Native (full Light & Dark parity), plus 5 dark-crafted palettes — Tokyo Midnight, Nordic Aurora, Rosé Velvet, Forest Matcha, and Obsidian Amber.\n- **True Circular Avatars & SVG Working Rings**: 48 curated bundled vector icons across 6 categories, 16 adaptive Light/Dark colors, 4 icon coloring modes, 7 card border styles, 20+ stickers, crisp circular conversation avatars, 8 circular SVG working animations, and a dedicated dual-satellite relay orbit when a parent thread awaits running sub-threads.\n- **Three-Tier Connected Tabs, Task Packs & VS Code Splits**: Connected Project → Conversation → Sub-Thread tab rows with drag-to-reorder, cross-pane moves, arbitrary horizontal/vertical/grid splits, customizable sidebar Task Packs (`任务包`), and compact scrollable/customizable Host tabs.\n- **Smart Sub-Thread Folding & Pinnable Floating Windows**: Folds delegated child threads into right-aligned numeric badges; clicking focuses an open Tab or opens a draggable, always-on-top pinnable / Picture-in-Picture floating window.\n- **Offline EmbedPDF Viewer, Inline Text Editor & Quota Dock**: Replaces default PDF preview with bundled same-origin offline EmbedPDF (PDFium WASM), adds direct text/code/Markdown editing with atomic save & conflict guard, and docks the floating Quota Orb horizontally in the conversation footer.",
+    "zh-CN": "将 iCodexHost (reMU) 的界面美学与多任务效率完整带入 CodexHost Web 与桌面壳。\n\n- **9 套视觉主题（夜间模式全面焕新）**：包含 Editorial Studio、Ambient Fluid、Tactical Instrument、完整深浅色适配的原生默认配色，以及 5 套低眩光夜间配色——**东京午夜、北欧极夜、暮色丝绒、深夜苔林、黑曜流金**。\n- **正圆形头像与 8 款圆形 SVG 运行动效**：内置 6 大分类 48 款矢量图标（零系统字体依赖，Windows/macOS 一致显示）、16 种自适应配色、4 种着色模式、7 种卡片边框、20+ 贴纸；全面覆写圆角裁切确保对话头像与运行流光环呈标准正圆，并为主对话等待子代理运行提供专属双星中继动效。\n- **三层联动标签、项目任务包与 VS Code 风格分屏**：顶部「项目 → 对话 → 子对话」三层融合标签栏支持拖拽重排与任意分屏；左侧支持可自定义样式的项目「任务包」文件夹及紧凑外翻式服务器标签栏；插件管理页支持一键返回上次对话。\n- **子对话折叠与可置顶浮动窗口**：右侧数字徽章按需展开子对话；点击已在标签打开的子对话时直接聚焦，否则以可拖动/缩放/Pin 置顶/跨应用画中画的悬浮窗打开。\n- **离线 EmbedPDF、文本在线编辑与用量球停靠**：离线内置 PDFium WASM 驱动的 EmbedPDF 替代默认 PDF 预览，支持代码/Markdown/文本在线编辑与原子防冲突保存，并将悬浮配额球水平收纳至对话底部状态栏。"
   },
   "author": "mythezone",
   "repository": "https://github.com/mythezone/codexhost-ext-remu-studio",
   "categories": ["appearance", "interface", "workflow", "tools"],
   "icon": "assets/icon.png",
+  "screenshots": [
+    "assets/screenshot-workspace-dark.png",
+    "assets/screenshot-studio-dark.png",
+    "assets/screenshot-workspace-light.png",
+    "assets/screenshot-native-dark-themes.png"
+  ],
   "page": {
     "apiVersion": 1,
     "entry": "page/index.mjs",

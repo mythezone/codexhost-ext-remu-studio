@@ -1,9 +1,18 @@
 /**
- * Exact iCodexHost (reMU) color palettes, 3 visual themes, 16 HIG color tags,
- * 7 card border styles, 8 working avatar animations, and 20 curated stickers.
+ * Exact iCodexHost (reMU) color palettes, 9 visual themes (incl. 5 dark-crafted night themes),
+ * 16 HIG color tags, 7 card border styles, 8 working avatar animations, and 20 curated stickers.
  */
 
-export type ThemeId = "editorial-studio" | "ambient-fluid" | "tactical-instrument" | "native";
+export type ThemeId =
+  | "editorial-studio"
+  | "ambient-fluid"
+  | "tactical-instrument"
+  | "tokyo-midnight"
+  | "nordic-aurora"
+  | "rose-velvet"
+  | "forest-matcha"
+  | "obsidian-amber"
+  | "native";
 
 export type ColorTagId =
   | "sand"
@@ -48,6 +57,8 @@ export interface ThemeMeta {
   readonly id: ThemeId;
   readonly name: { readonly en: string; readonly "zh-CN": string };
   readonly subtitle: { readonly en: string; readonly "zh-CN": string };
+  /** Highlights palettes crafted specifically for comfortable low-glare Dark Mode use. */
+  readonly darkCraft?: boolean;
   readonly previewLight: {
     readonly bg: string;
     readonly sidebar: string;
@@ -128,6 +139,116 @@ export const THEMES: readonly ThemeMeta[] = [
       accent: "#FF4F00",
       ink: "#F4F4F1",
       border: "#2A2D34",
+    },
+  },
+  {
+    id: "tokyo-midnight",
+    name: { en: "Tokyo Midnight", "zh-CN": "东京午夜" },
+    subtitle: { en: "Deep indigo night · crisp code focus", "zh-CN": "深邃靛蓝夜幕 · 高对比代码聚焦" },
+    darkCraft: true,
+    previewLight: {
+      bg: "#F4F6FC",
+      sidebar: "#EAEDF8",
+      card: "#FFFFFF",
+      accent: "#3B69D8",
+      ink: "#1B2238",
+      border: "#D3DAEE",
+    },
+    previewDark: {
+      bg: "#131622",
+      sidebar: "#181C2B",
+      card: "#1F2438",
+      accent: "#7AA2F7",
+      ink: "#E6ECFF",
+      border: "#2B324B",
+    },
+  },
+  {
+    id: "nordic-aurora",
+    name: { en: "Nordic Aurora", "zh-CN": "北欧极夜" },
+    subtitle: { en: "Polar slate & frost cyan · low eye strain", "zh-CN": "极地青灰与冰川蓝 · 久看不累护眼" },
+    darkCraft: true,
+    previewLight: {
+      bg: "#F5F7FA",
+      sidebar: "#EAEFF5",
+      card: "#FFFFFF",
+      accent: "#3B8299",
+      ink: "#232A36",
+      border: "#D2DBE8",
+    },
+    previewDark: {
+      bg: "#1B2029",
+      sidebar: "#222834",
+      card: "#2A3140",
+      accent: "#88C0D0",
+      ink: "#ECEFF4",
+      border: "#384154",
+    },
+  },
+  {
+    id: "rose-velvet",
+    name: { en: "Rosé Velvet", "zh-CN": "暮色丝绒" },
+    subtitle: { en: "Plum charcoal & rose gold · calm dusk", "zh-CN": "暗梅绒夜与玫瑰金 · 柔和暮光质感" },
+    darkCraft: true,
+    previewLight: {
+      bg: "#FAF5F6",
+      sidebar: "#F3EAEC",
+      card: "#FFFFFF",
+      accent: "#B4637A",
+      ink: "#2D2438",
+      border: "#E2D3D8",
+    },
+    previewDark: {
+      bg: "#161421",
+      sidebar: "#1D1A2C",
+      card: "#252238",
+      accent: "#EBBCBA",
+      ink: "#F1ECF8",
+      border: "#35304D",
+    },
+  },
+  {
+    id: "forest-matcha",
+    name: { en: "Forest Matcha", "zh-CN": "深夜苔林" },
+    subtitle: { en: "Evergreen charcoal & jade · serene night", "zh-CN": "幽林松炭与翡翠绿 · 沉静专注氛围" },
+    darkCraft: true,
+    previewLight: {
+      bg: "#F4F8F5",
+      sidebar: "#EAF1EC",
+      card: "#FFFFFF",
+      accent: "#238760",
+      ink: "#17261F",
+      border: "#CFE0D5",
+    },
+    previewDark: {
+      bg: "#111815",
+      sidebar: "#16201C",
+      card: "#1D2924",
+      accent: "#52C496",
+      ink: "#E7F2EC",
+      border: "#2A3B34",
+    },
+  },
+  {
+    id: "obsidian-amber",
+    name: { en: "Obsidian Amber", "zh-CN": "黑曜流金" },
+    subtitle: { en: "OLED obsidian & warm amber · zero glare", "zh-CN": "深邃黑曜与暖珀金 · 低蓝光无眩光" },
+    darkCraft: true,
+    previewLight: {
+      bg: "#FAF8F3",
+      sidebar: "#F2EEE5",
+      card: "#FFFFFF",
+      accent: "#B77B1F",
+      ink: "#1C1914",
+      border: "#DFD6C5",
+    },
+    previewDark: {
+      bg: "#0C0C0E",
+      sidebar: "#131316",
+      card: "#1A1A1F",
+      accent: "#E2B05C",
+      ink: "#F4F1EA",
+      border: "#2C2822",
     },
   },
   {

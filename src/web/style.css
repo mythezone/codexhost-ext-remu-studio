@@ -3,14 +3,15 @@
    Sub-Thread Folding, Scrollable Server Bar, Two-Level Tabs & VS Code Splits
    ============================================================================ */
 
-/* ── 1. Theme Tokens (Editorial Studio / Ambient Fluid / Tactical Instrument) ── */
+/* ── 1. Theme Tokens (Native + Editorial Studio / Ambient Fluid / Tactical + 5 Dark Craft Palettes) ── */
 
-:root {
-  --remu-accent: #c85a32;
-  --remu-accent-soft: rgba(200, 90, 50, 0.14);
-  --remu-running: #2d6e5e;
-  --remu-waiting: #c85a32;
-  --remu-danger: #b83b2e;
+:root,
+body {
+  --remu-accent: var(--dsw-alias-state-business-primary, #4176e6);
+  --remu-accent-soft: color-mix(in srgb, var(--remu-accent) 14%, transparent);
+  --remu-running: var(--dsw-alias-state-success-primary, #2d6e5e);
+  --remu-waiting: var(--dsw-alias-state-warn-primary, #c85a32);
+  --remu-danger: var(--dsw-alias-state-error-primary, #b83b2e);
   --remu-surface: var(--dsw-alias-bg-layer-1, #ffffff);
   --remu-canvas: var(--dsw-alias-bg-base, #ffffff);
   --remu-sidebar: var(--dsw-specific-sidebar-fill, #f5f6f7);
@@ -26,6 +27,28 @@
   --remu-tab-bg: var(--remu-tab-well);
   --remu-tab-active-bg: var(--remu-tab-connected-bg);
   --remu-shadow: 0 8px 28px rgba(28, 22, 16, 0.12);
+}
+
+/* Native CodexHost Dark Mode bindings (CodexHost declares dark --dsw-* tokens on body[data-ds-dark-theme]) */
+body[data-ds-dark-theme] {
+  --remu-accent: var(--dsw-alias-state-business-primary, #5686fe);
+  --remu-accent-soft: color-mix(in srgb, var(--remu-accent) 18%, transparent);
+  --remu-running: var(--dsw-alias-state-success-primary, #34d399);
+  --remu-waiting: var(--dsw-alias-state-warn-primary, #f59e0b);
+  --remu-danger: var(--dsw-alias-state-error-primary, #f87171);
+  --remu-surface: var(--dsw-alias-bg-layer-1, #232326);
+  --remu-canvas: var(--dsw-alias-bg-base, #161618);
+  --remu-sidebar: var(--dsw-specific-sidebar-fill, #1c1c1f);
+  --remu-border: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.11));
+  --remu-ink: var(--dsw-alias-label-primary, #f3f4f6);
+  --remu-ink-2: var(--dsw-alias-label-secondary, #a1a6b3);
+  --remu-ink-3: var(--dsw-alias-label-tertiary, #717684);
+  --remu-tab-well: color-mix(in srgb, var(--remu-canvas) 74%, #000000 26%);
+  --remu-tab-connected-bg: color-mix(in srgb, var(--remu-sidebar) 86%, var(--remu-surface) 14%);
+  --remu-subtab-connected-bg: var(--remu-canvas);
+  --remu-tab-bg: var(--remu-tab-well);
+  --remu-tab-active-bg: var(--remu-tab-connected-bg);
+  --remu-shadow: 0 12px 34px rgba(0, 0, 0, 0.48);
 }
 
 /* Global drag guard: prevent accidental text selection during tab, sash, window, or server dragging */
@@ -283,6 +306,466 @@ html[data-cx-ext-remu-studio-theme-tactical-instrument] body[data-ds-dark-theme]
   --dsw-specific-bubble: linear-gradient(180deg, #23262e, #1a1d24);
   --ch-sidebar-text-primary: #f4f4f1;
   --ch-sidebar-text-muted: rgba(244, 244, 241, 0.5);
+}
+
+/* ── Tokyo Midnight (Deep Indigo Night · Crisp Code Focus) ── */
+html[data-cx-ext-remu-studio-theme-tokyo-midnight] body:not([data-ds-dark-theme]) {
+  --remu-accent: #3b69d8;
+  --remu-accent-soft: rgba(59, 105, 216, 0.12);
+  --remu-running: #0e9488;
+  --remu-waiting: #c27803;
+  --remu-danger: #dc2626;
+  --remu-canvas: #f4f6fc;
+  --remu-sidebar: #eaedf8;
+  --remu-surface: #ffffff;
+  --remu-border: #d3daee;
+  --remu-ink: #1b2238;
+  --remu-ink-2: #525e80;
+  --remu-ink-3: #838fae;
+  --remu-tab-well: #dde2f2;
+  --remu-tab-connected-bg: #ebeffa;
+  --remu-subtab-connected-bg: #f4f6fc;
+  --remu-tab-bg: #dde2f2;
+  --remu-tab-active-bg: #ebeffa;
+  --remu-radius: 13px;
+  --dsw-alias-bg-base: #f4f6fc;
+  --dsw-alias-bg-layer-1: #ffffff;
+  --dsw-alias-bg-layer-2: #f8faff;
+  --dsw-alias-bg-layer-3: #edf0fa;
+  --dsw-specific-sidebar-fill: #eaedf8;
+  --dsw-alias-border-l1: rgba(27, 34, 56, 0.08);
+  --dsw-alias-border-l2: #d3daee;
+  --dsw-alias-border-l3: #bfc9e6;
+  --dsw-alias-label-primary: #1b2238;
+  --dsw-alias-label-secondary: #525e80;
+  --dsw-alias-label-tertiary: #838fae;
+  --dsw-alias-markdown-code-block: #ebeef9;
+  --dsw-alias-markdown-code-block-banner: #e1e6f5;
+  --dsw-alias-markdown-inline-code: #e7ebf8;
+  --dsw-alias-interactive-bg-hover: rgba(59, 105, 216, 0.08);
+  --dsw-alias-interactive-bg-active: rgba(59, 105, 216, 0.14);
+  --dsw-alias-state-business-primary: #3b69d8;
+  --dsw-alias-state-success-primary: #0e9488;
+  --dsw-alias-state-warn-primary: #c27803;
+  --dsw-alias-state-error-primary: #dc2626;
+  --dsw-specific-bubble: linear-gradient(180deg, #2b4587, #20356b);
+  --ch-sidebar-text-primary: #1b2238;
+  --ch-sidebar-text-muted: rgba(27, 34, 56, 0.54);
+}
+
+html[data-cx-ext-remu-studio-theme-tokyo-midnight] body[data-ds-dark-theme] {
+  --remu-accent: #7aa2f7;
+  --remu-accent-soft: rgba(122, 162, 247, 0.18);
+  --remu-running: #73daca;
+  --remu-waiting: #e0af68;
+  --remu-danger: #f7768e;
+  --remu-canvas: #131622;
+  --remu-sidebar: #181c2b;
+  --remu-surface: #1f2438;
+  --remu-border: #2b324b;
+  --remu-ink: #e6ecff;
+  --remu-ink-2: #9ba7cc;
+  --remu-ink-3: #677399;
+  --remu-tab-well: #0f121c;
+  --remu-tab-connected-bg: #181d2d;
+  --remu-subtab-connected-bg: #21273b;
+  --remu-tab-bg: #0f121c;
+  --remu-tab-active-bg: #181d2d;
+  --remu-radius: 13px;
+  --remu-shadow: 0 14px 36px rgba(5, 8, 18, 0.56);
+  --dsw-alias-bg-base: #131622;
+  --dsw-alias-bg-layer-1: #1f2438;
+  --dsw-alias-bg-layer-2: #252b42;
+  --dsw-alias-bg-layer-3: #2c334e;
+  --dsw-specific-sidebar-fill: #181c2b;
+  --dsw-alias-border-l1: rgba(230, 236, 255, 0.06);
+  --dsw-alias-border-l2: #2b324b;
+  --dsw-alias-border-l3: #394262;
+  --dsw-alias-label-primary: #e6ecff;
+  --dsw-alias-label-secondary: #9ba7cc;
+  --dsw-alias-label-tertiary: #677399;
+  --dsw-alias-markdown-code-block: #161a28;
+  --dsw-alias-markdown-code-block-banner: #1d2234;
+  --dsw-alias-markdown-inline-code: #23293f;
+  --dsw-alias-interactive-bg-hover: rgba(122, 162, 247, 0.1);
+  --dsw-alias-interactive-bg-active: rgba(122, 162, 247, 0.18);
+  --dsw-alias-state-business-primary: #7aa2f7;
+  --dsw-alias-state-success-primary: #73daca;
+  --dsw-alias-state-warn-primary: #e0af68;
+  --dsw-alias-state-error-primary: #f7768e;
+  --dsw-specific-bubble: linear-gradient(180deg, #27375e, #1d2a48);
+  --ch-sidebar-text-primary: #e6ecff;
+  --ch-sidebar-text-muted: rgba(230, 236, 255, 0.52);
+}
+
+html[data-cx-ext-remu-studio-theme-tokyo-midnight] body[data-ds-dark-theme] [data-cx-region="conversation"] {
+  background-image: radial-gradient(620px 240px at 80% 0%, rgba(122, 162, 247, 0.07), transparent 72%);
+}
+
+/* ── Nordic Aurora (Polar Slate & Frost Cyan · Low Eye Strain) ── */
+html[data-cx-ext-remu-studio-theme-nordic-aurora] body:not([data-ds-dark-theme]) {
+  --remu-accent: #3b8299;
+  --remu-accent-soft: rgba(59, 130, 153, 0.12);
+  --remu-running: #558b52;
+  --remu-waiting: #b98427;
+  --remu-danger: #b94a54;
+  --remu-canvas: #f5f7fa;
+  --remu-sidebar: #eaeff5;
+  --remu-surface: #ffffff;
+  --remu-border: #d2dbe8;
+  --remu-ink: #232a36;
+  --remu-ink-2: #4c566a;
+  --remu-ink-3: #7b879e;
+  --remu-tab-well: #dde4ee;
+  --remu-tab-connected-bg: #ecf1f7;
+  --remu-subtab-connected-bg: #f5f7fa;
+  --remu-tab-bg: #dde4ee;
+  --remu-tab-active-bg: #ecf1f7;
+  --remu-radius: 12px;
+  --dsw-alias-bg-base: #f5f7fa;
+  --dsw-alias-bg-layer-1: #ffffff;
+  --dsw-alias-bg-layer-2: #f8fafd;
+  --dsw-alias-bg-layer-3: #edf2f7;
+  --dsw-specific-sidebar-fill: #eaeff5;
+  --dsw-alias-border-l1: rgba(35, 42, 54, 0.08);
+  --dsw-alias-border-l2: #d2dbe8;
+  --dsw-alias-border-l3: #c1cddf;
+  --dsw-alias-label-primary: #232a36;
+  --dsw-alias-label-secondary: #4c566a;
+  --dsw-alias-label-tertiary: #7b879e;
+  --dsw-alias-markdown-code-block: #ecf0f6;
+  --dsw-alias-markdown-code-block-banner: #e2e8f1;
+  --dsw-alias-markdown-inline-code: #e7ecf4;
+  --dsw-alias-interactive-bg-hover: rgba(59, 130, 153, 0.08);
+  --dsw-alias-interactive-bg-active: rgba(59, 130, 153, 0.14);
+  --dsw-alias-state-business-primary: #3b8299;
+  --dsw-alias-state-success-primary: #558b52;
+  --dsw-alias-state-warn-primary: #b98427;
+  --dsw-alias-state-error-primary: #b94a54;
+  --dsw-specific-bubble: linear-gradient(180deg, #3b556e, #2d4358);
+  --ch-sidebar-text-primary: #232a36;
+  --ch-sidebar-text-muted: rgba(35, 42, 54, 0.54);
+}
+
+html[data-cx-ext-remu-studio-theme-nordic-aurora] body[data-ds-dark-theme] {
+  --remu-accent: #88c0d0;
+  --remu-accent-soft: rgba(136, 192, 208, 0.18);
+  --remu-running: #a3be8c;
+  --remu-waiting: #ebcb8b;
+  --remu-danger: #bf616a;
+  --remu-canvas: #1b2029;
+  --remu-sidebar: #222834;
+  --remu-surface: #2a3140;
+  --remu-border: #384154;
+  --remu-ink: #eceff4;
+  --remu-ink-2: #b2bccd;
+  --remu-ink-3: #7a8599;
+  --remu-tab-well: #151921;
+  --remu-tab-connected-bg: #212734;
+  --remu-subtab-connected-bg: #2b3242;
+  --remu-tab-bg: #151921;
+  --remu-tab-active-bg: #212734;
+  --remu-radius: 12px;
+  --remu-shadow: 0 12px 34px rgba(10, 14, 22, 0.5);
+  --dsw-alias-bg-base: #1b2029;
+  --dsw-alias-bg-layer-1: #2a3140;
+  --dsw-alias-bg-layer-2: #31394a;
+  --dsw-alias-bg-layer-3: #384256;
+  --dsw-specific-sidebar-fill: #222834;
+  --dsw-alias-border-l1: rgba(236, 239, 244, 0.06);
+  --dsw-alias-border-l2: #384154;
+  --dsw-alias-border-l3: #465169;
+  --dsw-alias-label-primary: #eceff4;
+  --dsw-alias-label-secondary: #b2bccd;
+  --dsw-alias-label-tertiary: #7a8599;
+  --dsw-alias-markdown-code-block: #1e2430;
+  --dsw-alias-markdown-code-block-banner: #262d3b;
+  --dsw-alias-markdown-inline-code: #2c3444;
+  --dsw-alias-interactive-bg-hover: rgba(136, 192, 208, 0.09);
+  --dsw-alias-interactive-bg-active: rgba(136, 192, 208, 0.17);
+  --dsw-alias-state-business-primary: #88c0d0;
+  --dsw-alias-state-success-primary: #a3be8c;
+  --dsw-alias-state-warn-primary: #ebcb8b;
+  --dsw-alias-state-error-primary: #bf616a;
+  --dsw-specific-bubble: linear-gradient(180deg, #2d4256, #233445);
+  --ch-sidebar-text-primary: #eceff4;
+  --ch-sidebar-text-muted: rgba(236, 239, 244, 0.54);
+}
+
+/* ── Rosé Velvet (Plum Charcoal & Rose Gold · Calm Dusk) ── */
+html[data-cx-ext-remu-studio-theme-rose-velvet] body:not([data-ds-dark-theme]) {
+  --remu-accent: #b4637a;
+  --remu-accent-soft: rgba(180, 99, 122, 0.13);
+  --remu-running: #286983;
+  --remu-waiting: #c77d24;
+  --remu-danger: #c44569;
+  --remu-canvas: #faf5f6;
+  --remu-sidebar: #f3eaec;
+  --remu-surface: #ffffff;
+  --remu-border: #e2d3d8;
+  --remu-ink: #2d2438;
+  --remu-ink-2: #6c607a;
+  --remu-ink-3: #988ca6;
+  --remu-tab-well: #e8dce0;
+  --remu-tab-connected-bg: #f4eaed;
+  --remu-subtab-connected-bg: #faf5f6;
+  --remu-tab-bg: #e8dce0;
+  --remu-tab-active-bg: #f4eaed;
+  --remu-radius: 14px;
+  --dsw-alias-bg-base: #faf5f6;
+  --dsw-alias-bg-layer-1: #ffffff;
+  --dsw-alias-bg-layer-2: #fdf9fa;
+  --dsw-alias-bg-layer-3: #f5ecef;
+  --dsw-specific-sidebar-fill: #f3eaec;
+  --dsw-alias-border-l1: rgba(45, 36, 56, 0.08);
+  --dsw-alias-border-l2: #e2d3d8;
+  --dsw-alias-border-l3: #d4c0c7;
+  --dsw-alias-label-primary: #2d2438;
+  --dsw-alias-label-secondary: #6c607a;
+  --dsw-alias-label-tertiary: #988ca6;
+  --dsw-alias-markdown-code-block: #f3eaed;
+  --dsw-alias-markdown-code-block-banner: #eadfe3;
+  --dsw-alias-markdown-inline-code: #efe4e8;
+  --dsw-alias-interactive-bg-hover: rgba(180, 99, 122, 0.08);
+  --dsw-alias-interactive-bg-active: rgba(180, 99, 122, 0.14);
+  --dsw-alias-state-business-primary: #b4637a;
+  --dsw-alias-state-success-primary: #286983;
+  --dsw-alias-state-warn-primary: #c77d24;
+  --dsw-alias-state-error-primary: #c44569;
+  --dsw-specific-bubble: linear-gradient(180deg, #563550, #42283e);
+  --ch-sidebar-text-primary: #2d2438;
+  --ch-sidebar-text-muted: rgba(45, 36, 56, 0.54);
+}
+
+html[data-cx-ext-remu-studio-theme-rose-velvet] body[data-ds-dark-theme] {
+  --remu-accent: #ebbcba;
+  --remu-accent-soft: rgba(235, 188, 186, 0.18);
+  --remu-running: #9ccfd8;
+  --remu-waiting: #f6c177;
+  --remu-danger: #eb6f92;
+  --remu-canvas: #161421;
+  --remu-sidebar: #1d1a2c;
+  --remu-surface: #252238;
+  --remu-border: #35304d;
+  --remu-ink: #f1ecf8;
+  --remu-ink-2: #afa7c7;
+  --remu-ink-3: #766e92;
+  --remu-tab-well: #110f1a;
+  --remu-tab-connected-bg: #1c192b;
+  --remu-subtab-connected-bg: #26233a;
+  --remu-tab-bg: #110f1a;
+  --remu-tab-active-bg: #1c192b;
+  --remu-radius: 14px;
+  --remu-shadow: 0 14px 36px rgba(9, 7, 18, 0.56);
+  --dsw-alias-bg-base: #161421;
+  --dsw-alias-bg-layer-1: #252238;
+  --dsw-alias-bg-layer-2: #2c2842;
+  --dsw-alias-bg-layer-3: #332e4d;
+  --dsw-specific-sidebar-fill: #1d1a2c;
+  --dsw-alias-border-l1: rgba(241, 236, 248, 0.06);
+  --dsw-alias-border-l2: #35304d;
+  --dsw-alias-border-l3: #453f64;
+  --dsw-alias-label-primary: #f1ecf8;
+  --dsw-alias-label-secondary: #afa7c7;
+  --dsw-alias-label-tertiary: #766e92;
+  --dsw-alias-markdown-code-block: #1b1829;
+  --dsw-alias-markdown-code-block-banner: #221f34;
+  --dsw-alias-markdown-inline-code: #29253e;
+  --dsw-alias-interactive-bg-hover: rgba(235, 188, 186, 0.09);
+  --dsw-alias-interactive-bg-active: rgba(235, 188, 186, 0.17);
+  --dsw-alias-state-business-primary: #ebbcba;
+  --dsw-alias-state-success-primary: #9ccfd8;
+  --dsw-alias-state-warn-primary: #f6c177;
+  --dsw-alias-state-error-primary: #eb6f92;
+  --dsw-specific-bubble: linear-gradient(180deg, #432c45, #322036);
+  --ch-sidebar-text-primary: #f1ecf8;
+  --ch-sidebar-text-muted: rgba(241, 236, 248, 0.52);
+}
+
+html[data-cx-ext-remu-studio-theme-rose-velvet] body[data-ds-dark-theme] [data-cx-region="conversation"] {
+  background-image:
+    radial-gradient(560px 220px at 84% 0%, rgba(235, 188, 186, 0.07), transparent 72%),
+    radial-gradient(480px 220px at 14% 0%, rgba(196, 167, 231, 0.06), transparent 72%);
+}
+
+/* ── Forest Matcha (Evergreen Charcoal & Jade · Serene Night) ── */
+html[data-cx-ext-remu-studio-theme-forest-matcha] body:not([data-ds-dark-theme]) {
+  --remu-accent: #238760;
+  --remu-accent-soft: rgba(35, 135, 96, 0.12);
+  --remu-running: #15803d;
+  --remu-waiting: #b47b21;
+  --remu-danger: #c53944;
+  --remu-canvas: #f4f8f5;
+  --remu-sidebar: #eaf1ec;
+  --remu-surface: #ffffff;
+  --remu-border: #cfe0d5;
+  --remu-ink: #17261f;
+  --remu-ink-2: #4c665a;
+  --remu-ink-3: #7c9689;
+  --remu-tab-well: #dce7df;
+  --remu-tab-connected-bg: #ebf2ed;
+  --remu-subtab-connected-bg: #f4f8f5;
+  --remu-tab-bg: #dce7df;
+  --remu-tab-active-bg: #ebf2ed;
+  --remu-radius: 13px;
+  --dsw-alias-bg-base: #f4f8f5;
+  --dsw-alias-bg-layer-1: #ffffff;
+  --dsw-alias-bg-layer-2: #f8fbf9;
+  --dsw-alias-bg-layer-3: #edf4ef;
+  --dsw-specific-sidebar-fill: #eaf1ec;
+  --dsw-alias-border-l1: rgba(23, 38, 31, 0.08);
+  --dsw-alias-border-l2: #cfe0d5;
+  --dsw-alias-border-l3: #bbd3c4;
+  --dsw-alias-label-primary: #17261f;
+  --dsw-alias-label-secondary: #4c665a;
+  --dsw-alias-label-tertiary: #7c9689;
+  --dsw-alias-markdown-code-block: #ebf2ed;
+  --dsw-alias-markdown-code-block-banner: #e0ebe4;
+  --dsw-alias-markdown-inline-code: #e5efe8;
+  --dsw-alias-interactive-bg-hover: rgba(35, 135, 96, 0.08);
+  --dsw-alias-interactive-bg-active: rgba(35, 135, 96, 0.14);
+  --dsw-alias-state-business-primary: #238760;
+  --dsw-alias-state-success-primary: #15803d;
+  --dsw-alias-state-warn-primary: #b47b21;
+  --dsw-alias-state-error-primary: #c53944;
+  --dsw-specific-bubble: linear-gradient(180deg, #1f4a3a, #17392d);
+  --ch-sidebar-text-primary: #17261f;
+  --ch-sidebar-text-muted: rgba(23, 38, 31, 0.54);
+}
+
+html[data-cx-ext-remu-studio-theme-forest-matcha] body[data-ds-dark-theme] {
+  --remu-accent: #52c496;
+  --remu-accent-soft: rgba(82, 196, 150, 0.18);
+  --remu-running: #6ee7b7;
+  --remu-waiting: #e5b567;
+  --remu-danger: #e06c75;
+  --remu-canvas: #111815;
+  --remu-sidebar: #16201c;
+  --remu-surface: #1d2924;
+  --remu-border: #2a3b34;
+  --remu-ink: #e7f2ec;
+  --remu-ink-2: #9cb5a8;
+  --remu-ink-3: #667f73;
+  --remu-tab-well: #0c120f;
+  --remu-tab-connected-bg: #16201c;
+  --remu-subtab-connected-bg: #1f2d27;
+  --remu-tab-bg: #0c120f;
+  --remu-tab-active-bg: #16201c;
+  --remu-radius: 13px;
+  --remu-shadow: 0 14px 36px rgba(4, 12, 8, 0.54);
+  --dsw-alias-bg-base: #111815;
+  --dsw-alias-bg-layer-1: #1d2924;
+  --dsw-alias-bg-layer-2: #23312b;
+  --dsw-alias-bg-layer-3: #2a3a33;
+  --dsw-specific-sidebar-fill: #16201c;
+  --dsw-alias-border-l1: rgba(231, 242, 236, 0.06);
+  --dsw-alias-border-l2: #2a3b34;
+  --dsw-alias-border-l3: #374d44;
+  --dsw-alias-label-primary: #e7f2ec;
+  --dsw-alias-label-secondary: #9cb5a8;
+  --dsw-alias-label-tertiary: #667f73;
+  --dsw-alias-markdown-code-block: #141d19;
+  --dsw-alias-markdown-code-block-banner: #1b2621;
+  --dsw-alias-markdown-inline-code: #212e28;
+  --dsw-alias-interactive-bg-hover: rgba(82, 196, 150, 0.09);
+  --dsw-alias-interactive-bg-active: rgba(82, 196, 150, 0.17);
+  --dsw-alias-state-business-primary: #52c496;
+  --dsw-alias-state-success-primary: #6ee7b7;
+  --dsw-alias-state-warn-primary: #e5b567;
+  --dsw-alias-state-error-primary: #e06c75;
+  --dsw-specific-bubble: linear-gradient(180deg, #1f4236, #173329);
+  --ch-sidebar-text-primary: #e7f2ec;
+  --ch-sidebar-text-muted: rgba(231, 242, 236, 0.52);
+}
+
+/* ── Obsidian Amber (OLED Obsidian & Warm Gold · Zero Glare) ── */
+html[data-cx-ext-remu-studio-theme-obsidian-amber] body:not([data-ds-dark-theme]) {
+  --remu-accent: #b77b1f;
+  --remu-accent-soft: rgba(183, 123, 31, 0.13);
+  --remu-running: #267a5c;
+  --remu-waiting: #b86b1a;
+  --remu-danger: #bf3b32;
+  --remu-canvas: #faf8f3;
+  --remu-sidebar: #f2eee5;
+  --remu-surface: #ffffff;
+  --remu-border: #dfd6c5;
+  --remu-ink: #1c1914;
+  --remu-ink-2: #645b4e;
+  --remu-ink-3: #948a7a;
+  --remu-tab-well: #e6dfd2;
+  --remu-tab-connected-bg: #f2ede2;
+  --remu-subtab-connected-bg: #faf8f3;
+  --remu-tab-bg: #e6dfd2;
+  --remu-tab-active-bg: #f2ede2;
+  --remu-radius: 12px;
+  --dsw-alias-bg-base: #faf8f3;
+  --dsw-alias-bg-layer-1: #ffffff;
+  --dsw-alias-bg-layer-2: #fdfbf7;
+  --dsw-alias-bg-layer-3: #f3efe6;
+  --dsw-specific-sidebar-fill: #f2eee5;
+  --dsw-alias-border-l1: rgba(28, 25, 20, 0.08);
+  --dsw-alias-border-l2: #dfd6c5;
+  --dsw-alias-border-l3: #cfc3ad;
+  --dsw-alias-label-primary: #1c1914;
+  --dsw-alias-label-secondary: #645b4e;
+  --dsw-alias-label-tertiary: #948a7a;
+  --dsw-alias-markdown-code-block: #f3eee4;
+  --dsw-alias-markdown-code-block-banner: #eae3d6;
+  --dsw-alias-markdown-inline-code: #efe9dc;
+  --dsw-alias-interactive-bg-hover: rgba(183, 123, 31, 0.08);
+  --dsw-alias-interactive-bg-active: rgba(183, 123, 31, 0.14);
+  --dsw-alias-state-business-primary: #b77b1f;
+  --dsw-alias-state-success-primary: #267a5c;
+  --dsw-alias-state-warn-primary: #b86b1a;
+  --dsw-alias-state-error-primary: #bf3b32;
+  --dsw-specific-bubble: linear-gradient(180deg, #3c3020, #2a2115);
+  --ch-sidebar-text-primary: #1c1914;
+  --ch-sidebar-text-muted: rgba(28, 25, 20, 0.54);
+}
+
+html[data-cx-ext-remu-studio-theme-obsidian-amber] body[data-ds-dark-theme] {
+  --remu-accent: #e2b05c;
+  --remu-accent-soft: rgba(226, 176, 92, 0.18);
+  --remu-running: #5ec299;
+  --remu-waiting: #e89c4a;
+  --remu-danger: #e3645b;
+  --remu-canvas: #0c0c0e;
+  --remu-sidebar: #131316;
+  --remu-surface: #1a1a1f;
+  --remu-border: #2c2822;
+  --remu-ink: #f4f1ea;
+  --remu-ink-2: #a8a196;
+  --remu-ink-3: #706a60;
+  --remu-tab-well: #070709;
+  --remu-tab-connected-bg: #141418;
+  --remu-subtab-connected-bg: #1e1d22;
+  --remu-tab-bg: #070709;
+  --remu-tab-active-bg: #141418;
+  --remu-radius: 12px;
+  --remu-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  --dsw-alias-bg-base: #0c0c0e;
+  --dsw-alias-bg-layer-1: #1a1a1f;
+  --dsw-alias-bg-layer-2: #212026;
+  --dsw-alias-bg-layer-3: #28262d;
+  --dsw-specific-sidebar-fill: #131316;
+  --dsw-alias-border-l1: rgba(244, 241, 234, 0.06);
+  --dsw-alias-border-l2: #2c2822;
+  --dsw-alias-border-l3: #3c362c;
+  --dsw-alias-label-primary: #f4f1ea;
+  --dsw-alias-label-secondary: #a8a196;
+  --dsw-alias-label-tertiary: #706a60;
+  --dsw-alias-markdown-code-block: #111114;
+  --dsw-alias-markdown-code-block-banner: #18171b;
+  --dsw-alias-markdown-inline-code: #1f1e23;
+  --dsw-alias-interactive-bg-hover: rgba(226, 176, 92, 0.09);
+  --dsw-alias-interactive-bg-active: rgba(226, 176, 92, 0.17);
+  --dsw-alias-state-business-primary: #e2b05c;
+  --dsw-alias-state-success-primary: #5ec299;
+  --dsw-alias-state-warn-primary: #e89c4a;
+  --dsw-alias-state-error-primary: #e3645b;
+  --dsw-specific-bubble: linear-gradient(180deg, #3c3020, #2c2317);
+  --ch-sidebar-text-primary: #f4f1ea;
+  --ch-sidebar-text-muted: rgba(244, 241, 234, 0.52);
 }
 
 /* High-contrast ink inside iCodexHost dark-gradient user bubbles */
@@ -638,6 +1121,13 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   transition: transform 140ms ease, box-shadow 140ms ease;
 }
 
+.remu-icon-tile[data-remu-shape="circle"] {
+  border-radius: 50% !important;
+  corner-shape: round !important;
+  clip-path: circle(50%) !important;
+  overflow: hidden !important;
+}
+
 .remu-icon-slot-mount {
   display: inline-flex;
   align-items: center;
@@ -686,6 +1176,7 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   margin: 0 !important;
   padding: 0 !important;
   border-radius: 50% !important;
+  corner-shape: round !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -705,9 +1196,17 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   box-shadow: none !important;
 }
 
-[data-cx-ext-remu-studio-conv-circle-slot] img,
+[data-cx-ext-remu-studio-conv-circle-slot] img {
+  border-radius: 50% !important;
+  corner-shape: round !important;
+  clip-path: circle(50%) !important;
+  overflow: hidden !important;
+}
+
 [data-cx-ext-remu-studio-conv-circle-slot] [data-harness-id] {
   border-radius: 50% !important;
+  corner-shape: round !important;
+  overflow: hidden !important;
 }
 
 /* Cancel CodexHost's native right-side spinner & native collapsed ring so ONLY our circular avatar animation plays */
@@ -893,14 +1392,13 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   justify-content: center;
   width: 28px;
   height: 28px;
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
   pointer-events: none;
 }
 
 .remu-work-svg {
   display: block;
-  width: 28px;
-  height: 28px;
   overflow: visible;
 }
 
@@ -966,7 +1464,9 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   position: absolute;
   width: 22px;
   height: 22px;
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
+  clip-path: circle(50%);
   overflow: hidden;
   background: linear-gradient(120deg, transparent 15%, rgba(255, 255, 255, 0.72) 50%, transparent 85%);
   background-size: 240% 100%;
@@ -979,17 +1479,19 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   }
 }
 
-/* Modal preview animations */
+/* Modal preview animations (fallback rules when attribute used directly) */
 [data-remu-preview-anim] {
   position: relative;
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
 }
 
 [data-remu-preview-anim]::after {
   content: "";
   position: absolute;
   inset: -3px;
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
   pointer-events: none;
 }
 
@@ -1728,7 +2230,9 @@ html[data-windows-titlebar] .remu-proj-row {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
+  clip-path: circle(50%);
   background: color-mix(in srgb, var(--remu-surface) 88%, var(--remu-sidebar));
   border: 1px solid color-mix(in srgb, var(--remu-border) 80%, transparent);
   overflow: hidden;
@@ -1765,7 +2269,9 @@ html[data-windows-titlebar] .remu-proj-row {
   height: 16px;
   padding: 1px;
   box-sizing: border-box;
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
+  clip-path: circle(50%);
   background: color-mix(in srgb, var(--remu-surface) 88%, var(--remu-sidebar));
   border: 1px solid color-mix(in srgb, var(--remu-border) 80%, transparent);
   object-fit: contain;
@@ -1848,7 +2354,8 @@ html[data-windows-titlebar] .remu-proj-row {
   flex: none;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
   background: var(--remu-ink-3);
 }
 
@@ -2466,7 +2973,8 @@ html[data-windows-titlebar] .remu-proj-row {
   justify-content: center;
   width: 16px;
   height: 16px;
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
   border: 1.5px solid;
   flex: none;
 }
@@ -2474,7 +2982,21 @@ html[data-windows-titlebar] .remu-proj-row {
 .remu-theme-dot i {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
+}
+
+.remu-theme-pop-tag {
+  margin-inline-start: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  background: var(--remu-accent-soft);
+  color: var(--remu-accent);
+  white-space: nowrap;
 }
 
 .remu-drag-ghost {
@@ -2638,19 +3160,41 @@ html[data-windows-titlebar] .remu-proj-row {
 }
 
 .remu-preview-avatar-wrap {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50% !important;
+  corner-shape: round !important;
+  overflow: visible;
   flex: none;
+}
+
+.remu-preview-ring-mount {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46px;
+  height: 46px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .remu-preview-agent-dot {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  border-radius: 50% !important;
+  corner-shape: round !important;
+  clip-path: circle(50%);
   background: var(--remu-accent);
   color: #ffffff;
   font-size: 12px;
@@ -4019,12 +4563,15 @@ embedpdf-viewer.remu-embedpdf-element {
 }
 
 .remu-pack-session-avatar {
+  position: relative;
   flex: none;
   width: 22px;
   min-width: 22px;
   height: 22px;
   min-height: 22px;
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
+  overflow: visible;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -4032,27 +4579,23 @@ embedpdf-viewer.remu-embedpdf-element {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--remu-ink) 14%, var(--remu-border));
 }
 
-.remu-pack-session-avatar.is-running {
-  box-shadow:
-    inset 0 0 0 1.4px var(--remu-running),
-    0 0 0 2px color-mix(in srgb, var(--remu-running) 22%, transparent);
-}
-
+.remu-pack-session-avatar.is-running,
 .remu-pack-session-avatar.is-awaiting-subs {
-  box-shadow:
-    inset 0 0 0 1.4px #d97706,
-    0 0 0 2px rgba(139, 92, 246, 0.24);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--remu-ink) 14%, var(--remu-border));
 }
 
 .remu-pack-session-avatar img {
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
+  clip-path: circle(50%);
   object-fit: contain;
 }
 
 .remu-pack-session-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
   background: var(--remu-ink-3);
 }
 
@@ -4122,7 +4665,10 @@ embedpdf-viewer.remu-embedpdf-element {
   flex: none;
   width: 16px;
   height: 16px;
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
+  clip-path: circle(50%);
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -4131,7 +4677,9 @@ embedpdf-viewer.remu-embedpdf-element {
 }
 
 .remu-pack-sub-avatar img {
-  border-radius: 50%;
+  border-radius: 50% !important;
+  corner-shape: round !important;
+  clip-path: circle(50%);
   object-fit: contain;
 }
 
