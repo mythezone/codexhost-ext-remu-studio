@@ -114,6 +114,86 @@ test("file-ops supports atomic text read/write, optimistic conflict guard, BOM, 
   const binPath = path.join(workDir, "sample.bin");
   await writeFile(binPath, Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0x01, 0x02]));
   await assert.rejects(() => fileOps.readLocalTextFile(binPath), { code: "BINARY_FILE" });
+
+  // UTF-16 LE BOM (common on Windows PowerShell/Notepad) reads and round-trips cleanly
+  const utf16Path = path.join(workDir, "win-utf16.txt");
+  const utf16Body = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("hello Windows\r\n第二行", "utf16le")]);
+  await writeFile(utf16Path, utf16Body);
+  const readUtf16 = await fileOps.readLocalTextFile(utf16Path);
+  assert.equal(readUtf16.encoding, "utf-16le");
+  assert.equal(readUtf16.hasBom, true);
+  assert.equal(readUtf16.eol, "CRLF");
+  assert.equal(readUtf16.content, "hello Windows\r\n第二行");
+
+  const writeUtf16 = await fileOps.writeLocalTextFile({
+    path: utf16Path,
+    content: "updated UTF-16LE\r\n",
+    expectedSha256: readUtf16.sha256,
+    preserveBom: true,
+    encoding: "utf-16le",
+  });
+  assert.equal(writeUtf16.ok, true);
+  const rawUtf16After = await readFile(utf16Path);
+  assert.equal(rawUtf16After[0], 0xff);
+  assert.equal(rawUtf16After[1], 0xfe);
+  assert.equal(rawUtf16After.subarray(2).toString("utf16le"), "updated UTF-16LE\r\n");
+
+  // file:// URI and NFC/NFD Unicode filenames resolve cleanly
+  const readViaFileUri = await fileOps.readLocalTextFile(pathToFileURL(filePath).href);
+  assert.equal(readViaFileUri.content, "# Via symlink\n");
+
+  const nfcName = "café.txt".normalize("NFC");
+  const nfdName = "café.txt".normalize("NFD");
+  const unicodePath = path.join(workDir, nfcName);
+  await writeFile(unicodePath, "unicode ok", "utf8");
+  const readUnicode = await fileOps.readLocalTextFile(path.join(workDir, nfdName));
+  assert.equal(readUnicode.content, "unicode ok");
+});
+
+test("Windows drive paths, remote POSIX normalization, Relay subpath URLs, and candidate fallbacks work cleanly", () => {
+  // Windows leading-slash drive paths (`/C:/...`) normalize properly on win32
+  assert.equal(
+    fileOps.resolveLocalFilePath("/C:/Users/Alice/notes.md", undefined, "win32"),
+    "C:\\Users\\Alice\\notes.md",
+  );
+  assert.equal(
+    fileOps.resolveLocalFilePath("src/app.ts", "/D:/Work/repo", "win32"),
+    "D:\\Work\\repo\\src\\app.ts",
+  );
+
+  // parseDshFileAddress handles leading-slash Windows drive & literal `%` in filenames safely
+  assert.deepEqual(
+    docMod.parseDshFileAddress("dsh-resource://file/session/s1//C:/Users/Alice/readme.md"),
+    { scope: "session", sessionId: "s1", path: "C:/Users/Alice/readme.md" },
+  );
+  assert.deepEqual(
+    docMod.parseDshFileAddress("dsh-resource://file/session/s1/reports/100%_final.md"),
+    { scope: "session", sessionId: "s1", path: "reports/100%_final.md" },
+  );
+
+  // isAbsoluteFilePath recognizes Windows UNC, tilde home, and file:// URIs
+  assert.equal(docMod.isAbsoluteFilePath("\\\\wsl.localhost\\Ubuntu\\home\\a.txt"), true);
+  assert.equal(docMod.isAbsoluteFilePath("~/notes.md"), true);
+  assert.equal(docMod.isAbsoluteFilePath("file:///Users/a/b.txt"), true);
+  assert.equal(docMod.isAbsoluteFilePath("src/index.ts"), false);
+
+  // Remote download URL preserves subpath/Relay baseURI and normalizes Windows `\` -> `/`
+  const remoteUrl = docMod.buildWorkspaceDownloadUrl(
+    "web-remote:abc",
+    "src\\server\\main.py",
+    "https://relay.example/s/team-1/index.html",
+    true,
+  );
+  assert.equal(
+    remoteUrl,
+    "https://relay.example/s/team-1/api/workspace-file/download?sessionId=web-remote%3Aabc&path=src%2Fserver%2Fmain.py",
+  );
+
+  // Candidate path builder strips `:line:col` suffixes without breaking Windows `C:`
+  assert.deepEqual(
+    docMod.collectCandidatePaths("C:/Users/Alice/app.ts:42:10", "src/app.ts"),
+    ["C:/Users/Alice/app.ts:42:10", "src/app.ts", "C:/Users/Alice/app.ts"],
+  );
 });
 
 test("findThreadInWorkspace locates open tabs across split panes for tab-first sub-thread routing", () => {

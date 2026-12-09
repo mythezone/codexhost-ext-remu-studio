@@ -23,6 +23,9 @@ export interface DocumentEnhancerOptions {
   readonly dom: DomBridge;
   readonly backend?: DocumentBackendApi;
   readonly getActiveCwd: () => string | undefined;
+  readonly getSessionCwd?: (sessionId: string) => string | undefined;
+  readonly isSessionRemote?: (sessionId: string) => boolean;
+  readonly isActiveSessionRemote?: () => boolean;
 }
 
 export type ParsedDshFileAddress =
@@ -42,6 +45,9 @@ interface EmbedPdfViewerElement extends HTMLElement {
   locale?: string;
 }
 
+type TextFileEncoding = "utf-8" | "utf-16le" | "utf-16be";
+type ReadonlyMode = "none" | "remote" | "workspace";
+
 interface ReadTextPayload {
   readonly absolutePath: string;
   readonly content: string;
@@ -50,6 +56,7 @@ interface ReadTextPayload {
   readonly sha256: string;
   readonly eol: "LF" | "CRLF";
   readonly hasBom: boolean;
+  readonly encoding?: TextFileEncoding;
 }
 
 interface EditorSession {
@@ -69,10 +76,12 @@ interface EditorSession {
   readonly caseBtn: HTMLButtonElement;
   readonly wrapBtn: HTMLButtonElement;
   readonly readOnlyRemote: boolean;
+  readonly readonlyMode: ReadonlyMode;
   readonly absolutePath?: string;
   readonly fileName: string;
   readonly cwd?: string;
   readonly preserveBom: boolean;
+  readonly encoding: TextFileEncoding;
   originalContent: string;
   expectedSha256?: string;
   expectedMtimeMs?: number;
@@ -98,6 +107,7 @@ interface EnhancedPreviewRecord {
   url: string;
   previewId: string;
   state: string;
+  hasEmptyFailure: boolean;
   preferNativePdf: boolean;
   toolsMount: { container: HTMLElement; dispose(): void } | null;
   pdfSession: EmbedPdfSession | null;
@@ -122,6 +132,42 @@ const MAX_RPC_WRITE_BYTES = 1_350_000;
 
 let viewerSeq = 0;
 
+function safeDecodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+function stripLeadingSlashBeforeWindowsDrive(filePath: string): string {
+  return filePath.replace(/^\/+(?=[A-Za-z]:[/\\])/u, "");
+}
+
+export function isRemoteSessionId(sessionId: string | undefined): boolean {
+  return Boolean(
+    sessionId && (sessionId.startsWith("web-remote:") || sessionId.startsWith("remote-control:")),
+  );
+}
+
+export function normalizeRemoteDownloadPath(rawPath: string): string {
+  // Windows clients can carry backslashes in relative paths; remote POSIX peers require `/`.
+  return rawPath.replace(/\\/g, "/");
+}
+
+export function buildWorkspaceDownloadUrl(
+  sessionId: string,
+  filePath: string,
+  baseUri: string,
+  isRemote: boolean,
+): string {
+  // Omit leading `/` so subpath / Relay `<base href="./">` prefixes are preserved!
+  const dlUrl = new URL("api/workspace-file/download", baseUri);
+  dlUrl.searchParams.set("sessionId", sessionId);
+  dlUrl.searchParams.set("path", isRemote ? normalizeRemoteDownloadPath(filePath) : filePath);
+  return dlUrl.toString();
+}
+
 /** Parse CodexHost `dsh-resource://file/session/<id>/<path>` or `.../absolute/<path>`. */
 export function parseDshFileAddress(address: string): ParsedDshFileAddress | undefined {
   try {
@@ -133,15 +179,16 @@ export function parseDshFileAddress(address: string): ParsedDshFileAddress | und
     if (scope === "session") {
       const [id, ...segments] = rest;
       if (!id || segments.length === 0) return undefined;
+      const rawJoined = segments.map(safeDecodeSegment).join("/");
       return {
         scope: "session",
-        sessionId: decodeURIComponent(id),
-        path: segments.map(decodeURIComponent).join("/"),
+        sessionId: safeDecodeSegment(id),
+        path: stripLeadingSlashBeforeWindowsDrive(rawJoined),
       };
     }
     if (scope === "absolute") {
       const unc = rest[0] === "" && rest.length > 1;
-      const segments = (unc ? rest.slice(1) : rest).map(decodeURIComponent);
+      const segments = (unc ? rest.slice(1) : rest).map(safeDecodeSegment);
       if (segments.length === 0 || !segments[0]) return undefined;
       if (unc) return { scope: "absolute", path: `//${segments.join("/")}` };
       const isDrive = /^[A-Za-z]:$/u.test(segments[0]);
@@ -175,8 +222,103 @@ function fileNameFromPath(filePath: string): string {
   return idx >= 0 ? norm.slice(idx + 1) || "document" : norm || "document";
 }
 
-function isAbsoluteFilePath(p: string): boolean {
-  return p.startsWith("/") || /^[A-Za-z]:[/\\]/u.test(p) || p.startsWith("//");
+export function isAbsoluteFilePath(p: string): boolean {
+  return (
+    p.startsWith("/") ||
+    /^[A-Za-z]:[/\\]/u.test(p) ||
+    p.startsWith("//") ||
+    p.startsWith("\\\\") ||
+    p === "~" ||
+    p.startsWith("~/") ||
+    p.startsWith("~\\") ||
+    /^file:/iu.test(p)
+  );
+}
+
+/** Build ordered, deduplicated path candidates (preferring absolute paths, plus line-stripped/decoded variants). */
+export function collectCandidatePaths(labelTitle: string, addrPath: string): string[] {
+  const rawList: string[] = [];
+  const push = (value: string | undefined): void => {
+    const trimmed = (value ?? "").trim();
+    if (!trimmed) return;
+    const norm = stripLeadingSlashBeforeWindowsDrive(trimmed);
+    if (!rawList.includes(norm)) rawList.push(norm);
+  };
+
+  const cleanLabel = stripLeadingSlashBeforeWindowsDrive(labelTitle.trim());
+  const cleanAddr = stripLeadingSlashBeforeWindowsDrive(addrPath.trim());
+
+  if (isAbsoluteFilePath(cleanLabel)) {
+    push(cleanLabel);
+    push(cleanAddr);
+  } else if (isAbsoluteFilePath(cleanAddr)) {
+    push(cleanAddr);
+    push(cleanLabel);
+  } else {
+    push(cleanLabel);
+    push(cleanAddr);
+  }
+
+  for (const candidate of [...rawList]) {
+    // Strip accidental `:line` or `:line:col` suffixes while preserving any leading Windows drive (`C:`).
+    const stripped = candidate.replace(
+      /^([A-Za-z]:)?(.+?):\d+(?::\d+)?$/u,
+      (_m, drive = "", base = "") => `${drive}${base}`,
+    );
+    if (stripped && stripped !== candidate) push(stripped);
+    if (/%[0-9A-Fa-f]{2}/u.test(candidate)) {
+      const decoded = safeDecodeSegment(candidate);
+      if (decoded !== candidate) push(decoded);
+    }
+  }
+  return rawList;
+}
+
+function decodeTextBytesInBrowser(bytes: Uint8Array): {
+  readonly content: string;
+  readonly encoding: TextFileEncoding;
+  readonly hasBom: boolean;
+} {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe && bytes.length % 2 === 0) {
+    return {
+      content: new TextDecoder("utf-16le", { fatal: false }).decode(bytes.subarray(2)),
+      encoding: "utf-16le",
+      hasBom: true,
+    };
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff && bytes.length % 2 === 0) {
+    return {
+      content: new TextDecoder("utf-16be", { fatal: false }).decode(bytes.subarray(2)),
+      encoding: "utf-16be",
+      hasBom: true,
+    };
+  }
+  const hasBom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  return {
+    content: new TextDecoder("utf-8", { fatal: false }).decode(hasBom ? bytes.subarray(3) : bytes),
+    encoding: "utf-8",
+    hasBom,
+  };
+}
+
+function formatEncodingLabel(enc: TextFileEncoding | undefined): string {
+  if (enc === "utf-16le") return "UTF-16LE";
+  if (enc === "utf-16be") return "UTF-16BE";
+  return "UTF-8";
+}
+
+function hasEmptyPreviewFailure(el: HTMLElement): boolean {
+  return el.querySelector("div[data-textpreview-failed]") !== null;
+}
+
+class WorkspaceFetchError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "WorkspaceFetchError";
+  }
 }
 
 function formatByteSize(bytes: number): string {
@@ -274,6 +416,7 @@ export class DocumentPreviewEnhancer {
       const url = el.getAttribute("data-textpreview-url") ?? "";
       const previewId = el.getAttribute("data-document-preview") ?? "";
       const state = el.getAttribute("data-textpreview-state") ?? "";
+      const emptyFailure = hasEmptyPreviewFailure(el);
 
       let rec = this.records.get(el);
       if (!rec) {
@@ -282,6 +425,7 @@ export class DocumentPreviewEnhancer {
           url,
           previewId,
           state,
+          hasEmptyFailure: emptyFailure,
           preferNativePdf: false,
           toolsMount: null,
           pdfSession: null,
@@ -292,18 +436,24 @@ export class DocumentPreviewEnhancer {
         };
         this.records.set(el, rec);
         this.attachReloadHook(rec);
-      } else if (rec.url !== url || rec.previewId !== previewId || rec.state !== state) {
+      } else if (
+        rec.url !== url ||
+        rec.previewId !== previewId ||
+        rec.state !== state ||
+        rec.hasEmptyFailure !== emptyFailure
+      ) {
         const urlChanged = rec.url !== url;
         rec.url = url;
         rec.previewId = previewId;
         rec.state = state;
+        rec.hasEmptyFailure = emptyFailure;
         if (urlChanged) {
           rec.preferNativePdf = false;
           this.teardownEditor(rec);
           this.teardownPdf(rec);
         } else {
-          if (!isPdfPreviewId(previewId, state)) this.teardownPdf(rec);
-          if (!isEditablePreviewId(previewId, state)) this.teardownEditor(rec);
+          if (emptyFailure || !isPdfPreviewId(previewId, state)) this.teardownPdf(rec);
+          if (emptyFailure || !isEditablePreviewId(previewId, state)) this.teardownEditor(rec);
         }
       }
 
@@ -339,8 +489,8 @@ export class DocumentPreviewEnhancer {
   }
 
   private reconcileRecord(rec: EnhancedPreviewRecord): void {
-    const wantPdf = this.enableEmbedPdf && isPdfPreviewId(rec.previewId, rec.state);
-    const wantEdit = this.enableTextEditor && isEditablePreviewId(rec.previewId, rec.state);
+    const wantPdf = !rec.hasEmptyFailure && this.enableEmbedPdf && isPdfPreviewId(rec.previewId, rec.state);
+    const wantEdit = !rec.hasEmptyFailure && this.enableTextEditor && isEditablePreviewId(rec.previewId, rec.state);
 
     if (!wantPdf) {
       this.teardownPdf(rec);
@@ -357,18 +507,14 @@ export class DocumentPreviewEnhancer {
       return;
     }
 
-    // Ensure header toolbar mount inside `.header` right before the reload button.
+    // Append cleanly at the tail of `.header` (never calling `insertBefore` between React siblings).
     const header = rec.el.querySelector<HTMLElement>(':scope > [class*="header"]');
     if (header) {
       if (!rec.toolsMount || !rec.toolsMount.container.isConnected || rec.toolsMount.container.parentElement !== header) {
         rec.toolsMount?.dispose();
-        const reloadBtn = header.querySelector<HTMLElement>('[data-textpreview-tool="reload"]');
         const mount = this.opts.dom.mount(header, "append");
         if (mount) {
           mount.container.className = "remu-doc-tools-mount";
-          if (reloadBtn && reloadBtn.parentElement === header) {
-            header.insertBefore(mount.container, reloadBtn);
-          }
           rec.toolsMount = mount;
         }
       }
@@ -390,7 +536,7 @@ export class DocumentPreviewEnhancer {
             if (rec.preferNativePdf) {
               this.teardownPdf(rec);
             } else {
-              void this.mountEmbedPdf(rec);
+              void this.mountEmbedPdf(rec, { autoFallback: false });
             }
             this.updatePdfToggleLabel(rec);
           });
@@ -420,7 +566,7 @@ export class DocumentPreviewEnhancer {
     }
 
     if (wantPdf && !rec.preferNativePdf && !rec.pdfSession) {
-      void this.mountEmbedPdf(rec);
+      void this.mountEmbedPdf(rec, { autoFallback: true });
     }
   }
 
@@ -512,24 +658,33 @@ export class DocumentPreviewEnhancer {
   private async fetchWorkspaceBytes(
     addr: ParsedDshFileAddress,
     signal: AbortSignal,
+    overridePath?: string,
   ): Promise<ArrayBuffer> {
     if (addr.scope === "session") {
-      const dlUrl = new URL("/api/workspace-file/download", document.baseURI);
-      dlUrl.searchParams.set("sessionId", addr.sessionId);
-      dlUrl.searchParams.set("path", addr.path);
-      const res = await fetch(dlUrl.toString(), { credentials: "same-origin", signal });
+      const remote = isRemoteSessionId(addr.sessionId) || Boolean(this.opts.isSessionRemote?.(addr.sessionId));
+      const dlUrl = buildWorkspaceDownloadUrl(
+        addr.sessionId,
+        overridePath ?? addr.path,
+        document.baseURI,
+        remote,
+      );
+      const res = await fetch(dlUrl, { credentials: "same-origin", signal });
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status} fetching PDF`);
+        const detail = await res.text().then((t) => t.trim().slice(0, 180)).catch(() => "");
+        throw new WorkspaceFetchError(
+          res.status,
+          detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status} fetching file`,
+        );
       }
       return await res.arrayBuffer();
     }
 
     // Fallback for `dsh-resource://file/absolute/...`: read local file bytes via extension backend.
     if (!this.opts.backend) {
-      throw new Error("Unsupported PDF resource address (backend unavailable).");
+      throw new Error("Unsupported file resource address (backend unavailable).");
     }
     const res = (await this.opts.backend.invoke("file.readBinary", {
-      path: addr.path,
+      path: overridePath ?? addr.path,
     })) as
       | { base64: string; size: number }
       | { useHttp: true; httpOrigin: string; token: string; absolutePath: string; size: number };
@@ -545,7 +700,7 @@ export class DocumentPreviewEnhancer {
         signal,
       });
       if (!httpRes.ok) {
-        throw new Error(`HTTP ${httpRes.status} reading local PDF`);
+        throw new WorkspaceFetchError(httpRes.status, `HTTP ${httpRes.status} reading local file`);
       }
       return await httpRes.arrayBuffer();
     }
@@ -556,7 +711,10 @@ export class DocumentPreviewEnhancer {
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   }
 
-  private async mountEmbedPdf(rec: EnhancedPreviewRecord): Promise<void> {
+  private async mountEmbedPdf(
+    rec: EnhancedPreviewRecord,
+    opts: { readonly autoFallback?: boolean } = {},
+  ): Promise<void> {
     const body = rec.el.querySelector<HTMLElement>("[data-textpreview-body]");
     const addr = parseDshFileAddress(rec.url);
     if (!body || !addr) return;
@@ -631,8 +789,31 @@ export class DocumentPreviewEnhancer {
     } catch (err) {
       if (ac.signal.aborted || rec.pdfSession !== session) return;
       const msg = err instanceof Error ? err.message : String(err);
+      if (opts.autoFallback) {
+        // Gracefully reveal CodexHost's native PDF preview / error card instead of trapping behind a dead overlay!
+        rec.preferNativePdf = true;
+        this.teardownPdf(rec);
+        this.updatePdfToggleLabel(rec);
+        this.showInlineToast(rec.el, `${tr(this.locale, "pdfFallbackNotice")} (${msg})`, false);
+        return;
+      }
       veil.hidden = false;
-      veil.innerHTML = `<div class="remu-embedpdf-err"><span>${tr(this.locale, "pdfLoadFailed")}: ${msg}</span></div>`;
+      veil.replaceChildren();
+      const errBox = document.createElement("div");
+      errBox.className = "remu-embedpdf-err";
+      const errSpan = document.createElement("span");
+      errSpan.textContent = `${tr(this.locale, "pdfLoadFailed")}: ${msg}`;
+      const fallbackBtn = document.createElement("button");
+      fallbackBtn.type = "button";
+      fallbackBtn.className = "remu-editor-btn";
+      fallbackBtn.textContent = tr(this.locale, "pdfUseNativeBtn");
+      fallbackBtn.addEventListener("click", () => {
+        rec.preferNativePdf = true;
+        this.teardownPdf(rec);
+        this.updatePdfToggleLabel(rec);
+      });
+      errBox.append(errSpan, fallbackBtn);
+      veil.append(errBox);
     }
   }
 
@@ -676,14 +857,16 @@ export class DocumentPreviewEnhancer {
 
   private resolveTargetPath(rec: EnhancedPreviewRecord): {
     path: string;
+    candidatePaths: readonly string[];
     cwd?: string;
     isRemote: boolean;
     addr?: ParsedDshFileAddress;
   } | null {
     const addr = parseDshFileAddress(rec.url);
     const isRemote = Boolean(
-      addr?.scope === "session" &&
-        (addr.sessionId.startsWith("web-remote:") || addr.sessionId.startsWith("remote-control:")),
+      (addr?.scope === "session" &&
+        (isRemoteSessionId(addr.sessionId) || this.opts.isSessionRemote?.(addr.sessionId))) ||
+        (addr?.scope === "absolute" && this.opts.isActiveSessionRemote?.()),
     );
     const pathEl = rec.el.querySelector<HTMLElement>("[data-textpreview-path]");
     const labelTitle =
@@ -692,75 +875,131 @@ export class DocumentPreviewEnhancer {
       "";
     const addrPath = addr?.path || "";
 
-    // Prefer CodexHost's resolved absolutePath exposed in `<PathLabel title={displayPath} />`.
-    const chosen = isAbsoluteFilePath(labelTitle)
-      ? labelTitle
-      : isAbsoluteFilePath(addrPath)
-        ? addrPath
-        : labelTitle || addrPath;
+    const candidatePaths = collectCandidatePaths(labelTitle, addrPath);
+    if (candidatePaths.length === 0) return null;
 
-    if (!chosen) return null;
-    const cwd = isAbsoluteFilePath(chosen) ? undefined : this.opts.getActiveCwd();
-    return { path: chosen, cwd, isRemote, addr };
+    const chosen = candidatePaths[0];
+    const sessionCwd =
+      addr?.scope === "session" ? this.opts.getSessionCwd?.(addr.sessionId) : undefined;
+    const cwd = sessionCwd || this.opts.getActiveCwd();
+    return { path: chosen, candidatePaths, cwd, isRemote, addr };
+  }
+
+  private async readFromWorkspaceDownload(
+    addr: Extract<ParsedDshFileAddress, { scope: "session" }>,
+    candidatePaths: readonly string[],
+    displayPath: string,
+    readonlyMode: Exclude<ReadonlyMode, "none">,
+  ): Promise<{ payload: ReadTextPayload; readonlyMode: ReadonlyMode }> {
+    const pathsToTry: string[] = [addr.path];
+    for (const c of candidatePaths) {
+      if (c && !pathsToTry.includes(c)) pathsToTry.push(c);
+    }
+
+    let lastErr: unknown;
+    for (const candidate of pathsToTry) {
+      try {
+        const ac = new AbortController();
+        const buf = await this.fetchWorkspaceBytes(addr, ac.signal, candidate);
+        const bytes = new Uint8Array(buf);
+        const { content, encoding, hasBom } = decodeTextBytesInBrowser(bytes);
+        return {
+          readonlyMode,
+          payload: {
+            absolutePath: displayPath || candidate,
+            content,
+            mtimeMs: Date.now(),
+            size: bytes.byteLength,
+            sha256: "",
+            eol: /\r\n/u.test(content) ? "CRLF" : "LF",
+            hasBom,
+            encoding,
+          },
+        };
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   }
 
   private async readFullTextForEditor(target: {
     path: string;
+    candidatePaths: readonly string[];
     cwd?: string;
     isRemote: boolean;
     addr?: ParsedDshFileAddress;
-  }): Promise<{ payload: ReadTextPayload; readOnlyRemote: boolean }> {
+  }): Promise<{ payload: ReadTextPayload; readonlyMode: ReadonlyMode }> {
     if (target.isRemote && target.addr?.scope === "session") {
-      const ac = new AbortController();
-      const buf = await this.fetchWorkspaceBytes(target.addr, ac.signal);
-      const bytes = new Uint8Array(buf);
-      const hasBom =
-        bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
-      const content = new TextDecoder("utf-8", { fatal: false }).decode(
-        hasBom ? bytes.subarray(3) : bytes,
+      return await this.readFromWorkspaceDownload(
+        target.addr,
+        target.candidatePaths,
+        target.path,
+        "remote",
       );
-      return {
-        readOnlyRemote: true,
-        payload: {
-          absolutePath: target.path,
-          content,
-          mtimeMs: Date.now(),
-          size: bytes.byteLength,
-          sha256: "",
-          eol: /\r\n/u.test(content) ? "CRLF" : "LF",
-          hasBom,
-        },
-      };
     }
 
     if (!this.opts.backend) {
+      if (target.addr?.scope === "session") {
+        return await this.readFromWorkspaceDownload(
+          target.addr,
+          target.candidatePaths,
+          target.path,
+          "workspace",
+        );
+      }
       throw new Error(tr(this.locale, "editorBackendUnavailable"));
     }
 
-    const res = (await this.opts.backend.invoke("file.readText", {
-      path: target.path,
-      ...(target.cwd ? { cwd: target.cwd } : {}),
-    })) as
-      | ReadTextPayload
-      | { useHttp: true; httpOrigin: string; token: string; absolutePath: string; size: number };
+    let lastErr: unknown;
+    for (const candidate of target.candidatePaths) {
+      const candidateCwd = isAbsoluteFilePath(candidate) ? undefined : target.cwd;
+      try {
+        const res = (await this.opts.backend.invoke("file.readText", {
+          path: candidate,
+          ...(candidateCwd ? { cwd: candidateCwd } : {}),
+        })) as
+          | ReadTextPayload
+          | { useHttp: true; httpOrigin: string; token: string; absolutePath: string; size: number };
 
-    if ("useHttp" in res && res.useHttp) {
-      const httpRes = await fetch(`${res.httpOrigin}/api/file/read`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-remu-token": res.token,
-        },
-        body: JSON.stringify({ path: res.absolutePath }),
-      });
-      const json = (await httpRes.json()) as ReadTextPayload & { error?: string };
-      if (!httpRes.ok || json.error) {
-        throw new Error(json.error || `HTTP ${httpRes.status}`);
+        if ("useHttp" in res && res.useHttp) {
+          const httpRes = await fetch(`${res.httpOrigin}/api/file/read`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-remu-token": res.token,
+            },
+            body: JSON.stringify({ path: res.absolutePath }),
+          });
+          const json = (await httpRes.json()) as ReadTextPayload & { error?: string };
+          if (!httpRes.ok || json.error) {
+            throw new Error(json.error || `HTTP ${httpRes.status}`);
+          }
+          return { payload: json, readonlyMode: "none" };
+        }
+
+        return { payload: res as ReadTextPayload, readonlyMode: "none" };
+      } catch (err) {
+        lastErr = err;
       }
-      return { payload: json, readOnlyRemote: false };
     }
 
-    return { payload: res as ReadTextPayload, readOnlyRemote: false };
+    // Fallback: if local path resolution failed (e.g., different worktree cwd, remote peer without prefix,
+    // or LAN browser blocked from 127.0.0.1 large-file HTTP helper), fall back to CodexHost's own workspace stream!
+    if (target.addr?.scope === "session") {
+      try {
+        return await this.readFromWorkspaceDownload(
+          target.addr,
+          target.candidatePaths,
+          target.path,
+          target.isRemote ? "remote" : "workspace",
+        );
+      } catch {
+        // Surface original local error below so diagnostics stay clear.
+      }
+    }
+
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   }
 
   private async writeFullTextFromEditor(
@@ -780,6 +1019,7 @@ export class DocumentPreviewEnhancer {
       ...(ed.expectedMtimeMs !== undefined ? { expectedMtimeMs: ed.expectedMtimeMs } : {}),
       force,
       preserveBom: ed.preserveBom,
+      encoding: ed.encoding,
     };
 
     const byteLen = new TextEncoder().encode(content).byteLength;
@@ -823,7 +1063,7 @@ export class DocumentPreviewEnhancer {
     body.append(loadingOverlay);
     safeMark(this.opts.dom, rec.el, "text-editing");
 
-    let loaded: { payload: ReadTextPayload; readOnlyRemote: boolean };
+    let loaded: { payload: ReadTextPayload; readonlyMode: ReadonlyMode };
     try {
       loaded = await this.readFullTextForEditor(target);
     } catch (err) {
@@ -840,7 +1080,9 @@ export class DocumentPreviewEnhancer {
     }
 
     loadingOverlay.remove();
-    const { payload, readOnlyRemote } = loaded;
+    const { payload, readonlyMode } = loaded;
+    const readOnlyRemote = readonlyMode !== "none";
+    const encoding: TextFileEncoding = payload.encoding ?? "utf-8";
     const fileName = fileNameFromPath(payload.absolutePath || target.path);
 
     const overlay = document.createElement("div");
@@ -856,13 +1098,16 @@ export class DocumentPreviewEnhancer {
 
     const dirtyEl = document.createElement("span");
     dirtyEl.className = "remu-editor-dirty-badge";
-    dirtyEl.textContent = readOnlyRemote
-      ? tr(this.locale, "editorRemoteReadonly")
-      : tr(this.locale, "editorCleanState");
+    dirtyEl.textContent =
+      readonlyMode === "remote"
+        ? tr(this.locale, "editorRemoteReadonly")
+        : readonlyMode === "workspace"
+          ? tr(this.locale, "editorWorkspaceReadonly")
+          : tr(this.locale, "editorCleanState");
 
     const metaEl = document.createElement("span");
     metaEl.className = "remu-editor-meta-pill";
-    metaEl.textContent = `UTF-8 · ${payload.eol} · ${formatByteSize(payload.size)}`;
+    metaEl.textContent = `${formatEncodingLabel(encoding)} · ${payload.eol} · ${formatByteSize(payload.size)}`;
 
     leftMeta.append(dirtyEl, metaEl);
 
@@ -916,11 +1161,14 @@ export class DocumentPreviewEnhancer {
     rightBtns.append(saveBtn, closeBtn);
     toolbar.append(leftMeta, rightBtns);
 
-    // ── Remote Notice (if remote peer file) ──
+    // ── Remote / Workspace Read-Only Notice ──
     const remoteBanner = document.createElement("div");
     remoteBanner.className = "remu-editor-notice";
     remoteBanner.hidden = !readOnlyRemote;
-    remoteBanner.textContent = tr(this.locale, "editorRemoteNotice");
+    remoteBanner.textContent =
+      readonlyMode === "workspace"
+        ? tr(this.locale, "editorWorkspaceReadonlyNotice")
+        : tr(this.locale, "editorRemoteNotice");
 
     // ── Conflict Banner (optimistic concurrency guard) ──
     const conflictBanner = document.createElement("div");
@@ -1047,10 +1295,12 @@ export class DocumentPreviewEnhancer {
       caseBtn,
       wrapBtn,
       readOnlyRemote,
+      readonlyMode,
       absolutePath: payload.absolutePath,
       fileName,
       cwd: target.cwd,
       preserveBom: payload.hasBom,
+      encoding,
       originalContent: payload.content,
       expectedSha256: payload.sha256 || undefined,
       expectedMtimeMs: payload.mtimeMs,
@@ -1381,7 +1631,7 @@ export class DocumentPreviewEnhancer {
         ed.originalContent = ed.textarea.value;
         ed.expectedSha256 = res.sha256;
         ed.expectedMtimeMs = res.mtimeMs;
-        ed.metaEl.textContent = `UTF-8 · ${ed.eol} · ${formatByteSize(res.size)}`;
+        ed.metaEl.textContent = `${formatEncodingLabel(ed.encoding)} · ${ed.eol} · ${formatByteSize(res.size)}`;
         this.flashSavedStatus(ed, tr(this.locale, "editorSavedOk"));
 
         // Trigger CodexHost's native reload button so Markdown / Code / Plain preview refreshes instantly!
@@ -1409,7 +1659,7 @@ export class DocumentPreviewEnhancer {
       ed.expectedMtimeMs = payload.mtimeMs;
       ed.eol = payload.eol;
       ed.conflictBanner.hidden = true;
-      ed.metaEl.textContent = `UTF-8 · ${payload.eol} · ${formatByteSize(payload.size)}`;
+      ed.metaEl.textContent = `${formatEncodingLabel(payload.encoding ?? ed.encoding)} · ${payload.eol} · ${formatByteSize(payload.size)}`;
       this.refreshEditorUi(rec, ed);
       this.flashSavedStatus(ed, tr(this.locale, "editorReloadedDisk"));
     } catch (err) {
@@ -1442,7 +1692,10 @@ export class DocumentPreviewEnhancer {
         ed.dirtyEl.textContent = tr(this.locale, dirty ? "editorDirtyState" : "editorCleanState");
         ed.dirtyEl.classList.toggle("is-dirty", dirty);
       } else {
-        ed.dirtyEl.textContent = tr(this.locale, "editorRemoteReadonly");
+        ed.dirtyEl.textContent =
+          ed.readonlyMode === "workspace"
+            ? tr(this.locale, "editorWorkspaceReadonly")
+            : tr(this.locale, "editorRemoteReadonly");
       }
     }, 2200);
   }

@@ -3,12 +3,16 @@
  * (SHA-256 + mtime) and binary-file protection.
  */
 import { createHash, randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
 import { lstat, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const MAX_TEXT_FILE_BYTES = 12 * 1024 * 1024;
 export const MAX_RPC_TEXT_BYTES = 1_350_000; // Leaves ample headroom under CodexHost's 2 MiB JSON IPC cap.
+
+export type TextFileEncoding = "utf-8" | "utf-16le" | "utf-16be";
 
 export interface ReadTextResult {
   readonly absolutePath: string;
@@ -18,6 +22,7 @@ export interface ReadTextResult {
   readonly sha256: string;
   readonly eol: "LF" | "CRLF";
   readonly hasBom: boolean;
+  readonly encoding: TextFileEncoding;
 }
 
 export interface WriteTextInput {
@@ -28,6 +33,7 @@ export interface WriteTextInput {
   readonly expectedMtimeMs?: number;
   readonly force?: boolean;
   readonly preserveBom?: boolean;
+  readonly encoding?: TextFileEncoding;
 }
 
 export type WriteTextResult =
@@ -91,28 +97,112 @@ export function isProbablyBinary(bytes: Uint8Array): boolean {
   return sampleLen > 0 && suspicious / sampleLen > 0.3;
 }
 
-export function resolveLocalFilePath(rawPath: string, cwd?: string): string {
-  const trimmed = rawPath.trim();
+export function normalizeWindowsDrivePrefix(rawPath: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== "win32") return rawPath;
+  // Markdown links & file URIs commonly spell Windows drive paths with a leading slash (`/C:/foo`).
+  return rawPath.replace(/^\/+(?=[A-Za-z]:[/\\])/u, "");
+}
+
+export function resolveLocalFilePath(
+  rawPath: string,
+  cwd?: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  let trimmed = rawPath.trim();
   if (!trimmed) throw new FileOpError("INVALID_PATH", "File path is empty.");
   if (trimmed.includes("\0")) throw new FileOpError("INVALID_PATH", "File path contains NUL byte.");
-  if (/^(?:https?|file|data|javascript):/iu.test(trimmed)) {
+  if (/^file:/iu.test(trimmed)) {
+    try {
+      trimmed = fileURLToPath(trimmed);
+    } catch {
+      throw new FileOpError("INVALID_PATH", `Invalid file URI: ${trimmed}`);
+    }
+  } else if (/^(?:https?|data|javascript):/iu.test(trimmed)) {
     throw new FileOpError("INVALID_PATH", "Only local filesystem paths are supported.");
   }
 
-  let expanded = trimmed;
+  let expanded = normalizeWindowsDrivePrefix(trimmed, platform);
   if (expanded === "~") {
     expanded = os.homedir();
   } else if (expanded.startsWith("~/") || expanded.startsWith("~\\")) {
     expanded = path.join(os.homedir(), expanded.slice(2));
   }
 
-  if (path.isAbsolute(expanded)) {
-    return path.normalize(expanded);
+  const pathOps = platform === "win32" ? path.win32 : path.posix;
+  if (pathOps.isAbsolute(expanded)) {
+    return pathOps.normalize(expanded);
   }
-  if (cwd && path.isAbsolute(cwd.trim())) {
-    return path.resolve(cwd.trim(), expanded);
+  const cleanCwd = cwd ? normalizeWindowsDrivePrefix(cwd.trim(), platform) : "";
+  if (cleanCwd && pathOps.isAbsolute(cleanCwd)) {
+    return pathOps.resolve(cleanCwd, expanded);
   }
   throw new FileOpError("RELATIVE_PATH_NO_CWD", "Relative path requires an active workspace directory.");
+}
+
+async function statWithUnicodeFallback(
+  candidatePath: string,
+): Promise<{ readonly resolvedPath: string; readonly info: Stats }> {
+  const attempts = [candidatePath];
+  const nfc = candidatePath.normalize("NFC");
+  const nfd = candidatePath.normalize("NFD");
+  if (nfc !== candidatePath) attempts.push(nfc);
+  if (nfd !== candidatePath && nfd !== nfc) attempts.push(nfd);
+
+  let firstErr: unknown;
+  for (const p of attempts) {
+    try {
+      const info = await stat(p);
+      return { resolvedPath: p, info };
+    } catch (err) {
+      if (firstErr === undefined) firstErr = err;
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== "ENOENT") throw err;
+    }
+  }
+  throw firstErr;
+}
+
+export function decodeTextBuffer(rawBytes: Uint8Array): {
+  readonly content: string;
+  readonly encoding: TextFileEncoding;
+  readonly hasBom: boolean;
+} {
+  // UTF-16 LE BOM (FF FE) — common on Windows (PowerShell / Notepad / MSVC).
+  if (rawBytes.length >= 2 && rawBytes[0] === 0xff && rawBytes[1] === 0xfe && rawBytes.length % 2 === 0) {
+    const content = new TextDecoder("utf-16le", { fatal: false }).decode(rawBytes.subarray(2));
+    return { content, encoding: "utf-16le", hasBom: true };
+  }
+  // UTF-16 BE BOM (FE FF).
+  if (rawBytes.length >= 2 && rawBytes[0] === 0xfe && rawBytes[1] === 0xff && rawBytes.length % 2 === 0) {
+    const content = new TextDecoder("utf-16be", { fatal: false }).decode(rawBytes.subarray(2));
+    return { content, encoding: "utf-16be", hasBom: true };
+  }
+  if (isProbablyBinary(rawBytes)) {
+    throw new FileOpError("BINARY_FILE", "Binary files cannot be edited in the text editor.");
+  }
+  const hasBom =
+    rawBytes.length >= 3 && rawBytes[0] === 0xef && rawBytes[1] === 0xbb && rawBytes[2] === 0xbf;
+  const textBytes = hasBom ? rawBytes.subarray(3) : rawBytes;
+  const content = new TextDecoder("utf-8", { fatal: false }).decode(textBytes);
+  return { content, encoding: "utf-8", hasBom };
+}
+
+export function encodeTextBuffer(
+  content: string,
+  encoding: TextFileEncoding = "utf-8",
+  preserveBom = false,
+): Buffer {
+  if (encoding === "utf-16le") {
+    const body = Buffer.from(content, "utf16le");
+    return preserveBom ? Buffer.concat([Buffer.from([0xff, 0xfe]), body]) : body;
+  }
+  if (encoding === "utf-16be") {
+    const body = Buffer.from(content, "utf16le");
+    body.swap16();
+    return preserveBom ? Buffer.concat([Buffer.from([0xfe, 0xff]), body]) : body;
+  }
+  const body = Buffer.from(content, "utf8");
+  return preserveBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), body]) : body;
 }
 
 export async function readLocalTextFile(
@@ -120,17 +210,20 @@ export async function readLocalTextFile(
   cwd?: string,
   maxBytes = MAX_TEXT_FILE_BYTES,
 ): Promise<ReadTextResult> {
-  const absolutePath = resolveLocalFilePath(rawPath, cwd);
+  const initialPath = resolveLocalFilePath(rawPath, cwd);
+  let absolutePath = initialPath;
   let info;
   try {
-    info = await stat(absolutePath);
+    const found = await statWithUnicodeFallback(initialPath);
+    absolutePath = found.resolvedPath;
+    info = found.info;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === "ENOENT") {
-      throw new FileOpError("NOT_FOUND", `File not found: ${absolutePath}`);
+      throw new FileOpError("NOT_FOUND", `File not found: ${initialPath}`);
     }
     if (code === "EACCES") {
-      throw new FileOpError("PERMISSION_DENIED", `Permission denied: ${absolutePath}`);
+      throw new FileOpError("PERMISSION_DENIED", `Permission denied: ${initialPath}`);
     }
     throw new FileOpError("STAT_FAILED", err instanceof Error ? err.message : String(err));
   }
@@ -146,14 +239,7 @@ export async function readLocalTextFile(
   }
 
   const rawBytes = await readFile(absolutePath);
-  if (isProbablyBinary(rawBytes)) {
-    throw new FileOpError("BINARY_FILE", "Binary files cannot be edited in the text editor.");
-  }
-
-  const hasBom =
-    rawBytes.length >= 3 && rawBytes[0] === 0xef && rawBytes[1] === 0xbb && rawBytes[2] === 0xbf;
-  const textBytes = hasBom ? rawBytes.subarray(3) : rawBytes;
-  const content = new TextDecoder("utf-8", { fatal: false }).decode(textBytes);
+  const { content, encoding, hasBom } = decodeTextBuffer(rawBytes);
   const eol: "LF" | "CRLF" = /\r\n/u.test(content) ? "CRLF" : "LF";
 
   return {
@@ -164,15 +250,15 @@ export async function readLocalTextFile(
     sha256: sha256Hex(rawBytes),
     eol,
     hasBom,
+    encoding,
   };
 }
 
 export async function writeLocalTextFile(input: WriteTextInput): Promise<WriteTextResult> {
   const absolutePath = resolveLocalFilePath(input.path, input.cwd);
-  const encodedBody = Buffer.from(input.content, "utf8");
-  const nextBytes = input.preserveBom
-    ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), encodedBody])
-    : encodedBody;
+  const encoding: TextFileEncoding =
+    input.encoding === "utf-16le" || input.encoding === "utf-16be" ? input.encoding : "utf-8";
+  const nextBytes = encodeTextBuffer(input.content, encoding, input.preserveBom === true);
 
   if (nextBytes.byteLength > MAX_TEXT_FILE_BYTES) {
     throw new FileOpError(

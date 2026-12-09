@@ -16,7 +16,9 @@ import {
   MAX_RPC_TEXT_BYTES,
   MAX_TEXT_FILE_BYTES,
   readLocalTextFile,
+  resolveLocalFilePath,
   writeLocalTextFile,
+  type TextFileEncoding,
 } from "./file-ops.js";
 
 interface BackendContext {
@@ -43,20 +45,32 @@ function isLoopbackOrigin(origin: string | undefined): boolean {
 }
 
 async function resolveLocalBinaryPath(rawPath: string, cwd?: string): Promise<string> {
-  if (!rawPath || rawPath.includes("\0")) {
-    throw new FileOpError("INVALID_PATH", "A valid file path is required.");
+  const candidate = resolveLocalFilePath(rawPath, cwd);
+  const attempts = [candidate];
+  const nfc = candidate.normalize("NFC");
+  const nfd = candidate.normalize("NFD");
+  if (nfc !== candidate) attempts.push(nfc);
+  if (nfd !== candidate && nfd !== nfc) attempts.push(nfd);
+
+  let real: string | undefined;
+  let lastErr: unknown;
+  for (const p of attempts) {
+    try {
+      real = await realpath(p);
+      break;
+    } catch (err) {
+      lastErr = err;
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== "ENOENT") throw err;
+    }
   }
-  const normalized =
-    process.platform === "win32" ? rawPath.replace(/^\/(?=[A-Za-z]:[/\\])/u, "") : rawPath;
-  const candidate = path.isAbsolute(normalized)
-    ? normalized
-    : cwd && path.isAbsolute(cwd)
-      ? path.resolve(cwd, normalized)
-      : null;
-  if (!candidate) {
-    throw new FileOpError("INVALID_PATH", "An absolute path or workspace cwd is required.");
+  if (!real) {
+    const code = (lastErr as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT") {
+      throw new FileOpError("NOT_FOUND", `File not found: ${candidate}`);
+    }
+    throw lastErr instanceof Error ? lastErr : new FileOpError("STAT_FAILED", String(lastErr));
   }
-  const real = await realpath(candidate);
   const info = await stat(real);
   if (!info.isFile()) {
     throw new FileOpError("NOT_A_FILE", "Target path is not a regular file.");
@@ -177,6 +191,10 @@ class LocalFileHttpServer {
           res.end(bytes);
           return;
         }
+        const encoding: TextFileEncoding | undefined =
+          body.encoding === "utf-8" || body.encoding === "utf-16le" || body.encoding === "utf-16be"
+            ? body.encoding
+            : undefined;
         const result = await writeLocalTextFile({
           path: String(body.path ?? ""),
           cwd: typeof body.cwd === "string" ? body.cwd : undefined,
@@ -185,6 +203,7 @@ class LocalFileHttpServer {
           expectedMtimeMs: typeof body.expectedMtimeMs === "number" ? body.expectedMtimeMs : undefined,
           force: body.force === true,
           preserveBom: body.preserveBom === true,
+          ...(encoding ? { encoding } : {}),
         });
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         res.end(JSON.stringify(result));
@@ -261,6 +280,10 @@ export async function activate(ctx: BackendContext): Promise<() => Promise<void>
 
   ctx.handle("file.writeText", async (params) => {
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    const encoding: TextFileEncoding | undefined =
+      p.encoding === "utf-8" || p.encoding === "utf-16le" || p.encoding === "utf-16be"
+        ? p.encoding
+        : undefined;
     return await writeLocalTextFile({
       path: typeof p.path === "string" ? p.path : "",
       cwd: typeof p.cwd === "string" ? p.cwd : undefined,
@@ -269,6 +292,7 @@ export async function activate(ctx: BackendContext): Promise<() => Promise<void>
       expectedMtimeMs: typeof p.expectedMtimeMs === "number" ? p.expectedMtimeMs : undefined,
       force: p.force === true,
       preserveBom: p.preserveBom === true,
+      ...(encoding ? { encoding } : {}),
     });
   });
 

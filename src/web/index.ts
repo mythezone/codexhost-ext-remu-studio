@@ -126,6 +126,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
     dom: api.dom,
     backend: api.backend,
     getActiveCwd: () => api.session.getActive()?.cwd ?? undefined,
+    isActiveSessionRemote: () => Boolean(api.session.getActive()?.isRemote),
   });
   const quotaOrbDock = new QuotaOrbDockManager(api.dom);
   let docTimer: number | null = null;
@@ -688,6 +689,24 @@ export function activate(api: CodexHostWebApi): () => void {
     dom: api.dom,
     backend: api.backend,
     getActiveCwd: () => api.session.getActive()?.cwd ?? undefined,
+    getSessionCwd: (sessionId) => {
+      const sess = index.sessions.get(sessionId);
+      if (sess?.projectKey) {
+        const proj = index.projects.get(sess.projectKey);
+        if (proj?.cwd) return proj.cwd;
+      }
+      const active = api.session.getActive();
+      if (active?.id === sessionId && active.cwd) return active.cwd;
+      return undefined;
+    },
+    isSessionRemote: (sessionId) => {
+      const sess = index.sessions.get(sessionId);
+      if (sess) return sess.isRemote;
+      const active = api.session.getActive();
+      if (active?.id === sessionId) return Boolean(active.isRemote);
+      return false;
+    },
+    isActiveSessionRemote: () => Boolean(api.session.getActive()?.isRemote),
   });
   const quotaOrbDock = new QuotaOrbDockManager(api.dom);
 

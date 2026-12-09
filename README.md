@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.3.8-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.3.9-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -118,6 +118,10 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.3.9**
+  - 修复 Windows 端与远程服务器文件查看/编辑问题：统一规范化远程路径分隔符（`\` → `/`）、保留子路径 / Relay 前缀、失败预览卡片不再误挂编辑按钮或 EmbedPDF 遮罩，并在 EmbedPDF 无法读取远程 PDF 时自动回退至 CodexHost 原生预览。
+  - 修复少量本机文件在编辑器中误报「文件不存在」或「二进制文件」的问题：支持 Windows 前导斜杠盘符路径（`/C:/...`）、`file://` URI、UNC/`~/` 路径、`:line:col` 后缀容错、macOS NFC/NFD Unicode 文件名回退、Windows UTF-16 LE/BE 文本读写，以及按会话解析 `cwd` 并在直读失败时自动回退至宿主工作区文件流。
+  - 优化预览栏工具按钮挂载方式，避免在 React 管理的 header 节点中间执行 `insertBefore`。
 - **v0.3.8**
   - 修复对话头像与外圈工作流光环受宿主 `superellipse` 影响呈圆角矩形的问题，全部升级为真圆形裁切与共享圆形 SVG 动效环。
   - 为「reMU 界面工坊」插件页左上角新增「返回对话」按钮，一键退出回到上次会话。
