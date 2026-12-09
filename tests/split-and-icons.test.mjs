@@ -23,7 +23,9 @@ async function importTs(relPath) {
 
 const splitMod = await importTs("src/web/split-model.ts");
 const iconsMod = await importTs("src/shared/icons.ts");
+const uiIconsMod = await importTs("src/shared/ui-icons.ts");
 const settingsMod = await importTs("src/shared/settings.ts");
+const sidebarMod = await importTs("src/web/sidebar-index.ts");
 const subthreadsMod = await importTs("src/web/subthreads.ts");
 
 test.after(async () => {
@@ -195,4 +197,115 @@ test("sub-thread relation builder folds nested children and handoff chains safel
   ]);
   assert.deepEqual(rel.handoffPredecessorsByTarget.get("root"), ["old1", "old0"]);
   assert.equal(rel.rootOf("gc1"), "root");
+});
+
+test("remote workspace/session decoders, linked row keys, and Windows paths classify accurately", () => {
+  const b64u = (obj) =>
+    Buffer.from(JSON.stringify(obj), "utf8")
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/g, "");
+
+  const remoteProjKey = `remote-workspace:${b64u(["remote-peer:gpu-box", "proj-42"])}`;
+  const remoteFallbackKey = `remote-workspace:${b64u(["remote-peer:gpu-box", null])}`;
+  const remoteSid = `web-remote:${b64u(["remote-peer:gpu-box", "thr-99"])}`;
+
+  assert.deepEqual(sidebarMod.decodeRemoteWorkspaceKey(remoteProjKey), {
+    hostId: "remote-peer:gpu-box",
+    projectId: "proj-42",
+  });
+  assert.equal(sidebarMod.isRemoteFallbackWorkspaceKey(remoteProjKey), false);
+  assert.equal(sidebarMod.isRemoteFallbackWorkspaceKey(remoteFallbackKey), true);
+  assert.deepEqual(sidebarMod.decodeRemoteSessionId(remoteSid), {
+    hostId: "remote-peer:gpu-box",
+    threadId: "thr-99",
+  });
+  assert.equal(sidebarMod.formatRemoteHostFallbackName("remote-peer:gpu-box"), "gpu-box");
+
+  assert.equal(sidebarMod.extractSessionIdFromRowKey(`session:${remoteSid}`), remoteSid);
+  assert.equal(sidebarMod.extractSessionIdFromRowKey(`recent:${remoteSid}`), remoteSid);
+  assert.equal(
+    sidebarMod.extractSessionIdFromRowKey(`linked:${remoteProjKey}:${remoteSid}`, remoteProjKey),
+    remoteSid,
+  );
+  assert.equal(
+    sidebarMod.extractSessionIdFromRowKey(`linked:${remoteProjKey}:${remoteSid}`),
+    remoteSid,
+  );
+
+  // Windows path normalization & leaf-name icon suggestion
+  assert.equal(sidebarMod.normalizeComparePath("C:\\Users\\Alice\\Work\\App\\"), "c:/users/alice/work/app");
+  const winPick = iconsMod.suggestProjectIcon("C:\\Users\\Alice\\Repos\\analytics-dashboard");
+  assert.equal(winPick.preset, "analytics");
+
+  // Bundled UI SVG markup contains zero SVG url(#...) references
+  for (const id of [
+    "folder",
+    "folderPlus",
+    "edit",
+    "palette",
+    "sparkles",
+    "return",
+    "branch",
+    "chevronRight",
+    "chevronDown",
+    "ellipsis",
+    "check",
+    "none",
+    "handoff",
+    "layoutSingle",
+    "layoutCols2",
+    "layoutRows2",
+    "layoutCols3",
+    "layoutLeft1Right2",
+    "layoutGrid2x2",
+  ]) {
+    const markup = uiIconsMod.uiIconMarkup(id, 14);
+    assert.ok(markup.startsWith("<svg ") && markup.endsWith("</svg>"), `expected valid svg for ${id}`);
+    assert.ok(!markup.includes("url(#"), `unexpected url(#) in ${id}`);
+  }
+});
+
+test("reclassifyThreadsInState migrates remote threads out of __ungrouped__ while preserving focus", () => {
+  let state = splitMod.createInitialWorkspaceState();
+  state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "local-proj", threadId: "local-1" });
+  state = splitMod.openThreadInPane(state, "pane-1", {
+    projectKey: sidebarMod.UNGROUPED_PROJECT_KEY,
+    threadId: "remote-1",
+  });
+  state = splitMod.openThreadInPane(state, "pane-1", {
+    projectKey: sidebarMod.UNGROUPED_PROJECT_KEY,
+    threadId: "remote-2",
+  });
+
+  // Active thread is remote-2 sitting in __ungrouped__.
+  assert.equal(splitMod.findLeaf(state.root, "pane-1").activeProjectKey, sidebarMod.UNGROUPED_PROJECT_KEY);
+  assert.equal(splitMod.getActiveThreadOfLeaf(splitMod.findLeaf(state.root, "pane-1")), "remote-2");
+
+  // Peer finishes connecting and resolves remote-1 & remote-2 to their real remote projects.
+  const next = splitMod.reclassifyThreadsInState(state, (tid, cur) => {
+    if (cur !== sidebarMod.UNGROUPED_PROJECT_KEY) return undefined;
+    if (tid === "remote-1") return "remote-workspace:A";
+    if (tid === "remote-2") return "remote-workspace:B";
+    return undefined;
+  });
+
+  const leaf = splitMod.findLeaf(next.root, "pane-1");
+  // Empty __ungrouped__ tab was cleanly removed, and active focus followed remote-2 to remote-workspace:B!
+  assert.equal(leaf.projects.some((p) => p.projectKey === sidebarMod.UNGROUPED_PROJECT_KEY), false);
+  assert.equal(leaf.activeProjectKey, "remote-workspace:B");
+  assert.equal(splitMod.getActiveThreadOfLeaf(leaf), "remote-2");
+  assert.deepEqual(
+    leaf.projects.find((p) => p.projectKey === "remote-workspace:A")?.threadIds,
+    ["remote-1"],
+  );
+  assert.deepEqual(
+    leaf.projects.find((p) => p.projectKey === "remote-workspace:B")?.threadIds,
+    ["remote-2"],
+  );
+
+  // Calling again when nothing needs migration preserves object identity.
+  const noop = splitMod.reclassifyThreadsInState(next, () => undefined);
+  assert.equal(noop, next);
 });

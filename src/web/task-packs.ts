@@ -14,6 +14,7 @@
  *   and project/session native portal menu augmentation.
  */
 import { createIconTileElement } from "../shared/icons.js";
+import { createHarnessIconElement, createUiIconSvg, type UiIconId } from "../shared/ui-icons.js";
 import { getColorMeta, hexToRgba } from "../shared/palette.js";
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import type { RemuStudioSettings } from "../shared/settings.js";
@@ -77,12 +78,17 @@ function defaultFolderSvg(): string {
 }
 
 function findEnclosingProjectKey(el: Element, index: SidebarIndex, sid?: string): string | null {
+  const sidebarGroup = el.closest<HTMLElement>("[data-sidebar-group]");
+  const groupKeyAttr = sidebarGroup?.getAttribute("data-sidebar-group");
+  if (groupKeyAttr && groupKeyAttr !== UNGROUPED_PROJECT_KEY) {
+    return groupKeyAttr;
+  }
   const groupSessions =
     el.closest<HTMLElement>('[role="group"][class*="groupSessions"]') ??
     el.closest<HTMLElement>('[role="group"]:not(.remu-pack-children)');
   const groupSection =
     groupSessions?.closest<HTMLElement>('[class*="groupSection"]') ?? groupSessions?.parentElement;
-  const projectRow = groupSection?.querySelector<HTMLElement>('[data-row-key^="workspace:"]');
+  const projectRow = groupSection?.querySelector<HTMLElement>(':scope > [data-row-key^="workspace:"], [data-row-key^="workspace:"]');
   if (projectRow) {
     const k = extractWorkspaceKeyFromRowKey(projectRow.getAttribute("data-row-key"));
     if (k) return k;
@@ -584,12 +590,13 @@ export class TaskPackManager {
 
     if (ctx.kind === "project") {
       const btn = this.makeNativeMenuButton(
-        `📁  ${tr(locale, "taskPackNew")}`,
+        tr(locale, "taskPackNew"),
         "new-task-pack",
         () => {
           closeNativeOpenMenu(nativeMenu);
           this.callbacks.onCreatePack(ctx.projectKey);
         },
+        "folderPlus",
       );
       frag.append(btn);
     } else if (ctx.kind === "session" && ctx.sessionId) {
@@ -606,11 +613,13 @@ export class TaskPackManager {
         subWrap.className = "remu-native-menu-subwrap";
 
         const toggleBtn = this.makeNativeMenuButton(
-          `📁  ${tr(locale, currentPack ? "taskPackMoveTo" : "taskPackAddTo")} ▾`,
+          tr(locale, currentPack ? "taskPackMoveTo" : "taskPackAddTo"),
           "toggle-pack-list",
           () => {
             listEl.hidden = !listEl.hidden;
           },
+          "folder",
+          "chevronDown",
         );
 
         const listEl = document.createElement("div");
@@ -625,7 +634,12 @@ export class TaskPackManager {
           item.setAttribute("role", "menuitem");
           item.dataset.remuMenuAction = "assign-task-pack";
           item.dataset.remuPackId = pack.id;
-          item.textContent = `${isMember ? "✓ " : "↳ "}${pack.name} (${pack.sessionIds.length})`;
+          const ic = document.createElement("span");
+          ic.className = "remu-ctx-icon";
+          ic.append(createUiIconSvg(isMember ? "check" : "branch", 12));
+          const tx = document.createElement("span");
+          tx.textContent = `${pack.name} (${pack.sessionIds.length})`;
+          item.append(ic, tx);
           item.addEventListener("click", (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -644,24 +658,26 @@ export class TaskPackManager {
       if (currentPack) {
         frag.append(
           this.makeNativeMenuButton(
-            `↩  ${tr(locale, "taskPackRemoveFrom")}`,
+            tr(locale, "taskPackRemoveFrom"),
             "remove-from-pack",
             () => {
               closeNativeOpenMenu(nativeMenu);
               this.callbacks.onRemoveSessionFromPack(ctx.projectKey, sid);
             },
+            "return",
           ),
         );
       }
 
       frag.append(
         this.makeNativeMenuButton(
-          `✨  ${tr(locale, "taskPackNewWithChat")}`,
+          tr(locale, "taskPackNewWithChat"),
           "new-task-pack-with-chat",
           () => {
             closeNativeOpenMenu(nativeMenu);
             this.callbacks.onCreatePack(ctx.projectKey, sid);
           },
+          "sparkles",
         ),
       );
     }
@@ -674,13 +690,30 @@ export class TaskPackManager {
     label: string,
     action: string,
     onClick: () => void,
+    icon?: UiIconId,
+    trailingIcon?: UiIconId,
   ): HTMLButtonElement {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "remu-native-menu-item";
     btn.setAttribute("role", "menuitem");
     btn.dataset.remuMenuAction = action;
-    btn.textContent = label;
+    if (icon) {
+      const ic = document.createElement("span");
+      ic.className = "remu-ctx-icon";
+      ic.append(createUiIconSvg(icon, 13));
+      btn.append(ic);
+    }
+    const tx = document.createElement("span");
+    tx.className = "remu-ctx-item-label";
+    tx.textContent = label;
+    btn.append(tx);
+    if (trailingIcon) {
+      const trIc = document.createElement("span");
+      trIc.className = "remu-ctx-icon remu-ctx-trailing-icon";
+      trIc.append(createUiIconSvg(trailingIcon, 12));
+      btn.append(trIc);
+    }
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -691,10 +724,11 @@ export class TaskPackManager {
 
   private openFallbackRowMenu(ctx: PendingSidebarContext): void {
     const locale = this.latestLocale;
-    const items: Array<{ label: string; run: () => void }> = [];
+    const items: Array<{ label: string; icon?: UiIconId; run: () => void }> = [];
     if (ctx.kind === "project") {
       items.push({
-        label: `📁  ${tr(locale, "taskPackNew")}`,
+        label: tr(locale, "taskPackNew"),
+        icon: "folderPlus",
         run: () => this.callbacks.onCreatePack(ctx.projectKey),
       });
     } else if (ctx.kind === "session" && ctx.sessionId && this.latestSettings) {
@@ -704,18 +738,21 @@ export class TaskPackManager {
       for (const pack of packs) {
         if (currentPack?.id === pack.id) continue;
         items.push({
-          label: `📁  ${tr(locale, "taskPackAddTo")}「${pack.name}」`,
+          label: `${tr(locale, "taskPackAddTo")}「${pack.name}」`,
+          icon: "folder",
           run: () => this.callbacks.onAssignSessionToPack(ctx.projectKey, sid, pack.id),
         });
       }
       if (currentPack) {
         items.push({
-          label: `↩  ${tr(locale, "taskPackRemoveFrom")}`,
+          label: tr(locale, "taskPackRemoveFrom"),
+          icon: "return",
           run: () => this.callbacks.onRemoveSessionFromPack(ctx.projectKey, sid),
         });
       }
       items.push({
-        label: `✨  ${tr(locale, "taskPackNewWithChat")}`,
+        label: tr(locale, "taskPackNewWithChat"),
+        icon: "sparkles",
         run: () => this.callbacks.onCreatePack(ctx.projectKey, sid),
       });
     }
@@ -1194,7 +1231,7 @@ export class TaskPackManager {
 
     const chev = document.createElement("span");
     chev.className = "remu-pack-chev";
-    chev.textContent = pack.collapsed ? "▸" : "▾";
+    chev.append(createUiIconSvg(pack.collapsed ? "chevronRight" : "chevronDown", 11));
 
     const iconSlot = document.createElement("span");
     iconSlot.className = "remu-pack-icon-slot";
@@ -1297,7 +1334,7 @@ export class TaskPackManager {
     moreBtn.type = "button";
     moreBtn.className = "remu-pack-act-btn";
     moreBtn.title = tr(locale, "taskPackCustomize");
-    moreBtn.textContent = "⋯";
+    moreBtn.append(createUiIconSvg("ellipsis", 13));
     moreBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -1446,14 +1483,16 @@ export class TaskPackManager {
     avatar.className = `remu-pack-session-avatar ${status === "running" ? "is-running" : status === "awaiting-subs" ? "is-awaiting-subs" : ""}`;
     if (customIcon) {
       avatar.append(createIconTileElement(customIcon, { size: 22, shape: "circle", isDark }));
-    } else if (hInfo?.icon) {
-      const img = document.createElement("img");
-      img.src = hInfo.icon;
-      img.alt = "";
-      img.width = 14;
-      img.height = 14;
-      img.draggable = false;
-      avatar.append(img);
+    } else if (harnessId || sess?.harnessIconUrl || sess?.harnessIconSvg || hInfo?.icon) {
+      avatar.append(
+        createHarnessIconElement({
+          harnessId,
+          capturedSvg: sess?.harnessIconSvg,
+          iconUrl: sess?.harnessIconUrl || hInfo?.icon,
+          size: 13,
+          className: "remu-pack-harness-badge",
+        }),
+      );
     } else {
       const dot = document.createElement("span");
       dot.className = "remu-pack-session-dot";
@@ -1481,7 +1520,7 @@ export class TaskPackManager {
     removeBtn.type = "button";
     removeBtn.className = "remu-pack-session-remove";
     removeBtn.title = tr(locale, "taskPackRemoveFrom");
-    removeBtn.textContent = "↩";
+    removeBtn.append(createUiIconSvg("return", 12));
     removeBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -1523,15 +1562,18 @@ export class TaskPackManager {
           run: () => this.callbacks.onSplitRight(sid),
         },
         ...siblingPacks.map((other) => ({
-          label: `📁  ${tr(locale, "taskPackMoveTo")}「${other.name}」`,
+          label: `${tr(locale, "taskPackMoveTo")}「${other.name}」`,
+          icon: "folder" as UiIconId,
           run: () => this.callbacks.onAssignSessionToPack(pack.projectKey, sid, other.id),
         })),
         {
-          label: `↩  ${tr(locale, "taskPackRemoveFrom")}`,
+          label: tr(locale, "taskPackRemoveFrom"),
+          icon: "return",
           run: () => this.callbacks.onRemoveSessionFromPack(pack.projectKey, sid),
         },
         {
           label: tr(locale, "customizeThread"),
+          icon: "palette",
           run: () => this.callbacks.onCustomizeThread(sid),
         },
       ]);
@@ -1552,12 +1594,14 @@ export class TaskPackManager {
   ): void {
     this.openContextMenu(x, y, [
       {
-        label: `＋  ${tr(locale, "taskPackNewChat")}`,
+        label: tr(locale, "taskPackNewChat"),
+        icon: "plus",
         action: "new-chat-in-pack",
         run: () => this.callbacks.onNewChatInPack(pack.projectKey, pack.id),
       },
       {
-        label: `✎  ${tr(locale, "taskPackRename")}`,
+        label: tr(locale, "taskPackRename"),
+        icon: "edit",
         action: "rename-pack",
         run: () => {
           this.inlineRenamePackId = pack.id;
@@ -1566,17 +1610,20 @@ export class TaskPackManager {
         },
       },
       {
-        label: `🎨  ${tr(locale, "taskPackCustomize")}`,
+        label: tr(locale, "taskPackCustomize"),
+        icon: "palette",
         action: "customize-pack",
         run: () => this.callbacks.onCustomizePack(pack.id),
       },
       {
-        label: `${pack.collapsed ? "▸" : "▾"}  ${tr(locale, pack.collapsed ? "taskPackExpand" : "taskPackCollapse")}`,
+        label: tr(locale, pack.collapsed ? "taskPackExpand" : "taskPackCollapse"),
+        icon: pack.collapsed ? "chevronRight" : "chevronDown",
         action: "toggle-pack",
         run: () => this.callbacks.onTogglePackCollapsed(pack.id, !pack.collapsed),
       },
       {
-        label: `↩  ${tr(locale, "taskPackDelete")}`,
+        label: tr(locale, "taskPackDelete"),
+        icon: "return",
         action: "delete-pack",
         run: () => {
           if (window.confirm(tr(locale, "taskPackDeleteConfirm", { name: pack.name }))) {
@@ -1599,7 +1646,7 @@ export class TaskPackManager {
   private openContextMenu(
     x: number,
     y: number,
-    items: Array<{ label: string; action?: string; run: () => void }>,
+    items: Array<{ label: string; icon?: UiIconId; action?: string; run: () => void }>,
   ): void {
     this.closeContextMenu();
     this.ensureOverlayMount();
@@ -1613,7 +1660,16 @@ export class TaskPackManager {
       btn.type = "button";
       btn.setAttribute("role", "menuitem");
       if (item.action) btn.dataset.remuMenuAction = item.action;
-      btn.textContent = item.label;
+      if (item.icon) {
+        const ic = document.createElement("span");
+        ic.className = "remu-ctx-icon";
+        ic.append(createUiIconSvg(item.icon, 13));
+        const tx = document.createElement("span");
+        tx.textContent = item.label;
+        btn.append(ic, tx);
+      } else {
+        btn.textContent = item.label;
+      }
       btn.addEventListener("click", () => {
         this.closeContextMenu();
         item.run();

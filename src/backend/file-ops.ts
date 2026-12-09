@@ -57,6 +57,24 @@ export class FileOpError extends Error {
   }
 }
 
+const WINDOWS_RENAME_RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+async function renameWithWindowsRetry(srcPath: string, dstPath: string): Promise<void> {
+  const maxAttempts = process.platform === "win32" ? 6 : 1;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await rename(srcPath, dstPath);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code ?? "";
+      if (attempt >= maxAttempts || !WINDOWS_RENAME_RETRY_CODES.has(code)) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, attempt * 35));
+    }
+  }
+}
+
 export function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
@@ -216,7 +234,7 @@ export async function writeLocalTextFile(input: WriteTextInput): Promise<WriteTe
   const tmpPath = path.join(dir, `.remu-edit-${randomUUID()}.tmp`);
   try {
     await writeFile(tmpPath, nextBytes, { mode: existingMode });
-    await rename(tmpPath, targetWritePath);
+    await renameWithWindowsRetry(tmpPath, targetWritePath);
   } catch (err) {
     await unlink(tmpPath).catch(() => undefined);
     const code = (err as NodeJS.ErrnoException)?.code;

@@ -24,6 +24,7 @@ import {
   type IconColorMode,
 } from "../shared/palette.js";
 import { tr, type StudioLocale } from "../shared/i18n.js";
+import { createUiIconSvg } from "../shared/ui-icons.js";
 import type { TaskPack } from "../shared/task-packs.js";
 import { attachImeInputKeys } from "./ime-guard.js";
 import type { PickerModalHost } from "./picker-modal.js";
@@ -180,7 +181,7 @@ export function openTaskPackModal(options: {
 
     const chev = document.createElement("span");
     chev.className = "remu-pack-preview-chev";
-    chev.textContent = "▾";
+    chev.append(createUiIconSvg("chevronDown", 11));
 
     const previewIcon = createIconTileElement(buildCurrentIcon(), {
       size: 22,
@@ -227,7 +228,7 @@ export function openTaskPackModal(options: {
     const smartBtn = document.createElement("button");
     smartBtn.type = "button";
     smartBtn.className = "remu-btn-ghost remu-pack-smart-btn";
-    smartBtn.textContent = `✨ ${tr(locale, "smartSuggestBtn")}`;
+    smartBtn.append(createUiIconSvg("sparkles", 13), document.createTextNode(` ${tr(locale, "smartSuggestBtn")}`));
     smartBtn.title = tr(locale, "smartSuggestBtn");
     smartBtn.addEventListener("click", () => {
       const pick = suggestIconLocally(packName || seedSessionTitle || projectLabel);
@@ -340,7 +341,7 @@ export function openTaskPackModal(options: {
     noneTint.title = tr(locale, "noBgColor");
     const noneDot = document.createElement("span");
     noneDot.className = "remu-swatch-dot remu-swatch-none";
-    noneDot.textContent = "∅";
+    noneDot.append(createUiIconSvg("none", 11));
     const noneLbl = document.createElement("span");
     noneLbl.className = "remu-swatch-lbl";
     noneLbl.textContent = tr(locale, "noBgColor");

@@ -10,6 +10,7 @@
  *   above EVERY desktop application (VS Code, Terminal, Keynote, etc.).
  */
 import { createIconTileElement, type CustomIconStyle } from "../shared/icons.js";
+import { createHarnessIconElement, createUiIconSvg } from "../shared/ui-icons.js";
 import type { ThemeId } from "../shared/palette.js";
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import {
@@ -39,7 +40,9 @@ export interface FloatingSubthreadMeta {
   readonly title: string;
   readonly status: SessionLiveStatus;
   readonly customIcon?: CustomIconStyle;
+  readonly harnessId?: string;
   readonly harnessIconUrl?: string;
+  readonly harnessIconSvg?: string;
   readonly isSubthread?: boolean;
   readonly pinned?: boolean;
 }
@@ -464,20 +467,21 @@ export class FloatingSubthreadManager {
       slot.append(createIconTileElement(meta.customIcon, { size: 18, shape: "circle", isDark: this.isDark }));
       return;
     }
-    if (meta.harnessIconUrl) {
-      const img = document.createElement("img");
-      img.className = "remu-tab-harness-img";
-      img.src = meta.harnessIconUrl;
-      img.alt = "";
-      img.width = 16;
-      img.height = 16;
-      img.draggable = false;
-      slot.append(img);
+    if (meta.harnessIconSvg || meta.harnessIconUrl || meta.harnessId) {
+      slot.append(
+        createHarnessIconElement({
+          harnessId: meta.harnessId,
+          capturedSvg: meta.harnessIconSvg,
+          iconUrl: meta.harnessIconUrl,
+          size: 14,
+          className: "remu-tab-harness-badge",
+        }),
+      );
       return;
     }
     const dot = document.createElement("span");
     dot.className = "remu-float-fallback-icon";
-    dot.textContent = "↳";
+    dot.append(createUiIconSvg("branch", 12));
     slot.append(dot);
   }
 

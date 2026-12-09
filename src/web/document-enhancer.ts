@@ -869,10 +869,15 @@ export class DocumentPreviewEnhancer {
     const rightBtns = document.createElement("div");
     rightBtns.className = "remu-editor-toolbar-right";
 
+    const modKey =
+      typeof navigator !== "undefined" && /mac|iphone|ipad|ipod/iu.test(navigator.platform || navigator.userAgent || "")
+        ? "⌘"
+        : "Ctrl+";
+
     const findToggleBtn = document.createElement("button");
     findToggleBtn.type = "button";
     findToggleBtn.className = "remu-editor-btn";
-    findToggleBtn.title = `${tr(this.locale, "editorFindReplace")} (⌘F)`;
+    findToggleBtn.title = `${tr(this.locale, "editorFindReplace")} (${modKey}F)`;
     findToggleBtn.textContent = tr(this.locale, "editorFindBtn");
 
     const wrapBtn = document.createElement("button");
@@ -892,7 +897,7 @@ export class DocumentPreviewEnhancer {
     saveBtn.dataset.remuEditorSave = "1";
     saveBtn.textContent = readOnlyRemote
       ? tr(this.locale, "editorDownloadBtn")
-      : `${tr(this.locale, "editorSaveBtn")} (⌘S)`;
+      : `${tr(this.locale, "editorSaveBtn")} (${modKey}S)`;
     if (!readOnlyRemote) saveBtn.disabled = true;
 
     const copyBtn = document.createElement("button");

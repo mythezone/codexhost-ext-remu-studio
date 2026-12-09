@@ -9,6 +9,7 @@
  *    hard-guarded via `window.self !== window.top` so nested iframes can NEVER recursively spawn splits.
  */
 import { detectLocale, tr, type StudioLocale } from "../shared/i18n.js";
+import { createUiIconSvg } from "../shared/ui-icons.js";
 import { THEMES, WORKING_ANIMATIONS, type ThemeId } from "../shared/palette.js";
 import {
   DEFAULT_SETTINGS,
@@ -460,7 +461,9 @@ export function activate(api: CodexHostWebApi): () => void {
       title: sess?.title || node?.title || sessionId.slice(0, 8),
       status,
       customIcon: settings.threadIcons[sessionId],
-      harnessIconUrl: hInfo?.icon,
+      harnessId,
+      harnessIconUrl: sess?.harnessIconUrl || hInfo?.icon,
+      harnessIconSvg: sess?.harnessIconSvg,
     };
   };
 
@@ -522,6 +525,7 @@ export function activate(api: CodexHostWebApi): () => void {
     const pill = document.createElement("div");
     pill.className = "remu-new-in-pack-pill";
     pill.dataset.remuNewInPackId = pendingNewPack.packId;
+    const iconEl = createUiIconSvg("folder", 13);
     const txt = document.createElement("span");
     txt.textContent = tr(locale, "taskPackNewChatArmed", { name: pendingNewPack.packName });
     const closeBtn = document.createElement("button");
@@ -530,7 +534,7 @@ export function activate(api: CodexHostWebApi): () => void {
     closeBtn.title = tr(locale, "cancel");
     closeBtn.textContent = "×";
     closeBtn.addEventListener("click", () => clearPendingNewPack());
-    pill.append(txt, closeBtn);
+    pill.append(iconEl, txt, closeBtn);
     modalHost.container.append(pill);
     pendingNewPackPillEl = pill;
   };

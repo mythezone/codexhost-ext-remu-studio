@@ -5,6 +5,7 @@
  * same-origin iframe secondary panes with instant postMessage navigation, and Squad Bar).
  */
 import { createIconTileElement, type CustomIconStyle } from "../shared/icons.js";
+import { createHarnessIconElement, createUiIconSvg, type UiIconId } from "../shared/ui-icons.js";
 import { THEMES, getColorMeta, type ThemeId } from "../shared/palette.js";
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import type { RemuStudioSettings } from "../shared/settings.js";
@@ -17,6 +18,9 @@ import {
 } from "./dom-marks.js";
 import {
   UNGROUPED_PROJECT_KEY,
+  decodeRemoteWorkspaceKey,
+  formatRemoteHostFallbackName,
+  isRemoteFallbackWorkspaceKey,
   type IndexedProject,
   type IndexedSession,
   type SidebarIndex,
@@ -40,6 +44,7 @@ import {
   getActiveThreadOfLeaf,
   openProjectInPane,
   openThreadInPane,
+  reclassifyThreadsInState,
   resizeSplit,
   resolveDropZone,
   sanitizeWorkspaceState,
@@ -68,7 +73,7 @@ interface ContextMenuListItem {
 }
 
 type ContextMenuEntry =
-  | { kind: "action"; label: string; action?: string; accent?: boolean; run: () => void }
+  | { kind: "action"; label: string; icon?: UiIconId; action?: string; accent?: boolean; run: () => void }
   | { kind: "header"; label: string }
   | { kind: "sep" }
   | { kind: "list"; emptyLabel?: string; items: ContextMenuListItem[] };
@@ -390,17 +395,73 @@ export class WorkspaceTabsController {
     return this.settings?.hostTagStyles?.[hostName]?.customName || hostName;
   }
 
+  private resolveProjectTabLabel(projectKey: string, projMeta: IndexedProject | undefined): string {
+    if (projectKey === UNGROUPED_PROJECT_KEY) {
+      return tr(this.locale, "ungroupedProject");
+    }
+    const decoded = decodeRemoteWorkspaceKey(projectKey);
+    const isFallback = Boolean(projMeta?.isRemoteFallback || (decoded && decoded.projectId === null));
+    if (isFallback) {
+      const hostName =
+        this.resolveHostLabel(projMeta?.hostName) ||
+        (decoded ? formatRemoteHostFallbackName(decoded.hostId) : undefined);
+      const fallbackText = tr(this.locale, "remoteFallbackProject");
+      return hostName ? `${hostName} · ${fallbackText}` : fallbackText;
+    }
+    if (projMeta?.label) {
+      const rawLabel = projMeta.label;
+      // On Windows/POSIX duplicate folder names, CodexHost uses full paths (`C:\Users\...\app`) as title.
+      // Display the concise folder name in the narrow Project Tab while keeping the full path in tooltip!
+      if (/^(?:[A-Za-z]:\\|\\\\|\/)/u.test(rawLabel) && rawLabel.length > 22) {
+        const parts = rawLabel.split(/[\\/]/u).filter(Boolean);
+        const leafName = parts.at(-1);
+        if (leafName) return leafName;
+      }
+      return rawLabel;
+    }
+    if (decoded) {
+      return decoded.projectId || formatRemoteHostFallbackName(decoded.hostId);
+    }
+    return projectKey;
+  }
+
   private resolveProjectKeyForSession(sessionId: string, fallbackWorkspaceId?: string | null): string {
     const indexed = this.index?.sessions.get(sessionId);
-    if (indexed?.projectKey) return indexed.projectKey;
-    if (fallbackWorkspaceId) {
+    if (indexed?.projectKey && indexed.projectKey !== UNGROUPED_PROJECT_KEY) {
+      return indexed.projectKey;
+    }
+    if (fallbackWorkspaceId && fallbackWorkspaceId !== UNGROUPED_PROJECT_KEY) {
       if (this.index?.projects.has(fallbackWorkspaceId)) return fallbackWorkspaceId;
       const match = [...(this.index?.projects.values() ?? [])].find(
         (p) => p.key === fallbackWorkspaceId || p.key.endsWith(`:${fallbackWorkspaceId}`),
       );
       return match ? match.key : fallbackWorkspaceId;
     }
+    // Walk parent chain if this is a sub-thread whose parent already resolved to a real project.
+    let cursor = this.index?.tree.parents[sessionId];
+    const seen = new Set<string>([sessionId]);
+    while (cursor && !seen.has(cursor)) {
+      seen.add(cursor);
+      const parentSess = this.index?.sessions.get(cursor);
+      if (parentSess?.projectKey && parentSess.projectKey !== UNGROUPED_PROJECT_KEY) {
+        return parentSess.projectKey;
+      }
+      cursor = this.index?.tree.parents[cursor];
+    }
     return UNGROUPED_PROJECT_KEY;
+  }
+
+  private buildHarnessBadge(sessionId: string, harnessId: string | undefined, size: number): HTMLElement {
+    const sess = this.index?.sessions.get(sessionId);
+    const effectiveHarness = harnessId || sess?.harnessId || this.index?.tree.nodes[sessionId]?.harnessId;
+    const hInfo = effectiveHarness ? this.callbacks.describeHarness(effectiveHarness) : undefined;
+    return createHarnessIconElement({
+      harnessId: effectiveHarness,
+      capturedSvg: sess?.harnessIconSvg,
+      iconUrl: sess?.harnessIconUrl || hInfo?.icon,
+      size,
+      className: "remu-tab-harness-badge",
+    });
   }
 
   sync(options: {
@@ -462,6 +523,23 @@ export class WorkspaceTabsController {
       }
     }
 
+    // Automatically migrate any previously-ungrouped threads (e.g. remote server threads opened
+    // before their remote peer finished connecting) into their resolved real Project tabs!
+    const migrated = reclassifyThreadsInState(this.state, (tid, currentKey) => {
+      const authoritativeWs = activeSession && activeSession.id === tid ? activeSession.workspaceId : null;
+      const resolved = this.resolveProjectKeyForSession(tid, authoritativeWs);
+      if (resolved === UNGROUPED_PROJECT_KEY) return undefined;
+      if (currentKey === UNGROUPED_PROJECT_KEY) return resolved;
+      // Also repair if a session is currently active and its authoritative workspace changed.
+      if (authoritativeWs && resolved !== currentKey) return resolved;
+      return undefined;
+    });
+    if (migrated !== this.state) {
+      this.state = migrated;
+      this.saveState();
+      this.forceRender = true;
+    }
+
     // Sync active native session into the primary pane (or focused pane if single-pane).
     if (activeSession && activeSession.id && !activeSession.isBlank) {
       const targetPaneId = this.state.primaryPaneId;
@@ -508,10 +586,10 @@ export class WorkspaceTabsController {
                 const s = this.index.sessions.get(tid);
                 const deco = this.settings.threadDecorations[tid];
                 const tIcon = this.settings.threadIcons[tid];
-                return `${tid}:${s?.title ?? ""}:${s?.status ?? ""}:${s?.awaitingSubthreads ? 1 : 0}:${s?.harnessId ?? ""}:${deco?.sticker ?? ""}:${tIcon?.preset ?? ""}`;
+                return `${tid}:${s?.title ?? ""}:${s?.status ?? ""}:${s?.awaitingSubthreads ? 1 : 0}:${s?.harnessId ?? ""}:${s?.harnessIconUrl ?? ""}:${deco?.sticker ?? ""}:${tIcon?.preset ?? ""}`;
               })
               .join(",");
-            return `${p.projectKey}:${proj?.label ?? ""}:${icon?.preset ?? ""}:${icon?.color ?? ""}:${p.activeThreadId ?? ""}[${tMeta}]`;
+            return `${p.projectKey}:${proj?.label ?? ""}:${proj?.hostName ?? ""}:${icon?.preset ?? ""}:${icon?.color ?? ""}:${p.activeThreadId ?? ""}[${tMeta}]`;
           })
           .join("|");
         const activeRoot = activeTid ? buildThreadRelations(this.index.tree).rootOf(activeTid) : "";
@@ -914,7 +992,11 @@ export class WorkspaceTabsController {
     // ── ROW 1: Project Tabs + Split / Theme Actions ──
     const projRow = document.createElement("div");
     projRow.className = "remu-proj-row";
-    projRow.setAttribute("data-window-drag", "");
+    // Only mark as window drag region on macOS hiddenInset titlebars; Windows already owns a
+    // dedicated caption bar above the frame, so `data-window-drag` here would hijack tab drags!
+    if (!document.documentElement.hasAttribute("data-windows-titlebar")) {
+      projRow.setAttribute("data-window-drag", "");
+    }
 
     const projList = document.createElement("div");
     projList.className = "remu-tab-strip remu-proj-strip";
@@ -924,10 +1006,7 @@ export class WorkspaceTabsController {
     for (const pTab of leaf.projects) {
       const isActive = pTab.projectKey === leaf.activeProjectKey;
       const projMeta = this.index.projects.get(pTab.projectKey);
-      const label =
-        pTab.projectKey === UNGROUPED_PROJECT_KEY
-          ? tr(this.locale, "ungroupedProject")
-          : projMeta?.label || pTab.projectKey;
+      const label = this.resolveProjectTabLabel(pTab.projectKey, projMeta);
       const iconStyle =
         pTab.projectKey === UNGROUPED_PROJECT_KEY
           ? undefined
@@ -959,7 +1038,8 @@ export class WorkspaceTabsController {
       tab.draggable = false;
       tab.dataset.remuProjectKey = pTab.projectKey;
       const hostDisplay = this.resolveHostLabel(projMeta?.hostName);
-      tab.title = hostDisplay ? `${label} · ${hostDisplay}` : label;
+      const tooltipBase = projMeta?.label || label;
+      tab.title = hostDisplay ? `${tooltipBase} · ${hostDisplay}` : tooltipBase;
       if (colorTag && this.settings.showStickersOnTabs) {
         tab.style.setProperty("--remu-tab-accent", getColorMeta(colorTag).swatch);
         tab.dataset.tinted = "1";
@@ -970,7 +1050,16 @@ export class WorkspaceTabsController {
       } else {
         const folderDot = document.createElement("span");
         folderDot.className = "remu-proj-fallback-icon";
-        folderDot.textContent = "▣";
+        folderDot.append(
+          createUiIconSvg(
+            pTab.projectKey === UNGROUPED_PROJECT_KEY
+              ? "inbox"
+              : projMeta?.isRemote || isRemoteFallbackWorkspaceKey(pTab.projectKey)
+                ? "globe"
+                : "folder",
+            13,
+          ),
+        );
         tab.append(folderDot);
       }
 
@@ -1070,7 +1159,8 @@ export class WorkspaceTabsController {
         if (pTab.projectKey !== UNGROUPED_PROJECT_KEY) {
           entries.push({
             kind: "action",
-            label: `＋  ${tr(this.locale, "newChat")}`,
+            label: tr(this.locale, "newChat"),
+            icon: "plus",
             action: "project-new-chat",
             accent: true,
             run: () => this.callbacks.onNewChatInProject(pTab.projectKey),
@@ -1082,21 +1172,24 @@ export class WorkspaceTabsController {
         if (pTab.projectKey !== UNGROUPED_PROJECT_KEY) {
           entries.push({
             kind: "action",
-            label: `📁  ${tr(this.locale, "taskPackNew")}`,
+            label: tr(this.locale, "taskPackNew"),
+            icon: "folderPlus",
             action: "new-task-pack",
             run: () => this.callbacks.onCreateTaskPack(pTab.projectKey),
           });
           if (!projMeta?.isRemote) {
             entries.push({
               kind: "action",
-              label: `✎  ${tr(this.locale, "renameProject")}`,
+              label: tr(this.locale, "renameProject"),
+              icon: "edit",
               action: "rename-project",
               run: () => this.callbacks.onRenameProject(pTab.projectKey),
             });
           }
           entries.push({
             kind: "action",
-            label: `🎨  ${tr(this.locale, "customizeProject")}`,
+            label: tr(this.locale, "customizeProject"),
+            icon: "palette",
             action: "customize-project",
             run: () => this.callbacks.onCustomizeProject(pTab.projectKey),
           });
@@ -1280,18 +1373,8 @@ export class WorkspaceTabsController {
 
         if (customIcon) {
           tab.append(createIconTileElement(customIcon, { size: 15, shape: "circle", isDark: this.isDark }));
-        } else if (sess?.harnessId || node?.harnessId) {
-          const hInfo = this.callbacks.describeHarness((sess?.harnessId || node?.harnessId)!);
-          if (hInfo?.icon) {
-            const img = document.createElement("img");
-            img.className = "remu-tab-harness-img";
-            img.src = hInfo.icon;
-            img.alt = "";
-            img.width = 14;
-            img.height = 14;
-            img.draggable = false;
-            tab.append(img);
-          }
+        } else if (sess?.harnessId || node?.harnessId || sess?.harnessIconUrl || sess?.harnessIconSvg) {
+          tab.append(this.buildHarnessBadge(rid, sess?.harnessId || node?.harnessId, 13));
         }
 
         if (aggStatus) {
@@ -1394,7 +1477,7 @@ export class WorkspaceTabsController {
                   (ds?.awaitingSubthreads ? "awaiting-subs" : "");
                 const isInSubRow = !hiddenForRoot?.has(d.id);
                 return {
-                  label: `${d.depth >= 2 ? "↳ " : ""}${dTitle}`,
+                  label: dTitle,
                   iconEl: this.makeMiniThreadIcon(d.id, ds?.harnessId || dn?.harnessId),
                   status: dStatus,
                   checked: isInSubRow,
@@ -1419,7 +1502,8 @@ export class WorkspaceTabsController {
             if (summaryBtn && remoteSubCount > 0) {
               entries.push({
                 kind: "action",
-                label: `↳  ${tr(this.locale, "tabMenuLoadSubthreads", { count: remoteSubCount })}`,
+                label: tr(this.locale, "tabMenuLoadSubthreads", { count: remoteSubCount }),
+                icon: "branch",
                 action: "load-subthreads",
                 accent: true,
                 run: () => {
@@ -1434,13 +1518,15 @@ export class WorkspaceTabsController {
           entries.push(
             {
               kind: "action",
-              label: `✎  ${tr(this.locale, "renameThread")}`,
+              label: tr(this.locale, "renameThread"),
+              icon: "edit",
               action: "rename-thread",
               run: () => this.callbacks.onRenameThread(rid),
             },
             {
               kind: "action",
-              label: `🎨  ${tr(this.locale, "customizeThread")}`,
+              label: tr(this.locale, "customizeThread"),
+              icon: "palette",
               action: "customize-thread",
               run: () => this.callbacks.onCustomizeThread(rid),
             },
@@ -1546,17 +1632,7 @@ export class WorkspaceTabsController {
         if (customIcon) {
           subTab.append(createIconTileElement(customIcon, { size: 14, shape: "circle", isDark: this.isDark }));
         } else if (member.harnessId) {
-          const hInfo = this.callbacks.describeHarness(member.harnessId);
-          if (hInfo?.icon) {
-            const img = document.createElement("img");
-            img.className = "remu-tab-harness-img";
-            img.src = hInfo.icon;
-            img.alt = "";
-            img.width = 13;
-            img.height = 13;
-            img.draggable = false;
-            subTab.append(img);
-          }
+          subTab.append(this.buildHarnessBadge(member.id, member.harnessId, 12));
         }
 
         if (member.status) {
@@ -1573,7 +1649,7 @@ export class WorkspaceTabsController {
         } else if (member.depth >= 2) {
           const branchGlyph = document.createElement("span");
           branchGlyph.className = "remu-sub-depth-glyph";
-          branchGlyph.textContent = "↳";
+          branchGlyph.append(createUiIconSvg("branch", 11));
           subTab.append(branchGlyph);
         }
 
@@ -1650,13 +1726,15 @@ export class WorkspaceTabsController {
           const subEntries: ContextMenuEntry[] = [
             {
               kind: "action",
-              label: `✎  ${tr(this.locale, "renameThread")}`,
+              label: tr(this.locale, "renameThread"),
+              icon: "edit",
               action: "rename-thread",
               run: () => this.callbacks.onRenameThread(member.id),
             },
             {
               kind: "action",
-              label: `🎨  ${tr(this.locale, "customizeThread")}`,
+              label: tr(this.locale, "customizeThread"),
+              icon: "palette",
               action: "customize-thread",
               run: () => this.callbacks.onCustomizeThread(member.id),
             },
@@ -2068,24 +2146,28 @@ export class WorkspaceTabsController {
     this.closePopover();
     if (!this.overlayMount) return;
 
-    const presets: ReadonlyArray<readonly [LayoutPresetId, string, string]> = [
-      ["single", tr(this.locale, "presetSingle"), "▢"],
-      ["cols2", tr(this.locale, "presetCols2"), "◫"],
-      ["rows2", tr(this.locale, "presetRows2"), "⬓"],
-      ["cols3", tr(this.locale, "presetCols3"), "⫼"],
-      ["left1Right2", tr(this.locale, "presetLeft1Right2"), "◧"],
-      ["grid2x2", tr(this.locale, "presetGrid2x2"), "⊞"],
+    const presets: ReadonlyArray<readonly [LayoutPresetId, string, UiIconId]> = [
+      ["single", tr(this.locale, "presetSingle"), "layoutSingle"],
+      ["cols2", tr(this.locale, "presetCols2"), "layoutCols2"],
+      ["rows2", tr(this.locale, "presetRows2"), "layoutRows2"],
+      ["cols3", tr(this.locale, "presetCols3"), "layoutCols3"],
+      ["left1Right2", tr(this.locale, "presetLeft1Right2"), "layoutLeft1Right2"],
+      ["grid2x2", tr(this.locale, "presetGrid2x2"), "layoutGrid2x2"],
     ];
 
     const pop = document.createElement("div");
     pop.className = "remu-popover remu-popover-compact";
-    for (const [id, label, glyph] of presets) {
+    for (const [id, label, iconId] of presets) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "remu-popover-item";
-      btn.innerHTML = `<span class="remu-preset-glyph">${glyph}</span><span class="remu-popover-item-label"></span>`;
-      const sp = btn.querySelector<HTMLElement>(".remu-popover-item-label");
-      if (sp) sp.textContent = label;
+      const glyphSpan = document.createElement("span");
+      glyphSpan.className = "remu-preset-glyph";
+      glyphSpan.append(createUiIconSvg(iconId, 14));
+      const sp = document.createElement("span");
+      sp.className = "remu-popover-item-label";
+      sp.textContent = label;
+      btn.append(glyphSpan, sp);
       btn.addEventListener("click", () => {
         this.closePopover();
         this.state = applyLayoutPreset(this.state, id);
@@ -2212,18 +2294,9 @@ export class WorkspaceTabsController {
     if (customIcon) {
       return createIconTileElement(customIcon, { size: 15, shape: "circle", isDark: this.isDark });
     }
-    if (harnessId) {
-      const hInfo = this.callbacks.describeHarness(harnessId);
-      if (hInfo?.icon) {
-        const img = document.createElement("img");
-        img.className = "remu-tab-harness-img";
-        img.src = hInfo.icon;
-        img.alt = "";
-        img.width = 14;
-        img.height = 14;
-        img.draggable = false;
-        return img;
-      }
+    const sess = this.index?.sessions.get(sessionId);
+    if (harnessId || sess?.harnessId || sess?.harnessIconUrl || sess?.harnessIconSvg) {
+      return this.buildHarnessBadge(sessionId, harnessId, 13);
     }
     return undefined;
   }
@@ -2287,7 +2360,7 @@ export class WorkspaceTabsController {
             if (item.checked) {
               const chk = document.createElement("span");
               chk.className = "remu-ctx-check";
-              chk.textContent = "✓";
+              chk.append(createUiIconSvg("check", 12));
               btn.append(chk);
             }
             btn.addEventListener("click", () => {
@@ -2306,7 +2379,16 @@ export class WorkspaceTabsController {
       btn.setAttribute("role", "menuitem");
       if (entry.action) btn.dataset.remuMenuAction = entry.action;
       if (entry.accent) btn.classList.add("remu-popover-item-accent");
-      btn.textContent = entry.label;
+      if (entry.icon) {
+        const ic = document.createElement("span");
+        ic.className = "remu-ctx-icon";
+        ic.append(createUiIconSvg(entry.icon, 13));
+        const tx = document.createElement("span");
+        tx.textContent = entry.label;
+        btn.append(ic, tx);
+      } else {
+        btn.textContent = entry.label;
+      }
       btn.addEventListener("click", () => {
         this.closeContextMenu();
         entry.run();

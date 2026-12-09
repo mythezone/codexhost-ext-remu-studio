@@ -10,6 +10,7 @@
  *   dialog and anchors it cleanly right above the footer pill.
  */
 import { tr, type StudioLocale } from "../shared/i18n.js";
+import { buildSafeInlineSvg, createBundledHarnessSvg } from "../shared/ui-icons.js";
 import { safeMark, safeUnmark, type DomBridge } from "./dom-marks.js";
 
 interface QuotaOrbItemSnapshot {
@@ -273,9 +274,23 @@ export class QuotaOrbDockManager {
         img.height = 10;
         img.alt = "";
         img.draggable = false;
+        const swapFallback = (): void => {
+          iconWrap.replaceChildren(createBundledHarnessSvg(item.harnessId, 10));
+        };
+        img.addEventListener("error", swapFallback, { once: true });
+        img.addEventListener(
+          "load",
+          () => {
+            if (img.naturalWidth === 0 || img.naturalHeight === 0) swapFallback();
+          },
+          { once: true },
+        );
         iconWrap.append(img);
       } else if (item.iconSvg) {
-        iconWrap.innerHTML = item.iconSvg;
+        const safe = buildSafeInlineSvg(item.iconSvg, 10);
+        iconWrap.append(safe ?? createBundledHarnessSvg(item.harnessId, 10));
+      } else {
+        iconWrap.append(createBundledHarnessSvg(item.harnessId, 10));
       }
       gauge.append(iconWrap);
       seg.append(gauge);

@@ -1,6 +1,7 @@
 /**
  * Reactive sidebar DOM + ThreadTree indexer with persistent Project <-> Session mapping cache.
  * Never mutates React-owned DOM; read-only inspection plus localStorage fallback for collapsed folders.
+ * Properly decodes CodexHost remote workspace/session IDs and captures live native harness icons.
  */
 
 export type SessionLiveStatus = "running" | "waiting" | "done" | "";
@@ -8,9 +9,12 @@ export type SessionLiveStatus = "running" | "waiting" | "done" | "";
 export interface IndexedProject {
   key: string;
   label: string;
+  hostId?: string;
   hostName?: string;
   cwd?: string;
   isRemote: boolean;
+  /** True for CodexHost's synthetic per-host remote fallback bucket (`projectId === null`). */
+  isRemoteFallback?: boolean;
   expanded: boolean;
   sessionIds: string[];
   rowEl?: HTMLElement;
@@ -21,6 +25,10 @@ export interface IndexedSession {
   title: string;
   projectKey: string;
   harnessId?: string;
+  /** Captured live `<img src>` from the native sidebar row (supports `/harness-icons/peer/...`). */
+  harnessIconUrl?: string;
+  /** Captured live inline `<svg>` markup from CodexHost's `RemotePluginIcon`. */
+  harnessIconSvg?: string;
   status: SessionLiveStatus;
   /** True when the session itself is not actively running, but one or more delegated sub-threads are running. */
   awaitingSubthreads?: boolean;
@@ -54,12 +62,41 @@ export interface WebActiveSessionInfo {
   running: boolean;
 }
 
+export interface DecodedRemoteWorkspaceKey {
+  readonly hostId: string;
+  readonly projectId: string | null;
+}
+
+export interface DecodedRemoteSessionId {
+  readonly hostId: string;
+  readonly threadId: string;
+}
+
 export const UNGROUPED_PROJECT_KEY = "__ungrouped__";
 const META_CACHE_KEY = "remu-studio:meta-cache:v1";
 
 interface PersistedMetaCache {
-  projects: Record<string, { label: string; hostName?: string; cwd?: string; isRemote?: boolean }>;
-  sessions: Record<string, { title: string; projectKey: string; harnessId?: string; isRemote?: boolean }>;
+  projects: Record<
+    string,
+    {
+      label: string;
+      hostId?: string;
+      hostName?: string;
+      cwd?: string;
+      isRemote?: boolean;
+      isRemoteFallback?: boolean;
+    }
+  >;
+  sessions: Record<
+    string,
+    {
+      title: string;
+      projectKey: string;
+      harnessId?: string;
+      harnessIconUrl?: string;
+      isRemote?: boolean;
+    }
+  >;
 }
 
 const WEB_STATUS_MAP: Record<string, SessionLiveStatus> = {
@@ -79,10 +116,123 @@ function mergeStatus(a: SessionLiveStatus, b: SessionLiveStatus): SessionLiveSta
   return STATUS_RANK[b] > STATUS_RANK[a] ? b : a;
 }
 
-export function extractSessionIdFromRowKey(rowKey: string | null): string | null {
+function decodeBase64UrlUtf8(payload: string): string | null {
+  if (!payload) return null;
+  try {
+    const padded = payload
+      .replace(/-/gu, "+")
+      .replace(/_/gu, "/")
+      .padEnd(Math.ceil(payload.length / 4) * 4, "=");
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** Decode `remote-workspace:<base64url(JSON([hostId, projectId]))>` (CodexHost shared contract). */
+export function decodeRemoteWorkspaceKey(key: string): DecodedRemoteWorkspaceKey | null {
+  if (!key || !key.startsWith("remote-workspace:")) return null;
+  const payload = key.slice("remote-workspace:".length);
+  const decoded = decodeBase64UrlUtf8(payload);
+  if (decoded) {
+    try {
+      const parsed: unknown = JSON.parse(decoded);
+      if (
+        Array.isArray(parsed) &&
+        parsed.length === 2 &&
+        typeof parsed[0] === "string" &&
+        parsed[0].length > 0 &&
+        (typeof parsed[1] === "string" || parsed[1] === null)
+      ) {
+        return { hostId: parsed[0], projectId: parsed[1] };
+      }
+    } catch {
+      // Fall through to legacy colon format.
+    }
+  }
+  const sepIdx = payload.indexOf(":");
+  if (sepIdx > 0) {
+    try {
+      const hostId = decodeURIComponent(payload.slice(0, sepIdx));
+      const projectId = payload.slice(sepIdx + 1) || null;
+      if (hostId) return { hostId, projectId };
+    } catch {
+      // Ignore malformed encoding.
+    }
+  }
+  return null;
+}
+
+export function isRemoteWorkspaceKey(key: string | undefined | null): boolean {
+  return Boolean(key && key.startsWith("remote-workspace:"));
+}
+
+export function isRemoteFallbackWorkspaceKey(key: string | undefined | null): boolean {
+  if (!key) return false;
+  const decoded = decodeRemoteWorkspaceKey(key);
+  return decoded !== null && decoded.projectId === null;
+}
+
+/** Decode `web-remote:<base64url(JSON([hostId, threadId]))>`. */
+export function decodeRemoteSessionId(sessionId: string): DecodedRemoteSessionId | null {
+  if (!sessionId || !sessionId.startsWith("web-remote:")) return null;
+  const payload = sessionId.slice("web-remote:".length);
+  const decoded = decodeBase64UrlUtf8(payload);
+  if (!decoded) return null;
+  try {
+    const parsed: unknown = JSON.parse(decoded);
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === "string" &&
+      parsed[0].length > 0 &&
+      typeof parsed[1] === "string" &&
+      parsed[1].length > 0
+    ) {
+      return { hostId: parsed[0], threadId: parsed[1] };
+    }
+  } catch {
+    // Ignore malformed payload.
+  }
+  return null;
+}
+
+export function formatRemoteHostFallbackName(hostId: string): string {
+  if (hostId.startsWith("remote-control:")) return "Remote Control";
+  return hostId.replace(/^remote-(?:peer|ssh-(?:discovered|codex-managed)):/u, "") || hostId;
+}
+
+export function normalizeComparePath(raw: string): string {
+  const unified = raw.trim().replaceAll("\\", "/").replace(/\/+$/u, "");
+  return /^[a-z]:/iu.test(unified) ? unified.toLowerCase() : unified;
+}
+
+export function extractSessionIdFromRowKey(
+  rowKey: string | null,
+  knownGroupKey?: string,
+): string | null {
   if (!rowKey) return null;
   if (rowKey.startsWith("session:")) return rowKey.slice("session:".length);
   if (rowKey.startsWith("recent:")) return rowKey.slice("recent:".length);
+  if (rowKey.startsWith("linked:")) {
+    const rest = rowKey.slice("linked:".length);
+    if (knownGroupKey && rest.startsWith(`${knownGroupKey}:`)) {
+      return rest.slice(knownGroupKey.length + 1) || null;
+    }
+    const remoteMarker = rest.indexOf(":web-remote:");
+    if (remoteMarker >= 0) return rest.slice(remoteMarker + 1);
+    const rcMarker = rest.indexOf(":remote-control:");
+    if (rcMarker >= 0) return rest.slice(rcMarker + 1);
+    const lastColon = rest.lastIndexOf(":");
+    if (lastColon >= 0 && lastColon + 1 < rest.length) {
+      return rest.slice(lastColon + 1);
+    }
+  }
   return null;
 }
 
@@ -92,11 +242,13 @@ export function extractWorkspaceKeyFromRowKey(rowKey: string | null): string | n
 }
 
 /**
- * Locate the enclosing project group container (`*groupSection`) for a sidebar workspace row.
- * CodexHost wraps `[data-row-key^="workspace:"]` inside a Radix ContextMenu trigger `<span>`,
- * so `projectRow.parentElement` is NOT the section holding `[role="group"]` sessions.
+ * Locate the enclosing project group container (`[data-sidebar-group]` / `*groupSection`)
+ * for a sidebar workspace row. CodexHost wraps `[data-row-key^="workspace:"]` inside a
+ * Radix ContextMenu trigger `<span>`, so `projectRow.parentElement` is NOT the section.
  */
 export function findProjectSection(projectRow: HTMLElement): HTMLElement | null {
+  const byData = projectRow.closest<HTMLElement>("[data-sidebar-group]");
+  if (byData) return byData;
   const byClass = projectRow.closest<HTMLElement>('[class*="groupSection"]');
   if (byClass) return byClass;
   let cur = projectRow.parentElement;
@@ -111,12 +263,38 @@ export function findProjectSection(projectRow: HTMLElement): HTMLElement | null 
   return best;
 }
 
+/**
+ * Locate the direct session-list container inside a project group section.
+ * Carefully skips any nested child-workspaces `<div role="group">` that holds
+ * descendant `[data-row-key^="workspace:"]` rows!
+ */
 export function findProjectGroupSessions(section: HTMLElement | null): HTMLElement | null {
   if (!section) return null;
-  return (
-    section.querySelector<HTMLElement>(':scope > [role="group"][class*="groupSessions"]') ??
-    section.querySelector<HTMLElement>(':scope > [role="group"]:not(.remu-pack-children)')
-  );
+  const explicit = section.querySelector<HTMLElement>(':scope > [role="group"][class*="groupSessions"]');
+  if (explicit) return explicit;
+  for (const child of Array.from(section.children) as HTMLElement[]) {
+    if (child.getAttribute("role") !== "group") continue;
+    if (child.classList.contains("remu-pack-children")) continue;
+    if (child.querySelector('[data-row-key^="workspace:"]')) continue;
+    return child;
+  }
+  return null;
+}
+
+function readSelectedHostTabName(sidebar: HTMLElement): string | undefined {
+  const activeTab = sidebar.querySelector<HTMLElement>('[role="tablist"] [role="tab"][aria-selected="true"]');
+  if (!activeTab) return undefined;
+  const orig =
+    activeTab.dataset.remuHostOrigName?.trim() ||
+    activeTab.querySelector<HTMLElement>('[class*="tabLabel"]')?.textContent?.trim() ||
+    activeTab.textContent?.trim() ||
+    "";
+  if (!orig) return undefined;
+  const lower = orig.toLowerCase();
+  if (lower === "all" || orig === "全部" || lower === "local" || orig === "本地") {
+    return undefined;
+  }
+  return orig;
 }
 
 export class SidebarIndex {
@@ -194,57 +372,88 @@ export class SidebarIndex {
   scan(doc: Document, activeSession: WebActiveSessionInfo | null): void {
     const sidebar = doc.querySelector<HTMLElement>('[data-cx-region="sidebar"]');
 
-    // Preserve previous known entries from cache so collapsed folders stay resolvable.
+    // Preserve previous known entries from cache so collapsed/filtered folders stay resolvable.
     const nextProjects = new Map<string, IndexedProject>();
     const nextSessions = new Map<string, IndexedSession>();
+    const hostNameByHostId = new Map<string, string>();
 
     for (const [key, meta] of Object.entries(this.cache.projects)) {
+      const decoded = decodeRemoteWorkspaceKey(key);
+      const isRemote = Boolean(meta.isRemote || decoded);
+      const isRemoteFallback = decoded ? decoded.projectId === null : Boolean(meta.isRemoteFallback);
+      const hostId = meta.hostId || decoded?.hostId;
+      if (hostId && meta.hostName) hostNameByHostId.set(hostId, meta.hostName);
       nextProjects.set(key, {
         key,
         label: meta.label,
+        hostId,
         hostName: meta.hostName,
         cwd: meta.cwd,
-        isRemote: Boolean(meta.isRemote),
+        isRemote,
+        ...(isRemoteFallback ? { isRemoteFallback: true } : {}),
         expanded: false,
         sessionIds: [],
       });
     }
 
     for (const [id, meta] of Object.entries(this.cache.sessions)) {
+      const prevLive = this.sessions.get(id);
       nextSessions.set(id, {
         id,
         title: meta.title,
         projectKey: meta.projectKey || UNGROUPED_PROJECT_KEY,
         harnessId: meta.harnessId,
+        harnessIconUrl: meta.harnessIconUrl ?? prevLive?.harnessIconUrl,
+        harnessIconSvg: prevLive?.harnessIconSvg,
         status: "",
-        isRemote: Boolean(meta.isRemote),
+        isRemote: Boolean(meta.isRemote || id.startsWith("web-remote:") || id.startsWith("remote-control:")),
       });
     }
 
     let cacheDirty = false;
 
     if (sidebar) {
+      const selectedRemoteTabName = readSelectedHostTabName(sidebar);
+
       // 1. Scan all project (workspace) rows and their nested session groups.
       const workspaceRows = sidebar.querySelectorAll<HTMLElement>('[data-row-key^="workspace:"]');
       for (const row of workspaceRows) {
         const key = extractWorkspaceKeyFromRowKey(row.getAttribute("data-row-key"));
         if (!key) continue;
 
+        const decoded = decodeRemoteWorkspaceKey(key);
         const titleEl =
           row.querySelector<HTMLElement>("[class*='titleText']") ??
           row.querySelector<HTMLElement>("[class*='title']");
         const label = titleEl?.textContent?.trim() || this.cache.projects[key]?.label || key;
         const hostMetaEl = row.querySelector<HTMLElement>("[class*='remoteHostMeta']");
-        const hostName = hostMetaEl?.textContent?.trim() || this.cache.projects[key]?.hostName;
-        const isRemote = Boolean(hostName) || row.querySelector("[class*='remoteFolderGlobe']") !== null;
+        const rawHostMeta =
+          hostMetaEl?.dataset.remuOrigHost?.trim() ||
+          (!hostMetaEl?.querySelector(".remu-host-meta-chip") ? hostMetaEl?.textContent?.trim() : "") ||
+          "";
+        const hostId = decoded?.hostId || this.cache.projects[key]?.hostId;
+        const isRemote =
+          Boolean(decoded) ||
+          Boolean(rawHostMeta) ||
+          row.querySelector("[class*='remoteFolderGlobe']") !== null ||
+          Boolean(this.cache.projects[key]?.isRemote);
+        const isRemoteFallback = decoded ? decoded.projectId === null : Boolean(this.cache.projects[key]?.isRemoteFallback);
+        const hostName =
+          rawHostMeta ||
+          this.cache.projects[key]?.hostName ||
+          (hostId ? hostNameByHostId.get(hostId) : undefined) ||
+          (isRemote ? selectedRemoteTabName : undefined);
+        if (hostId && hostName) hostNameByHostId.set(hostId, hostName);
         const expanded = row.getAttribute("aria-expanded") === "true";
 
         const proj: IndexedProject = {
           key,
           label,
+          hostId,
           hostName,
           cwd: this.cache.projects[key]?.cwd,
           isRemote,
+          ...(isRemoteFallback ? { isRemoteFallback: true } : {}),
           expanded,
           sessionIds: [],
           rowEl: row,
@@ -252,19 +461,37 @@ export class SidebarIndex {
         nextProjects.set(key, proj);
 
         const prevCache = this.cache.projects[key];
-        if (!prevCache || prevCache.label !== label || prevCache.hostName !== hostName) {
-          this.cache.projects[key] = { label, hostName, cwd: proj.cwd, isRemote };
+        if (
+          !prevCache ||
+          prevCache.label !== label ||
+          prevCache.hostName !== hostName ||
+          prevCache.hostId !== hostId ||
+          Boolean(prevCache.isRemote) !== isRemote ||
+          Boolean(prevCache.isRemoteFallback) !== isRemoteFallback
+        ) {
+          this.cache.projects[key] = {
+            label,
+            hostId,
+            hostName,
+            cwd: proj.cwd,
+            isRemote,
+            ...(isRemoteFallback ? { isRemoteFallback: true } : {}),
+          };
           cacheDirty = true;
         }
 
-        // Find sibling `[role="group"]` containing sessions owned by this workspace.
+        // Find sibling `[role="group"]` containing sessions owned directly by this workspace.
         const section = findProjectSection(row);
         const groupSessions = findProjectGroupSessions(section);
         if (groupSessions) {
-          const childRows = groupSessions.querySelectorAll<HTMLElement>('[data-row-key^="session:"]');
+          const childRows = groupSessions.querySelectorAll<HTMLElement>(
+            ':is([data-row-key^="session:"], [data-row-key^="linked:"])',
+          );
           for (const sRow of childRows) {
             if (sRow.closest(".remu-pack-list")) continue;
-            const sid = extractSessionIdFromRowKey(sRow.getAttribute("data-row-key"));
+            const owningSection = sRow.closest<HTMLElement>("[data-sidebar-group]");
+            if (owningSection && section && owningSection !== section) continue;
+            const sid = extractSessionIdFromRowKey(sRow.getAttribute("data-row-key"), key);
             if (!sid) continue;
             if (!proj.sessionIds.includes(sid)) proj.sessionIds.push(sid);
             const parsed = this.parseSessionRow(sRow, sid, key, nextSessions.get(sid));
@@ -274,15 +501,38 @@ export class SidebarIndex {
         }
       }
 
+      // Backfill `hostName` across remote workspaces that share a `hostId` (e.g. cached while host tab was filtered).
+      for (const proj of nextProjects.values()) {
+        if (proj.hostId && !proj.hostName) {
+          const inferred = hostNameByHostId.get(proj.hostId);
+          if (inferred) {
+            proj.hostName = inferred;
+            if (this.cache.projects[proj.key]) {
+              this.cache.projects[proj.key].hostName = inferred;
+              cacheDirty = true;
+            }
+          }
+        }
+      }
+
       // 2. Scan all remaining session & recent rows (e.g. Pinned, Recent, Ungrouped).
+      //    NEVER downgrade an already-classified session to UNGROUPED_PROJECT_KEY!
       const allSessionRows = sidebar.querySelectorAll<HTMLElement>(
-        ':is([data-row-key^="session:"], [data-row-key^="recent:"])',
+        ':is([data-row-key^="session:"], [data-row-key^="recent:"], [data-row-key^="linked:"])',
       );
       for (const sRow of allSessionRows) {
-        const sid = extractSessionIdFromRowKey(sRow.getAttribute("data-row-key"));
+        if (sRow.closest(".remu-pack-list")) continue;
+        const owningSection = sRow.closest<HTMLElement>("[data-sidebar-group]");
+        const owningGroupKey = owningSection?.getAttribute("data-sidebar-group") || "";
+        const sid = extractSessionIdFromRowKey(sRow.getAttribute("data-row-key"), owningGroupKey || undefined);
         if (!sid) continue;
         const existing = nextSessions.get(sid);
-        const inferredProject = existing?.projectKey || this.cache.sessions[sid]?.projectKey || UNGROUPED_PROJECT_KEY;
+        const cachedKey = this.cache.sessions[sid]?.projectKey;
+        const inferredProject =
+          (existing?.projectKey && existing.projectKey !== UNGROUPED_PROJECT_KEY ? existing.projectKey : undefined) ??
+          (owningGroupKey && owningGroupKey !== "" && nextProjects.has(owningGroupKey) ? owningGroupKey : undefined) ??
+          (cachedKey && cachedKey !== UNGROUPED_PROJECT_KEY ? cachedKey : undefined) ??
+          UNGROUPED_PROJECT_KEY;
         const parsed = this.parseSessionRow(sRow, sid, inferredProject, existing);
         nextSessions.set(sid, parsed);
         if (this.syncSessionCache(parsed)) cacheDirty = true;
@@ -299,17 +549,17 @@ export class SidebarIndex {
           (g) => g.closest("[data-thread-branch]") === branch,
         );
         if (!childGroup) continue;
-        for (const childRow of childGroup.querySelectorAll<HTMLElement>('[data-row-key^="session:"]')) {
+        for (const childRow of childGroup.querySelectorAll<HTMLElement>(
+          ':is([data-row-key^="session:"], [data-row-key^="linked:"])',
+        )) {
           const owningBranch = childRow.closest<HTMLElement>("[data-thread-branch]");
           const childId = extractSessionIdFromRowKey(childRow.getAttribute("data-row-key"));
           if (!childId || childId === parentId) continue;
-          // If childRow sits inside a nested sub-branch, link to that immediate branch; otherwise to `parentId`.
           const immediateParent =
             owningBranch && owningBranch !== branch
               ? owningBranch.getAttribute("data-thread-branch") || parentId
               : parentId;
           if (childId === immediateParent) {
-            // This row IS the header of a nested sub-branch; its parent is the outer branch.
             if (this.domParents.get(childId) !== parentId) {
               this.domParents.set(childId, parentId);
               domEdgesChanged = true;
@@ -323,7 +573,26 @@ export class SidebarIndex {
       if (domEdgesChanged) this.rebuildMergedTree();
     }
 
-    // 3. Merge ThreadTree metadata for sessions not currently rendered in sidebar.
+    const resolveParentChainProjectKey = (sid: string): string | undefined => {
+      let cursor: string | undefined = this.tree.parents[sid];
+      const seen = new Set<string>([sid]);
+      while (cursor && !seen.has(cursor)) {
+        seen.add(cursor);
+        const parentSession = nextSessions.get(cursor);
+        if (parentSession && parentSession.projectKey && parentSession.projectKey !== UNGROUPED_PROJECT_KEY) {
+          return parentSession.projectKey;
+        }
+        const cachedParent = this.cache.sessions[cursor]?.projectKey;
+        if (cachedParent && cachedParent !== UNGROUPED_PROJECT_KEY) {
+          return cachedParent;
+        }
+        cursor = this.tree.parents[cursor];
+      }
+      return undefined;
+    };
+
+    // 3. Merge ThreadTree metadata for sessions not currently rendered in sidebar,
+    //    AND upgrade any existing UNGROUPED session via its parent chain.
     for (const [sid, node] of Object.entries(this.tree.nodes)) {
       if (node.archived) continue;
       const existing = nextSessions.get(sid);
@@ -332,27 +601,29 @@ export class SidebarIndex {
       if (existing) {
         if (!existing.title && node.title) existing.title = node.title;
         if (!existing.harnessId && node.harnessId) existing.harnessId = node.harnessId;
+        if (existing.projectKey === UNGROUPED_PROJECT_KEY) {
+          const inherited = resolveParentChainProjectKey(sid);
+          if (inherited) {
+            existing.projectKey = inherited;
+            if (this.syncSessionCache(existing)) cacheDirty = true;
+          }
+        }
         existing.status = mergeStatus(existing.status, status);
         if (node.updatedAtMs) existing.updatedAtMs = node.updatedAtMs;
       } else {
-        // Inherit projectKey from parent chain if known.
-        let projectKey = this.cache.sessions[sid]?.projectKey || UNGROUPED_PROJECT_KEY;
-        let cursor: string | undefined = this.tree.parents[sid];
-        const seen = new Set<string>();
-        while (cursor && !seen.has(cursor)) {
-          seen.add(cursor);
-          const parentSession = nextSessions.get(cursor);
-          if (parentSession && parentSession.projectKey !== UNGROUPED_PROJECT_KEY) {
-            projectKey = parentSession.projectKey;
-            break;
-          }
-          cursor = this.tree.parents[cursor];
-        }
+        const cachedKey = this.cache.sessions[sid]?.projectKey;
+        const projectKey =
+          (cachedKey && cachedKey !== UNGROUPED_PROJECT_KEY ? cachedKey : undefined) ??
+          resolveParentChainProjectKey(sid) ??
+          UNGROUPED_PROJECT_KEY;
+        const prevLive = this.sessions.get(sid);
         nextSessions.set(sid, {
           id: sid,
           title: node.title || "",
           projectKey,
           harnessId: node.harnessId,
+          harnessIconUrl: prevLive?.harnessIconUrl,
+          harnessIconSvg: prevLive?.harnessIconSvg,
           status,
           isRemote: sid.startsWith("web-remote:") || sid.startsWith("remote-control:"),
           updatedAtMs: node.updatedAtMs,
@@ -360,12 +631,26 @@ export class SidebarIndex {
       }
     }
 
+    // 3b. Also propagate real projectKey across DOM-discovered parent chains for ungrouped sessions.
+    for (const session of nextSessions.values()) {
+      if (session.projectKey === UNGROUPED_PROJECT_KEY) {
+        const inherited = resolveParentChainProjectKey(session.id);
+        if (inherited) {
+          session.projectKey = inherited;
+          if (this.syncSessionCache(session)) cacheDirty = true;
+        }
+      }
+    }
+
     // 4. Enrich from active session API snapshot (authoritative workspaceId & cwd!).
     if (activeSession && activeSession.id) {
       const existing = nextSessions.get(activeSession.id);
-      let projectKey = existing?.projectKey ?? UNGROUPED_PROJECT_KEY;
+      let projectKey =
+        existing?.projectKey && existing.projectKey !== UNGROUPED_PROJECT_KEY
+          ? existing.projectKey
+          : UNGROUPED_PROJECT_KEY;
+
       if (activeSession.workspaceId) {
-        // Match exact workspace key or suffix (local keys may be workspaceId or prefixed).
         if (nextProjects.has(activeSession.workspaceId)) {
           projectKey = activeSession.workspaceId;
         } else {
@@ -375,30 +660,85 @@ export class SidebarIndex {
           projectKey = matched ? matched.key : activeSession.workspaceId;
         }
       }
+
+      // If workspaceId is momentarily null (e.g. peer still syncing or host filter active),
+      // try matching normalized `cwd` against known non-fallback projects on the same host.
+      if (projectKey === UNGROUPED_PROJECT_KEY && activeSession.cwd) {
+        const targetCwd = normalizeComparePath(activeSession.cwd);
+        const sessionHostId = decodeRemoteSessionId(activeSession.id)?.hostId;
+        let bestMatch: IndexedProject | undefined;
+        let bestLen = -1;
+        for (const p of nextProjects.values()) {
+          if (p.isRemoteFallback || !p.cwd) continue;
+          if (p.isRemote !== activeSession.isRemote) continue;
+          if (sessionHostId && p.hostId && p.hostId !== sessionHostId) continue;
+          const root = normalizeComparePath(p.cwd);
+          if (root && (targetCwd === root || targetCwd.startsWith(`${root}/`))) {
+            if (root.length > bestLen) {
+              bestLen = root.length;
+              bestMatch = p;
+            }
+          }
+        }
+        if (bestMatch) {
+          projectKey = bestMatch.key;
+        }
+      }
+
+      if (projectKey === UNGROUPED_PROJECT_KEY) {
+        const inherited = resolveParentChainProjectKey(activeSession.id);
+        if (inherited) projectKey = inherited;
+      }
+
       if (projectKey !== UNGROUPED_PROJECT_KEY) {
         let proj = nextProjects.get(projectKey);
+        const decoded = decodeRemoteWorkspaceKey(projectKey);
+        const isRemoteProj = Boolean(decoded || activeSession.isRemote);
+        const isRemoteFallback = decoded ? decoded.projectId === null : false;
+        const hostId = decoded?.hostId || proj?.hostId;
+        const inferredHostName =
+          proj?.hostName ||
+          (hostId ? hostNameByHostId.get(hostId) : undefined) ||
+          (hostId ? formatRemoteHostFallbackName(hostId) : undefined);
+
         if (!proj) {
-          const fallbackLabel =
-            activeSession.cwd?.split(/[\\/]/u).filter(Boolean).at(-1) || projectKey;
+          const fallbackLabel = isRemoteFallback
+            ? inferredHostName || formatRemoteHostFallbackName(hostId || projectKey)
+            : activeSession.cwd?.split(/[\\/]/u).filter(Boolean).at(-1) ||
+              (decoded?.projectId ? decoded.projectId : projectKey);
           proj = {
             key: projectKey,
             label: fallbackLabel,
-            cwd: activeSession.cwd ?? undefined,
-            isRemote: activeSession.isRemote,
+            hostId,
+            hostName: inferredHostName,
+            cwd: !isRemoteFallback ? activeSession.cwd ?? undefined : undefined,
+            isRemote: isRemoteProj,
+            ...(isRemoteFallback ? { isRemoteFallback: true } : {}),
             expanded: true,
             sessionIds: [],
           };
           nextProjects.set(projectKey, proj);
-        } else if (activeSession.cwd && !proj.cwd) {
-          proj.cwd = activeSession.cwd;
+        } else {
+          if (activeSession.cwd && !proj.cwd && !proj.isRemoteFallback) {
+            proj.cwd = activeSession.cwd;
+          }
+          if (hostId && !proj.hostId) proj.hostId = hostId;
+          if (inferredHostName && !proj.hostName) proj.hostName = inferredHostName;
         }
+
         const prevProjCache = this.cache.projects[projectKey];
-        if (!prevProjCache || (activeSession.cwd && prevProjCache.cwd !== activeSession.cwd)) {
+        if (
+          !prevProjCache ||
+          (proj.cwd && prevProjCache.cwd !== proj.cwd) ||
+          (proj.hostName && prevProjCache.hostName !== proj.hostName)
+        ) {
           this.cache.projects[projectKey] = {
             label: proj.label,
+            hostId: proj.hostId,
             hostName: proj.hostName,
             cwd: proj.cwd,
             isRemote: proj.isRemote,
+            ...(proj.isRemoteFallback ? { isRemoteFallback: true } : {}),
           };
           cacheDirty = true;
         }
@@ -412,6 +752,8 @@ export class SidebarIndex {
         title: activeSession.title || existing?.title || "",
         projectKey,
         harnessId: existing?.harnessId,
+        harnessIconUrl: existing?.harnessIconUrl,
+        harnessIconSvg: existing?.harnessIconSvg,
         status: activeSession.running ? mergeStatus(existing?.status ?? "", "running") : existing?.status ?? "",
         isRemote: activeSession.isRemote,
         isBlank: activeSession.isBlank,
@@ -420,6 +762,18 @@ export class SidebarIndex {
       };
       nextSessions.set(activeSession.id, merged);
       if (!activeSession.isBlank && this.syncSessionCache(merged)) cacheDirty = true;
+
+      // Also upgrade any descendants of the active session that were still ungrouped.
+      if (projectKey !== UNGROUPED_PROJECT_KEY) {
+        for (const [childId, parentId] of Object.entries(this.tree.parents)) {
+          if (parentId !== activeSession.id) continue;
+          const child = nextSessions.get(childId);
+          if (child && child.projectKey === UNGROUPED_PROJECT_KEY) {
+            child.projectKey = projectKey;
+            if (this.syncSessionCache(child)) cacheDirty = true;
+          }
+        }
+      }
     }
 
     // Ensure every session is linked back to its project's sessionIds list.
@@ -474,10 +828,27 @@ export class SidebarIndex {
       row.querySelector<HTMLElement>("[data-session-title]")?.textContent?.trim() ||
       existing?.title ||
       "";
+    const harnessEl = row.querySelector<HTMLElement>("[data-harness-id]");
     const harnessId =
-      row.querySelector<HTMLElement>("[data-harness-id]")?.getAttribute("data-harness-id") ||
+      harnessEl?.getAttribute("data-harness-id") ||
       existing?.harnessId ||
       undefined;
+
+    let harnessIconUrl = existing?.harnessIconUrl;
+    let harnessIconSvg = existing?.harnessIconSvg;
+    if (harnessEl) {
+      const img = harnessEl.querySelector<HTMLImageElement>("img[src]");
+      const imgSrc = img?.getAttribute("src")?.trim();
+      if (imgSrc) {
+        harnessIconUrl = imgSrc;
+      } else {
+        const svg = harnessEl.querySelector<SVGElement>("svg");
+        if (svg && svg.outerHTML.length <= 16_000) {
+          harnessIconSvg = svg.outerHTML;
+        }
+      }
+    }
+
     const rawStatus =
       row.querySelector<HTMLElement>('[class*="timeStatus"] [data-state]')?.getAttribute("data-state") ||
       row.querySelector<HTMLElement>('[class*="trailing"] [data-state]')?.getAttribute("data-state") ||
@@ -502,6 +873,7 @@ export class SidebarIndex {
       existing?.isRemote ||
       id.startsWith("web-remote:") ||
       id.startsWith("remote-control:") ||
+      isRemoteWorkspaceKey(projectKey) ||
       row.querySelector("[class*='remoteSessionGlobe']") !== null;
 
     return {
@@ -509,6 +881,8 @@ export class SidebarIndex {
       title,
       projectKey,
       harnessId,
+      harnessIconUrl,
+      harnessIconSvg,
       status,
       ...(awaitingSubthreads ? { awaitingSubthreads: true } : {}),
       isRemote,
@@ -519,19 +893,29 @@ export class SidebarIndex {
 
   private syncSessionCache(session: IndexedSession): boolean {
     const prev = this.cache.sessions[session.id];
+    // Never downgrade a previously classified session back into UNGROUPED_PROJECT_KEY in cache.
+    const nextProjectKey =
+      session.projectKey === UNGROUPED_PROJECT_KEY &&
+      prev?.projectKey &&
+      prev.projectKey !== UNGROUPED_PROJECT_KEY
+        ? prev.projectKey
+        : session.projectKey;
+    const nextIconUrl = session.harnessIconUrl ?? prev?.harnessIconUrl;
     if (
       prev &&
       prev.title === session.title &&
-      prev.projectKey === session.projectKey &&
+      prev.projectKey === nextProjectKey &&
       prev.harnessId === session.harnessId &&
+      prev.harnessIconUrl === nextIconUrl &&
       Boolean(prev.isRemote) === session.isRemote
     ) {
       return false;
     }
     this.cache.sessions[session.id] = {
       title: session.title,
-      projectKey: session.projectKey,
+      projectKey: nextProjectKey,
       harnessId: session.harnessId,
+      ...(nextIconUrl ? { harnessIconUrl: nextIconUrl } : {}),
       isRemote: session.isRemote,
     };
     return true;

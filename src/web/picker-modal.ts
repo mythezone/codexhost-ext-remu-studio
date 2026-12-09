@@ -27,6 +27,7 @@ import {
   type WorkingAnimationId,
 } from "../shared/palette.js";
 import { tr, type StudioLocale } from "../shared/i18n.js";
+import { createUiIconSvg } from "../shared/ui-icons.js";
 import type { RemuStudioSettings, ThreadDecoration } from "../shared/settings.js";
 import type { IndexedProject, IndexedSession } from "./sidebar-index.js";
 
@@ -141,7 +142,7 @@ export function openProjectIconModal(options: {
     const suggestBtn = document.createElement("button");
     suggestBtn.type = "button";
     suggestBtn.className = "remu-smart-btn";
-    suggestBtn.textContent = `✨ ${tr(locale, "smartSuggestBtn")}`;
+    suggestBtn.append(createUiIconSvg("sparkles", 13), document.createTextNode(` ${tr(locale, "smartSuggestBtn")}`));
     suggestBtn.addEventListener("click", () => {
       const next = suggestProjectIcon(project.label, project.cwd, sampleThreadTitles);
       selectedPreset = next.preset;
@@ -452,7 +453,7 @@ export function openThreadStyleModal(options: {
       const smartBtn = document.createElement("button");
       smartBtn.type = "button";
       smartBtn.className = "remu-smart-btn";
-      smartBtn.textContent = `✨ ${tr(locale, "smartSuggestBtn")}`;
+      smartBtn.append(createUiIconSvg("sparkles", 13), document.createTextNode(` ${tr(locale, "smartSuggestBtn")}`));
       smartBtn.addEventListener("click", () => {
         const next = suggestIconLocally(session.title || session.id, undefined, projectLabel);
         useCustomIcon = true;

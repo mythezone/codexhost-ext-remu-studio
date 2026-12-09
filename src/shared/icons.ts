@@ -350,7 +350,7 @@ const SUGGESTION_RULES: ReadonlyArray<readonly [TaskIconPresetId, readonly strin
   ["build", ["编译", "构建", "打包", "cargo", "tsc", "build", "compile", "bundle"]],
   ["branch", ["git", "gitlab", "github", "branch", "merge", "rebase", "分支", "合并"]],
   ["terminal", ["脚本", "shell", "bash", "cli", "ssh", "docker", "linux", "运维", "codex-host", "codexhost"]],
-  ["analytics", ["统计", "指标", "遥测", "分析", "token", "费用", "chart", "metric"]],
+  ["analytics", ["统计", "指标", "遥测", "分析", "token", "费用", "chart", "metric", "analytics", "dashboard"]],
   ["config", ["配置", "设置", "插件", "扩展", "config", "setting", "env"]],
   ["research", ["调研", "对比", "排查", "检查", "随手问", "research", "investigate", "compare"]],
   ["code", ["code", "repo", "sdk", "api", "代码", "仓库"]],
@@ -391,8 +391,17 @@ export function suggestProjectIcon(
   pathHint?: string,
   sampleThreadTitles: readonly string[] = [],
 ): CustomIconStyle {
-  const direct = suggestIconLocally(title);
+  // On Windows/POSIX duplicate folder names, CodexHost falls back to full paths (e.g. `C:\Users\...\app`).
+  // Inspect the leaf folder name first so drive letters or parent directories never skew icon matching.
+  const leafTitle = /[\\/]/u.test(title)
+    ? title.split(/[\\/]/u).filter(Boolean).at(-1) ?? title
+    : title;
+  const direct = suggestIconLocally(leafTitle);
   if (direct.preset !== "feature") return direct;
+  if (leafTitle !== title) {
+    const fullDirect = suggestIconLocally(title);
+    if (fullDirect.preset !== "feature") return fullDirect;
+  }
   if (pathHint) {
     const leaf = pathHint.split(/[\\/]/u).filter(Boolean).at(-1) ?? "";
     if (leaf) {
@@ -401,11 +410,11 @@ export function suggestProjectIcon(
     }
   }
   if (sampleThreadTitles.length > 0) {
-    return suggestIconLocally(title, sampleThreadTitles.slice(0, 5).join(" "), pathHint);
+    return suggestIconLocally(leafTitle, sampleThreadTitles.slice(0, 5).join(" "), pathHint);
   }
   // Deterministic non-generic icon color/preset variety based on title hash for unnamed repos
   let hash = 0;
-  for (let i = 0; i < title.length; i += 1) hash = (hash * 31 + title.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < leafTitle.length; i += 1) hash = (hash * 31 + leafTitle.charCodeAt(i)) >>> 0;
   const fallbackPresets: readonly TaskIconPresetId[] = [
     "code", "terminal", "branch", "notebook", "desktop", "compass", "rocket", "feature",
   ];
@@ -420,11 +429,11 @@ export function suggestProjectIcon(
   };
 }
 
-let gradientUidCounter = 0;
-
 /**
  * Render an iCodexHost Project (rounded-square) or Thread (circular) icon tile as a DOM element.
  * Supports all 4 modes: monochrome, duotone, gradient, multicolor, adapting smoothly to Light/Dark.
+ * Uses direct hex stroke/color paints (zero SVG `url(#id)` references) so every icon renders
+ * crisply across Chromium/Edge WebView2, `<base href="./">`, subpaths, and axis-aligned `<line>`s.
  */
 export function createIconTileElement(
   style: CustomIconStyle,
@@ -464,9 +473,11 @@ export function createIconTileElement(
     el.style.border = `1px solid rgba(255,255,255,${isDark ? 0.22 : 0.34})`;
     el.style.boxShadow = `0 1px 4px ${hexToRgba(primaryHex, isDark ? 0.34 : 0.22)}`;
   } else if (mode === "multicolor") {
-    el.style.background = isDark ? "#1E222D" : "#FFFFFF";
-    el.style.border = `1px solid ${hexToRgba(primaryHex, 0.58)}`;
-    el.style.boxShadow = `0 1px 3px ${hexToRgba(secondaryHex, isDark ? 0.28 : 0.16)}`;
+    el.style.background = isDark
+      ? `linear-gradient(135deg, #1E222D, ${hexToRgba(tertiaryHex, 0.22)})`
+      : `linear-gradient(135deg, #FFFFFF, ${hexToRgba(tertiaryHex, 0.14)})`;
+    el.style.border = `1px solid ${hexToRgba(primaryHex, 0.62)}`;
+    el.style.boxShadow = `0 1px 3px ${hexToRgba(secondaryHex, isDark ? 0.32 : 0.2)}`;
   } else {
     // duotone (default iCodexHost signature)
     el.style.background = `linear-gradient(135deg, ${hexToRgba(primaryHex, isDark ? 0.28 : 0.16)}, ${hexToRgba(secondaryHex, isDark ? 0.22 : 0.13)})`;
@@ -474,19 +485,15 @@ export function createIconTileElement(
   }
 
   const glyphPx = Math.max(10, Math.round(size * 0.56));
-  const gid = `remu-ig-${++gradientUidCounter}`;
 
   let primaryStroke = "#FFFFFF";
   let secondaryStroke = "rgba(255,255,255,0.82)";
-  let defs = "";
 
   if (mode === "duotone") {
-    defs = `<defs><linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${primaryHex}"/><stop offset="100%" stop-color="${secondaryHex}"/></linearGradient></defs>`;
-    primaryStroke = `url(#${gid})`;
+    primaryStroke = primaryHex;
     secondaryStroke = secondaryHex;
   } else if (mode === "multicolor") {
-    defs = `<defs><linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${primaryHex}"/><stop offset="50%" stop-color="${secondaryHex}"/><stop offset="100%" stop-color="${tertiaryHex}"/></linearGradient></defs>`;
-    primaryStroke = `url(#${gid})`;
+    primaryStroke = primaryHex;
     secondaryStroke = tertiaryHex;
   } else if (mode === "monochrome") {
     primaryStroke = "#FFFFFF";
@@ -501,7 +508,7 @@ export function createIconTileElement(
     `<svg width="${glyphPx}" height="${glyphPx}" viewBox="0 0 24 24" fill="none" ` +
     `stroke="${primaryStroke}" color="${primaryStroke}" stroke-width="2" ` +
     `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
-    `${defs}<g>${meta.primary}</g>${secondaryGroup}</svg>`;
+    `<g stroke="${primaryStroke}" color="${primaryStroke}">${meta.primary}</g>${secondaryGroup}</svg>`;
 
   return el;
 }

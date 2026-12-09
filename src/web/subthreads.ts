@@ -7,6 +7,7 @@
  *   so the user stays grounded in the main conversation.
  */
 import { tr, type StudioLocale } from "../shared/i18n.js";
+import { uiIconMarkup } from "../shared/ui-icons.js";
 import { safeMark, safeUnmark, setExclusiveMark, type DomBridge } from "./dom-marks.js";
 import {
   extractSessionIdFromRowKey,
@@ -596,12 +597,17 @@ export class SubthreadFoldManager {
     btn.setAttribute("aria-label", btn.title);
     btn.setAttribute("aria-expanded", String(expanded));
 
-    const prefix = kind === "handoff" ? "⇄" : expanded ? "▾" : "";
+    const prefixSvg =
+      kind === "handoff"
+        ? uiIconMarkup("handoff", 10)
+        : expanded
+          ? uiIconMarkup("chevronDown", 10)
+          : "";
     btn.innerHTML =
       (stats.running > 0 || stats.waiting > 0
         ? `<span class="remu-subcount-dot is-${stats.waiting > 0 ? "waiting" : "running"}"></span>`
         : "") +
-      (prefix ? `<span class="remu-subcount-prefix">${prefix}</span>` : "") +
+      (prefixSvg ? `<span class="remu-subcount-prefix">${prefixSvg}</span>` : "") +
       `<span class="remu-subcount-num">${count}</span>`;
 
     btn.addEventListener("click", (e) => {

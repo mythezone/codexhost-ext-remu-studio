@@ -726,3 +726,96 @@ export function countTotalOpenThreads(state: WorkspaceSplitState): number {
   }
   return total;
 }
+
+/**
+ * Automatically migrate already-open threads (e.g. remote sessions initially opened under
+ * `__ungrouped__` before remote workspaces finished syncing) into their newly resolved
+ * authoritative project tabs, preserving active pane/project/thread focus seamlessly.
+ */
+export function reclassifyThreadsInState(
+  state: WorkspaceSplitState,
+  resolveProjectKey: (threadId: string, currentProjectKey: string) => string | undefined,
+): WorkspaceSplitState {
+  let anyChanged = false;
+
+  const nextRoot = mapTree(state.root, (node) => {
+    if (node.kind !== "leaf") return node;
+
+    let leafChanged = false;
+    const moves: Array<{ fromKey: string; toKey: string; threadId: string }> = [];
+
+    for (const proj of node.projects) {
+      for (const tid of proj.threadIds) {
+        const resolved = resolveProjectKey(tid, proj.projectKey);
+        if (resolved && resolved !== proj.projectKey) {
+          moves.push({ fromKey: proj.projectKey, toKey: resolved, threadId: tid });
+        }
+      }
+    }
+    if (moves.length === 0) return node;
+
+    leafChanged = true;
+    anyChanged = true;
+
+    const currentActiveThread = getActiveThreadOfLeaf(node);
+    let nextActiveProjectKey = node.activeProjectKey;
+
+    const mutable: Array<{ projectKey: string; threadIds: string[]; activeThreadId?: string }> =
+      node.projects.map((p) => ({
+        projectKey: p.projectKey,
+        threadIds: [...p.threadIds],
+        activeThreadId: p.activeThreadId,
+      }));
+    const drainedKeys = new Set<string>();
+
+    for (const move of moves) {
+      const src = mutable.find((p) => p.projectKey === move.fromKey);
+      if (src) {
+        const idx = src.threadIds.indexOf(move.threadId);
+        if (idx >= 0) {
+          src.threadIds.splice(idx, 1);
+          drainedKeys.add(move.fromKey);
+          if (src.activeThreadId === move.threadId) {
+            src.activeThreadId = src.threadIds[Math.min(idx, src.threadIds.length - 1)];
+          }
+        }
+      }
+
+      let dst = mutable.find((p) => p.projectKey === move.toKey);
+      if (!dst) {
+        dst = { projectKey: move.toKey, threadIds: [], activeThreadId: undefined };
+        mutable.push(dst);
+      }
+      if (!dst.threadIds.includes(move.threadId)) {
+        dst.threadIds.push(move.threadId);
+        if (dst.threadIds.length > MAX_THREADS_PER_PROJECT) {
+          dst.threadIds = dst.threadIds.slice(-MAX_THREADS_PER_PROJECT);
+        }
+      }
+      if (!dst.activeThreadId || move.threadId === currentActiveThread) {
+        dst.activeThreadId = move.threadId;
+      }
+      if (move.threadId === currentActiveThread && node.activeProjectKey === move.fromKey) {
+        nextActiveProjectKey = move.toKey;
+      }
+    }
+
+    const filtered = mutable
+      .filter((p) => p.threadIds.length > 0 || !drainedKeys.has(p.projectKey))
+      .slice(-MAX_PROJECTS_PER_PANE);
+
+    if (nextActiveProjectKey && !filtered.some((p) => p.projectKey === nextActiveProjectKey)) {
+      nextActiveProjectKey = filtered[0]?.projectKey;
+    }
+
+    return leafChanged
+      ? {
+          ...node,
+          projects: filtered,
+          activeProjectKey: nextActiveProjectKey,
+        }
+      : node;
+  });
+
+  return anyChanged ? { ...state, root: nextRoot } : state;
+}

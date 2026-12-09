@@ -365,12 +365,19 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   display: flex !important;
   align-items: flex-end !important;
   gap: 1px !important;
-  padding: 0 6px !important;
+  padding: 0 7px !important;
   min-height: 24px !important;
   scroll-behavior: auto;
   overscroll-behavior-x: contain;
+  scrollbar-width: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+[data-cx-ext-remu-studio-server-bar]::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 /* Compact connected host tabs mirroring `.remu-proj-tab`: muted in well when inactive, lifted + flared when active */
@@ -389,8 +396,8 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   background: transparent !important;
   color: var(--remu-ink-2) !important;
   font-size: 11px !important;
-  font-weight: 550 !important;
-  line-height: 1 !important;
+  font-weight: 500 !important;
+  line-height: 1.25 !important;
   box-sizing: border-box !important;
   transition: background-color 110ms ease, color 110ms ease, box-shadow 110ms ease !important;
 }
@@ -415,7 +422,7 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   border: none !important;
   background: var(--remu-sidebar) !important;
   color: var(--remu-ink) !important;
-  font-weight: 650 !important;
+  font-weight: 600 !important;
   box-shadow: inset 0 2px 0 var(--remu-host-accent, var(--remu-accent)) !important;
 }
 
@@ -435,15 +442,15 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
 }
 
 [data-cx-ext-remu-studio-server-bar] [role="tab"][aria-selected="true"]::before {
-  left: -6px !important;
+  left: -5.5px !important;
   right: auto !important;
-  background: radial-gradient(circle at 0 0, transparent 5.6px, var(--remu-sidebar) 6px) !important;
+  background: radial-gradient(circle at 0 0, transparent 5.5px, var(--remu-sidebar) 6px) !important;
 }
 
 [data-cx-ext-remu-studio-server-bar] [role="tab"][aria-selected="true"]::after {
-  right: -6px !important;
+  right: -5.5px !important;
   left: auto !important;
-  background: radial-gradient(circle at 100% 0, transparent 5.6px, var(--remu-sidebar) 6px) !important;
+  background: radial-gradient(circle at 100% 0, transparent 5.5px, var(--remu-sidebar) 6px) !important;
 }
 
 [data-cx-ext-remu-studio-server-bar] [role="tab"] [class*="tabDot"] {
@@ -459,7 +466,7 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
 [data-cx-ext-remu-studio-server-bar] [role="tab"] > [class*="tabLabel"] {
   display: inline-flex !important;
   align-items: center !important;
-  line-height: 1 !important;
+  line-height: 1.25 !important;
 }
 
 [data-cx-ext-remu-studio-server-scrollable] {
@@ -652,6 +659,11 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
 
 /* Distinct Geometry: Project Icons = Rounded Rectangle (`squircle`), Conversation Icons = Crisp 22×22 Circle */
 [data-cx-ext-remu-studio-project-rect-slot] {
+  flex: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  margin: 0 !important;
   border-radius: 6px;
 }
 
@@ -685,7 +697,7 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
     0 1px 2px rgba(0, 0, 0, 0.06) !important;
 }
 
-[data-cx-ext-remu-studio-conv-circle-slot][data-cx-ext-remu-studio-icon-replaced] {
+[data-cx-ext-remu-studio-conv-circle-slot][data-cx-ext-remu-studio-icon-replaced]:not(:has(.remu-harness-fallback-svg)) {
   width: 22px !important;
   min-width: 22px !important;
   height: 22px !important;
@@ -828,6 +840,14 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
 .remu-customize-trigger-mount.remu-in-row-actions {
   opacity: 1;
   pointer-events: auto;
+}
+
+/* On Windows touch-capable laptops where `.rowActions` stays in normal flex flow, keep the
+   customize button collapsed until row hover/focus so project titles never get squeezed! */
+@media (hover: none), (pointer: coarse) {
+  [data-row-key^="workspace:"]:not(:hover):not(:focus-within):not([class*="menuOpen"]) .remu-customize-trigger-mount.remu-in-row-actions {
+    display: none;
+  }
 }
 
 .remu-customize-trigger {
@@ -1226,8 +1246,10 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
 }
 
 .remu-subcount-prefix {
-  font-size: 9.5px;
-  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
 }
 
 /* Compact sidebar density toggle */
@@ -1291,6 +1313,14 @@ html[data-cx-ext-remu-studio-compact] [data-cx-region="sidebar"] [data-row-key] 
 }
 
 @media (min-resolution: 2dppx) {
+  [data-cx-region="app"][data-cx-ext-remu-studio-top-tabs-span]:not([data-phone]):not([data-sidebar-collapsed]):not([data-sidebar-hidden]) > .remu-single-chrome::before {
+    border-top: none !important;
+    border-left: none !important;
+    box-shadow:
+      inset 0 0.5px 0 0 var(--dsh-main-seam-border),
+      inset 0.5px 0 0 0 var(--dsh-main-seam-border) !important;
+  }
+
   [data-cx-region="app"][data-cx-ext-remu-studio-top-tabs-span]:not([data-phone]) > [class*="centerCol"]::after {
     inset: 0 !important;
     box-shadow:
@@ -1348,6 +1378,16 @@ html[data-cx-ext-remu-studio-compact] [data-cx-region="sidebar"] [data-row-key] 
 html[data-platform="darwin"] [data-sidebar-hidden] .remu-single-chrome .remu-proj-row,
 html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
   padding-inline-start: var(--dsh-frame-leading-clearance, 0px);
+}
+
+/* Windows Desktop Shell (`data-windows-titlebar`): frame already reserves the 36px caption band above;
+   ensure the Top Tab Bar keeps clean square corners when sidebar collapses and never triggers drag! */
+html[data-windows-titlebar] [data-cx-region="app"][data-cx-ext-remu-studio-top-tabs-span]:is([data-sidebar-collapsed], [data-sidebar-hidden]) > .remu-single-chrome {
+  border-top-left-radius: 0 !important;
+}
+
+html[data-windows-titlebar] .remu-proj-row {
+  -webkit-app-region: no-drag;
 }
 
 .remu-tabs-chrome {
@@ -1411,12 +1451,14 @@ html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
 .remu-thread-strip {
   align-items: flex-end;
   height: 100%;
-  padding-inline: 10px 6px;
+  padding-inline: 10px 10px;
   gap: 2px;
 }
 
 .remu-tab-strip::-webkit-scrollbar {
   display: none;
+  width: 0;
+  height: 0;
 }
 
 .remu-proj-tab,
@@ -1435,6 +1477,7 @@ html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
   color: var(--remu-ink-2);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.25;
   cursor: pointer;
   transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
   -webkit-app-region: no-drag;
@@ -1450,7 +1493,7 @@ html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
   height: 25px;
   margin-bottom: 4px;
   font-size: 11.5px;
-  font-weight: 550;
+  font-weight: 500;
   padding: 0 7px 0 8px;
 }
 
@@ -1488,13 +1531,13 @@ html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
 }
 
 .remu-proj-tab.is-active::before {
-  left: -10px;
-  background: radial-gradient(circle at 0 0, transparent 9.5px, var(--remu-tab-connected-bg) 10px);
+  left: -9.5px;
+  background: radial-gradient(circle at 0 0, transparent 9.4px, var(--remu-tab-connected-bg) 10px);
 }
 
 .remu-proj-tab.is-active::after {
-  right: -10px;
-  background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--remu-tab-connected-bg) 10px);
+  right: -9.5px;
+  background: radial-gradient(circle at 100% 0, transparent 9.4px, var(--remu-tab-connected-bg) 10px);
 }
 
 .remu-proj-tab[data-tinted="1"].is-active {
@@ -1526,13 +1569,13 @@ html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
 }
 
 .remu-thread-tab.is-active::before {
-  left: -9px;
-  background: radial-gradient(circle at 0 0, transparent 8.5px, var(--remu-subtab-connected-bg) 9px);
+  left: -8.5px;
+  background: radial-gradient(circle at 0 0, transparent 8.4px, var(--remu-subtab-connected-bg) 9px);
 }
 
 .remu-thread-tab.is-active::after {
-  right: -9px;
-  background: radial-gradient(circle at 100% 0, transparent 8.5px, var(--remu-subtab-connected-bg) 9px);
+  right: -8.5px;
+  background: radial-gradient(circle at 100% 0, transparent 8.4px, var(--remu-subtab-connected-bg) 9px);
 }
 
 .remu-thread-tab[data-tinted="1"].is-active {
@@ -1609,8 +1652,11 @@ html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
 
 .remu-sub-depth-glyph {
   flex: none;
-  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--remu-ink-3);
+  line-height: 0;
 }
 
 .remu-sub-popout-btn,
@@ -1660,8 +1706,46 @@ html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
 }
 
 .remu-proj-fallback-icon {
-  font-size: 11px;
-  opacity: 0.6;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--remu-ink-2);
+  opacity: 0.78;
+  line-height: 0;
+}
+
+.remu-ui-svg {
+  display: block;
+  flex: none;
+  pointer-events: none;
+}
+
+/* Guaranteed-visible circular harness badge (supports live SVG, img+fallback, or bundled SVG) */
+.remu-harness-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--remu-surface) 88%, var(--remu-sidebar));
+  border: 1px solid color-mix(in srgb, var(--remu-border) 80%, transparent);
+  overflow: hidden;
+  line-height: 0;
+}
+
+.remu-harness-badge-img,
+.remu-harness-fallback-svg,
+.remu-harness-captured-svg {
+  display: block;
+  object-fit: contain;
+  flex: none;
+}
+
+.remu-pack-harness-badge {
+  background: transparent;
+  border: none;
 }
 
 .remu-proj-count {
@@ -2330,9 +2414,33 @@ html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
 
 .remu-ctx-check {
   flex: none;
-  font-size: 11px;
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--remu-accent);
+  line-height: 0;
+}
+
+.remu-ctx-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  color: var(--remu-ink-2);
+  line-height: 0;
+}
+
+.remu-popover-item-accent .remu-ctx-icon,
+.remu-native-menu-item:hover .remu-ctx-icon,
+.remu-context-menu button:hover .remu-ctx-icon {
+  color: var(--remu-accent);
+}
+
+.remu-ctx-trailing-icon {
+  margin-inline-start: auto;
+  opacity: 0.72;
 }
 
 .remu-popover-empty {
@@ -2343,10 +2451,13 @@ html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
 }
 
 .remu-preset-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 16px;
-  text-align: center;
-  font-size: 13px;
+  height: 16px;
   color: var(--remu-accent);
+  line-height: 0;
 }
 
 .remu-theme-dot {
@@ -2568,6 +2679,10 @@ html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
 }
 
 .remu-smart-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   width: 100%;
   padding: 9px 14px;
   border: none;
@@ -3772,10 +3887,13 @@ embedpdf-viewer.remu-embedpdf-element {
 
 .remu-pack-chev {
   flex: none;
-  width: 11px;
-  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
   color: var(--remu-ink-3);
-  text-align: center;
+  line-height: 0;
 }
 
 .remu-pack-icon-slot {
@@ -3897,7 +4015,7 @@ embedpdf-viewer.remu-embedpdf-element {
 
 .remu-pack-session-row.is-selected {
   background: color-mix(in srgb, var(--remu-accent) 13%, transparent);
-  font-weight: 550;
+  font-weight: 600;
 }
 
 .remu-pack-session-avatar {
@@ -4055,6 +4173,7 @@ embedpdf-viewer.remu-embedpdf-element {
 .remu-native-menu-item {
   display: flex;
   align-items: center;
+  gap: 7px;
   width: 100%;
   padding: 6px 10px;
   border: none;
@@ -4135,8 +4254,11 @@ embedpdf-viewer.remu-embedpdf-element {
 }
 
 .remu-pack-preview-chev {
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--remu-ink-3);
+  line-height: 0;
 }
 
 .remu-pack-preview-name {
@@ -4163,6 +4285,10 @@ embedpdf-viewer.remu-embedpdf-element {
 
 .remu-pack-smart-btn {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   white-space: nowrap;
 }
 
@@ -4356,9 +4482,9 @@ body[data-ds-dark-theme] .remu-quota-dock-pill {
 .remu-quota-dock-overflow {
   padding: 0 4px;
   font-size: 10.5px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--remu-ink-3);
-  line-height: 1;
+  line-height: 1.2;
 }
 
 [data-quota-orb-popover][data-cx-ext-remu-studio-quota-popover-anchored] {

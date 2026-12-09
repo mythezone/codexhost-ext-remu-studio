@@ -10,6 +10,7 @@ import {
   type CustomIconStyle,
 } from "../shared/icons.js";
 import { createHostIconSvg } from "../shared/host-tags.js";
+import { createBundledHarnessSvg } from "../shared/ui-icons.js";
 import {
   CARD_BORDER_STYLES,
   getColorMeta,
@@ -28,15 +29,16 @@ import {
 import {
   extractSessionIdFromRowKey,
   extractWorkspaceKeyFromRowKey,
+  isRemoteFallbackWorkspaceKey,
   type SidebarIndex,
 } from "./sidebar-index.js";
 
 const BORDER_MARKS = CARD_BORDER_STYLES.map((b) => `card-border-${toKebab(b.id)}`);
-let workRingUid = 0;
 
 /**
  * Renders a razor-sharp 28×28 SVG circular halo centered mathematically around the 22×22 circular
- * conversation avatar. 100% consistent across Safari/WKWebView & Chrome (zero CSS mask-composite bugs).
+ * conversation avatar. Uses direct hex strokes (zero SVG `url(#id)` references) so every ring
+ * animates reliably across Safari/WKWebView & Chromium/Edge WebView2 under `<base href="./">`.
  */
 function buildWorkingRingElement(anim: WorkingAnimationId, accentHex: string): HTMLElement {
   const wrap = document.createElement("span");
@@ -51,19 +53,17 @@ function buildWorkingRingElement(anim: WorkingAnimationId, accentHex: string): H
     return wrap;
   }
 
-  const uid = `remu-wr-${++workRingUid}`;
   let inner = "";
 
   switch (anim) {
     case "orbitalSweep":
       inner =
-        `<defs><linearGradient id="${uid}" gradientUnits="userSpaceOnUse" x1="6" y1="23" x2="26" y2="14">` +
-        `<stop offset="0%" stop-color="${accentHex}" stop-opacity="1"/>` +
-        `<stop offset="58%" stop-color="${accentHex}" stop-opacity="0.48"/>` +
-        `<stop offset="100%" stop-color="${accentHex}" stop-opacity="0.02"/>` +
-        `</linearGradient></defs>` +
         `<circle cx="14" cy="14" r="12.2" fill="none" stroke="${accentHex}" stroke-opacity="0.16" stroke-width="1.75"/>` +
-        `<circle class="remu-svg-spin" cx="14" cy="14" r="12.2" fill="none" stroke="url(#${uid})" stroke-width="2.1" stroke-linecap="round" stroke-dasharray="28 50"/>`;
+        `<g class="remu-svg-spin">` +
+        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="${accentHex}" stroke-opacity="0.22" stroke-width="2.0" stroke-linecap="round" stroke-dasharray="30 47"/>` +
+        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="${accentHex}" stroke-opacity="0.54" stroke-width="2.1" stroke-linecap="round" stroke-dasharray="19 58" stroke-dashoffset="-10"/>` +
+        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="${accentHex}" stroke-opacity="1" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="9 68" stroke-dashoffset="-20"/>` +
+        `</g>`;
       break;
     case "eclipseCorona":
       inner =
@@ -71,15 +71,14 @@ function buildWorkingRingElement(anim: WorkingAnimationId, accentHex: string): H
       break;
     case "prismSpectrum":
       inner =
-        `<defs><linearGradient id="${uid}" x1="0%" y1="0%" x2="100%" y2="100%">` +
-        `<stop offset="0%" stop-color="#38bdf8"/>` +
-        `<stop offset="25%" stop-color="#818cf8"/>` +
-        `<stop offset="50%" stop-color="#e879f9"/>` +
-        `<stop offset="75%" stop-color="#fb7185"/>` +
-        `<stop offset="100%" stop-color="#34d399"/>` +
-        `</linearGradient></defs>` +
-        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="url(#${uid})" stroke-opacity="0.22" stroke-width="1.8"/>` +
-        `<circle class="remu-svg-spin" cx="14" cy="14" r="12.2" fill="none" stroke="url(#${uid})" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="54 24"/>`;
+        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="#818cf8" stroke-opacity="0.2" stroke-width="1.7"/>` +
+        `<g class="remu-svg-spin">` +
+        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="12 65" stroke-dashoffset="0"/>` +
+        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="#818cf8" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="12 65" stroke-dashoffset="-13"/>` +
+        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="#e879f9" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="12 65" stroke-dashoffset="-26"/>` +
+        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="12 65" stroke-dashoffset="-39"/>` +
+        `<circle cx="14" cy="14" r="12.2" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="11 66" stroke-dashoffset="-52"/>` +
+        `</g>`;
       break;
     case "sonarRipple":
       inner =
@@ -150,6 +149,7 @@ export class IconDecorationManager {
   private readonly badgeMounts = new Map<HTMLElement, MountedRecord>();
   private readonly triggerMounts = new Map<HTMLElement, MountedRecord>();
   private readonly hostMetaMounts = new Map<HTMLElement, MountedRecord>();
+  private readonly brokenImgWatched = new WeakSet<HTMLImageElement>();
   private readonly sigs = new WeakMap<HTMLElement, string>();
   private readonly markedEls = new Set<HTMLElement>();
   private readonly abort = new AbortController();
@@ -178,7 +178,7 @@ export class IconDecorationManager {
           return;
         }
         const sessionRow = target.closest<HTMLElement>(
-          ':is([data-row-key^="session:"], [data-row-key^="recent:"])',
+          ':is([data-row-key^="session:"], [data-row-key^="recent:"], [data-row-key^="linked:"])',
         );
         if (sessionRow) {
           const sid = extractSessionIdFromRowKey(sessionRow.getAttribute("data-row-key"));
@@ -202,6 +202,15 @@ export class IconDecorationManager {
     if (manual) return manual;
     if (!settings.autoSuggestProjectIcons) return undefined;
     const proj = index.projects.get(projectKey);
+    if (proj?.isRemoteFallback || isRemoteFallbackWorkspaceKey(projectKey)) {
+      return {
+        preset: "cloud",
+        color: "sky",
+        secondaryColor: "ocean",
+        colorMode: "duotone",
+        source: "smartLocal",
+      };
+    }
     const title = proj?.label || projectKey;
     const sampleTitles = (proj?.sessionIds ?? [])
       .slice(0, 5)
@@ -278,9 +287,9 @@ export class IconDecorationManager {
       );
     }
 
-    // 2. Decorate all Conversation (Session / Recent) rows — circular (`circle`) icons
+    // 2. Decorate all Conversation (Session / Recent / Linked) rows — circular (`circle`) icons
     const sessionRows = sidebar.querySelectorAll<HTMLElement>(
-      ':is([data-row-key^="session:"], [data-row-key^="recent:"])',
+      ':is([data-row-key^="session:"], [data-row-key^="recent:"], [data-row-key^="linked:"])',
     );
     for (const row of sessionRows) {
       const sid = extractSessionIdFromRowKey(row.getAttribute("data-row-key"));
@@ -326,11 +335,6 @@ export class IconDecorationManager {
       const origBadgeHost = hostBadgeLabel ? this.captureOrigText(hostBadgeLabel) : "";
       const hostStyle = origBadgeHost ? settings.hostTagStyles[origBadgeHost] : undefined;
 
-      const sig = JSON.stringify({ iconStyle, deco, runMode, anim, hostStyle, isDark, locale });
-      const hasTrigger = this.triggerMounts.get(row)?.mount.container.isConnected === true;
-      if (this.sigs.get(row) === sig && hasTrigger) continue;
-      this.sigs.set(row, sig);
-
       const innerRow =
         row.querySelector<HTMLElement>(':scope > [class*="sessionMain"]') ??
         row.querySelector<HTMLElement>(":scope > div") ??
@@ -338,6 +342,32 @@ export class IconDecorationManager {
       const avatarSlot =
         innerRow.querySelector<HTMLElement>("[data-thread-icon-toggle]") ??
         innerRow.querySelector<HTMLElement>(":scope > span:first-child");
+      const nativeHarnessEl = avatarSlot?.querySelector<HTMLElement>("[data-harness-id]") ?? null;
+      const nativeHarnessImg = nativeHarnessEl?.querySelector<HTMLImageElement>("img") ?? null;
+      const nativeImgBroken = Boolean(
+        nativeHarnessImg && nativeHarnessImg.complete && nativeHarnessImg.naturalWidth === 0,
+      );
+      if (nativeHarnessImg && !this.brokenImgWatched.has(nativeHarnessImg)) {
+        this.brokenImgWatched.add(nativeHarnessImg);
+        nativeHarnessImg.addEventListener(
+          "error",
+          () => {
+            this.sigs.delete(row);
+            if (avatarSlot && avatarSlot.isConnected && !settings.threadIcons[sid]) {
+              const hid = nativeHarnessEl?.getAttribute("data-harness-id") || sess?.harnessId;
+              safeMark(this.dom, avatarSlot, "icon-replaced");
+              this.markedEls.add(avatarSlot);
+              this.mountFallbackHarnessSvg(avatarSlot, hid);
+            }
+          },
+          { once: true },
+        );
+      }
+
+      const sig = JSON.stringify({ iconStyle, deco, runMode, anim, hostStyle, nativeImgBroken, isDark, locale });
+      const hasTrigger = this.triggerMounts.get(row)?.mount.container.isConnected === true;
+      if (this.sigs.get(row) === sig && hasTrigger) continue;
+      this.sigs.set(row, sig);
 
       // Mark the row itself when running or awaiting sub-threads so CSS cancels CodexHost's native right-side spinner.
       if (runMode !== "none") {
@@ -355,6 +385,10 @@ export class IconDecorationManager {
         if (iconStyle) {
           safeMark(this.dom, avatarSlot, "icon-replaced");
           this.mountIcon(avatarSlot, iconStyle, { size: 22, shape: "circle", isDark });
+        } else if (nativeImgBroken) {
+          const hid = nativeHarnessEl?.getAttribute("data-harness-id") || sess?.harnessId;
+          safeMark(this.dom, avatarSlot, "icon-replaced");
+          this.mountFallbackHarnessSvg(avatarSlot, hid);
         } else {
           safeUnmark(this.dom, avatarSlot, "icon-replaced");
           this.disposeMount(this.iconMounts, avatarSlot);
@@ -427,7 +461,7 @@ export class IconDecorationManager {
   }
 
   private captureOrigText(el: HTMLElement): string {
-    if (!el.dataset.remuOrigHost) {
+    if (!el.dataset.remuOrigHost && !el.querySelector(".remu-host-meta-chip")) {
       const txt = el.textContent?.trim() || "";
       if (txt) el.dataset.remuOrigHost = txt;
     }
@@ -497,6 +531,19 @@ export class IconDecorationManager {
     }
     const tile = createIconTileElement(style, opts);
     rec.mount.container.replaceChildren(tile);
+  }
+
+  private mountFallbackHarnessSvg(slot: HTMLElement, harnessId: string | undefined): void {
+    let rec = this.iconMounts.get(slot);
+    if (!rec || !rec.mount.container.isConnected || rec.mount.container.parentElement !== slot) {
+      rec?.mount.dispose();
+      const mount = this.dom.mount(slot, "prepend");
+      if (!mount) return;
+      mount.container.className = "remu-icon-slot-mount";
+      rec = { mount };
+      this.iconMounts.set(slot, rec);
+    }
+    rec.mount.container.replaceChildren(createBundledHarnessSvg(harnessId, 14));
   }
 
   private mountWorkRing(

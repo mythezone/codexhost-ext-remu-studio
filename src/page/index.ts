@@ -5,6 +5,7 @@
  * and iCodexHost-compatible JSON Export / Import.
  */
 import { createIconTileElement } from "../shared/icons.js";
+import { createUiIconSvg } from "../shared/ui-icons.js";
 import {
   HOST_TAG_ICONS,
   createHostIconSvg,
@@ -400,7 +401,11 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
         } else {
           const dot = document.createElement("span");
           dot.className = "rmp-inv-sticker";
-          dot.textContent = deco?.sticker || "💬";
+          if (deco?.sticker) {
+            dot.textContent = deco.sticker;
+          } else {
+            dot.append(createUiIconSvg("chat", 14));
+          }
           row.append(dot);
         }
         const info = document.createElement("div");
