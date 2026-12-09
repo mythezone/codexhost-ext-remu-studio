@@ -22,7 +22,9 @@ export class SidebarHeaderFoldManager {
   private btnEl: HTMLButtonElement | null = null;
   private lastBtnSig = "";
   private readonly markedCollapsed = new Set<HTMLElement>();
+  private readonly markedHiddenPanelToggle = new Set<HTMLElement>();
   private readonly markedChrome = new Map<HTMLElement, string>();
+  private autoExpandingNativePanels = false;
 
   constructor(
     private readonly dom: DomBridge,
@@ -46,8 +48,45 @@ export class SidebarHeaderFoldManager {
       return;
     }
 
-    // Keep `.brand` sized to its icon/wordmark so our fold toggle sits immediately after it,
-    // while keeping any native right-side sidebar toggle button pinned to the far right.
+    // Hide the redundant native expand/collapse button next to "新会话" — the single right-aligned
+    // fold button in `.logoRow` now owns folding/unfolding the entire top-left action block!
+    const nativePanelToggle =
+      newSessionRow.querySelector<HTMLButtonElement>('button[class*="panelToggleBtn"]') ??
+      Array.from(newSessionRow.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")).find(
+        (b) => !b.className.includes("newSession"),
+      ) ??
+      null;
+    if (nativePanelToggle) {
+      safeMark(this.dom, nativePanelToggle, "panel-toggle-hidden");
+      this.markedHiddenPanelToggle.add(nativePanelToggle);
+      // When our top-left block is expanded, ensure CodexHost's native `panelList` (角色/插件/技能鸭)
+      // is also expanded so users don't lose access to it after hiding the redundant native button.
+      if (
+        !collapsed &&
+        nativePanelToggle.getAttribute("aria-expanded") === "false" &&
+        !this.autoExpandingNativePanels
+      ) {
+        this.autoExpandingNativePanels = true;
+        requestAnimationFrame(() => {
+          this.autoExpandingNativePanels = false;
+          if (
+            nativePanelToggle.isConnected &&
+            nativePanelToggle.getAttribute("aria-expanded") === "false"
+          ) {
+            nativePanelToggle.click();
+          }
+        });
+      }
+    }
+    for (const oldBtn of Array.from(this.markedHiddenPanelToggle)) {
+      if (oldBtn !== nativePanelToggle || !oldBtn.isConnected) {
+        safeUnmark(this.dom, oldBtn, "panel-toggle-hidden");
+        this.markedHiddenPanelToggle.delete(oldBtn);
+      }
+    }
+
+    // Right-align our fold button in `.logoRow` (flush right on macOS, or right before the native
+    // right-edge sidebar toggle button on Windows/Web).
     this.ensureChromeMark(logoRow, "logo-row-enhanced");
     this.ensureChromeMark(brand, "brand-compact");
     const nativeToggle = logoRow.querySelector<HTMLElement>(':scope > button[class*="toggle"]');
@@ -55,7 +94,7 @@ export class SidebarHeaderFoldManager {
       this.ensureChromeMark(nativeToggle, "sidebar-toggle-end");
     }
 
-    // Mount compact chevron toggle immediately after `.brand` inside `.logoRow`.
+    // Mount compact chevron toggle right-aligned inside `.logoRow` (before native sidebar toggle if any).
     if (
       !this.mount ||
       !this.mount.container.isConnected ||
@@ -86,9 +125,13 @@ export class SidebarHeaderFoldManager {
       this.lastBtnSig = "";
     }
 
-    // Keep fold slot positioned immediately after `.brand` (CodexHost icon + wordmark).
-    if (brand.nextSibling !== this.mount.container) {
-      logoRow.insertBefore(this.mount.container, brand.nextSibling);
+    // Place right before the right-edge native toggle (or at the right end of `.logoRow` on macOS).
+    if (nativeToggle && nativeToggle.parentElement === logoRow) {
+      if (this.mount.container.nextSibling !== nativeToggle) {
+        logoRow.insertBefore(this.mount.container, nativeToggle);
+      }
+    } else if (logoRow.lastElementChild !== this.mount.container) {
+      logoRow.append(this.mount.container);
     }
 
     const sig = `${collapsed ? 1 : 0}|${locale}`;
@@ -136,6 +179,10 @@ export class SidebarHeaderFoldManager {
       safeUnmark(this.dom, el, "new-session-collapsed");
     }
     this.markedCollapsed.clear();
+    for (const el of this.markedHiddenPanelToggle) {
+      safeUnmark(this.dom, el, "panel-toggle-hidden");
+    }
+    this.markedHiddenPanelToggle.clear();
     for (const [el, markName] of this.markedChrome) {
       safeUnmark(this.dom, el, markName);
     }

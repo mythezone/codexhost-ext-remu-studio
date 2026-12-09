@@ -55,6 +55,8 @@ export interface RemuStudioSettings {
   hostTagStyles: Record<string, HostTagStyle>;
   /** Host tab keys hidden from the sidebar HostScopeTabBar (`local` or remote host display name). */
   hiddenHosts: string[];
+  /** Safari-style pinned top-row Project Tab keys (compact icon + merged status/count badge). */
+  pinnedProjects: string[];
   /** Custom project task-pack folders ("任务包") grouping conversations inside each project. */
   taskPacks: TaskPack[];
 }
@@ -81,6 +83,7 @@ export const DEFAULT_SETTINGS: RemuStudioSettings = {
   threadDecorations: {},
   hostTagStyles: {},
   hiddenHosts: [],
+  pinnedProjects: [],
   taskPacks: [],
 };
 
@@ -183,20 +186,30 @@ function sanitizeHostTagStyles(raw: unknown): Record<string, HostTagStyle> {
   return out;
 }
 
-function sanitizeHiddenHosts(raw: unknown): string[] {
+function sanitizeStringList(raw: unknown, maxLen: number, rejectReserved?: ReadonlySet<string>): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   const seen = new Set<string>();
   for (const item of raw) {
     if (typeof item !== "string") continue;
     const key = item.trim();
-    if (!key || key.length > 256 || key === "all" || key === "全部") continue;
+    if (!key || key.length > 256 || rejectReserved?.has(key)) continue;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(key);
-    if (out.length >= 128) break;
+    if (out.length >= maxLen) break;
   }
   return out;
+}
+
+const RESERVED_HOST_KEYS = new Set(["all", "全部"]);
+
+function sanitizeHiddenHosts(raw: unknown): string[] {
+  return sanitizeStringList(raw, 128, RESERVED_HOST_KEYS);
+}
+
+function sanitizePinnedProjects(raw: unknown): string[] {
+  return sanitizeStringList(raw, 64);
 }
 
 export function normalizeSettings(raw: unknown): RemuStudioSettings {
@@ -271,6 +284,7 @@ export function normalizeSettings(raw: unknown): RemuStudioSettings {
     threadDecorations: sanitizeDecorationRecord(raw.threadDecorations),
     hostTagStyles: sanitizeHostTagStyles(rawHosts),
     hiddenHosts: sanitizeHiddenHosts(raw.hiddenHosts),
+    pinnedProjects: sanitizePinnedProjects(raw.pinnedProjects),
     taskPacks: sanitizeTaskPacks(raw.taskPacks),
   };
 }

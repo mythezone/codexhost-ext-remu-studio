@@ -51,6 +51,7 @@ import { SubthreadFoldManager } from "./subthreads.js";
 import { PANE_QUERY_PARAM, WorkspaceTabsController } from "./workspace-tabs.js";
 import { DocumentPreviewEnhancer } from "./document-enhancer.js";
 import { QuotaOrbDockManager } from "./quota-orb-dock.js";
+import { ContextLengthPillManager } from "./context-length-pill.js";
 
 interface CodexHostWebApi {
   readonly id: string;
@@ -131,7 +132,9 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
     getActiveCwd: () => api.session.getActive()?.cwd ?? undefined,
     isActiveSessionRemote: () => Boolean(api.session.getActive()?.isRemote),
   });
-  const quotaOrbDock = new QuotaOrbDockManager(api.dom);
+  // Secondary split panes NEVER show the global multi-harness Quota Orb (only the primary top-left
+  // pane shows it); secondary panes show per-conversation stats (model quota, tok/s, and context length).
+  const contextLenPill = new ContextLengthPillManager(api.dom);
   let docTimer: number | null = null;
   const syncDocPreview = (): void => {
     docTimer = null;
@@ -144,8 +147,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
       locale: curLocale,
     });
     docEnhancer.sync(document);
-    quotaOrbDock.setConfig(settings.dockQuotaOrbInFooter, curLocale);
-    quotaOrbDock.sync(document);
+    contextLenPill.sync(document, api.session.getActive(), curLocale);
   };
   const scheduleDocSync = (): void => {
     if (abort.signal.aborted || docTimer !== null) return;
@@ -173,7 +175,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
       const target = m.target as Element;
       if (
         target instanceof HTMLElement &&
-        target.closest(".remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-quota-dock-mount")
+        target.closest(".remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-quota-dock-mount, .remu-context-len-mount")
       ) {
         continue;
       }
@@ -239,6 +241,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
 
   const stopSession = api.session.onChange((sess) => {
     post({ type: "remu:pane-session", session: sess });
+    scheduleDocSync();
   });
 
   post({ type: "remu:pane-ready" });
@@ -249,7 +252,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
     abort.abort();
     if (docTimer !== null) window.clearTimeout(docTimer);
     paneDocObserver.disconnect();
-    quotaOrbDock.dispose();
+    contextLenPill.dispose();
     docEnhancer.dispose();
     stopStorage();
     stopSession();
@@ -741,6 +744,7 @@ export function activate(api: CodexHostWebApi): () => void {
     isActiveSessionRemote: () => Boolean(api.session.getActive()?.isRemote),
   });
   const quotaOrbDock = new QuotaOrbDockManager(api.dom);
+  const contextLenPill = new ContextLengthPillManager(api.dom);
 
   workspaceTabs = new WorkspaceTabsController(api.dom, {
     resolveProjectIcon: (projectKey) => decorations.resolveProjectIcon(projectKey, settings, index),
@@ -767,6 +771,14 @@ export function activate(api: CodexHostWebApi): () => void {
     },
     onCustomizeProject: openProjectPicker,
     onCustomizeThread: openThreadPicker,
+    onTogglePinProject: (projectKey) => {
+      persistSettings((cur) => {
+        const pinnedProjects = cur.pinnedProjects.includes(projectKey)
+          ? cur.pinnedProjects.filter((k) => k !== projectKey)
+          : [...cur.pinnedProjects, projectKey];
+        return { ...cur, pinnedProjects };
+      });
+    },
     onChangeTheme: (theme: ThemeId) => {
       persistSettings((cur) => ({ ...cur, theme }));
     },
@@ -905,6 +917,7 @@ export function activate(api: CodexHostWebApi): () => void {
 
     quotaOrbDock.setConfig(settings.dockQuotaOrbInFooter, locale);
     quotaOrbDock.sync(document);
+    contextLenPill.sync(document, activeSession, locale);
   };
 
   const scheduleRefresh = (): void => {
@@ -948,7 +961,7 @@ export function activate(api: CodexHostWebApi): () => void {
 
   // Watch DOM changes in sidebar, theme attributes, live status dots, and panel transitions.
   const OWN_CONTAINERS =
-    ".remu-single-chrome, .remu-iframe-layer, .remu-split-shell, .remu-overlay-root, .remu-modal-host, .remu-float-layer, .remu-subcount-mount, .remu-work-ring-mount, .remu-icon-slot-mount, .remu-sticker-mount, .remu-customize-trigger-mount, .remu-host-tab-icon, .remu-host-tab-alias, .remu-host-meta-chip, .remu-host-visibility-section, .remu-panel-back-bar, .remu-new-session-fold-slot, .remu-server-scroll-slot, .remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-pack-list, .remu-native-menu-ext, .remu-new-in-pack-pill, .remu-quota-dock-mount";
+    ".remu-single-chrome, .remu-iframe-layer, .remu-split-shell, .remu-overlay-root, .remu-modal-host, .remu-float-layer, .remu-subcount-mount, .remu-work-ring-mount, .remu-icon-slot-mount, .remu-sticker-mount, .remu-customize-trigger-mount, .remu-host-tab-icon, .remu-host-tab-alias, .remu-host-meta-chip, .remu-host-visibility-section, .remu-panel-back-bar, .remu-new-session-fold-slot, .remu-server-scroll-slot, .remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-pack-list, .remu-native-menu-ext, .remu-new-in-pack-pill, .remu-quota-dock-mount, .remu-context-len-mount";
 
   const domObserver = new MutationObserver((records) => {
     for (const m of records) {
@@ -1013,6 +1026,7 @@ export function activate(api: CodexHostWebApi): () => void {
     clearPendingNewPack();
     activeModalClose?.();
     quotaOrbDock.dispose();
+    contextLenPill.dispose();
     docEnhancer.dispose();
     taskPacks.dispose();
     floatingWindows.dispose();

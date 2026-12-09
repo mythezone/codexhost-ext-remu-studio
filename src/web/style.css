@@ -817,6 +817,30 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone-drawer] {
 
 html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] {
   --dsh-phone-header-height: 44px !important;
+  --dsh-chat-user-width: min(calc(100% - 16px), 920px) !important;
+  --dsh-chat-content-width: min(calc(100% - 16px), 920px) !important;
+  --dsh-composer-card-max-width: min(calc(100% - 12px), 952px) !important;
+  --dsh-composer-side-clearance: 8px !important;
+  --dsh-composer-dock-inset: 6px !important;
+}
+
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [class*="body"] {
+  --dsh-chat-user-width: min(calc(100% - 16px), 920px) !important;
+  --dsh-chat-content-width: min(calc(100% - 16px), 920px) !important;
+  --dsh-composer-card-max-width: min(calc(100% - 12px), 952px) !important;
+  --dsh-composer-side-clearance: 8px !important;
+  --dsh-composer-dock-inset: 6px !important;
+}
+
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [class*="widthHandle"] {
+  display: none !important;
+}
+
+/* Global multi-harness Quota Orb belongs ONLY in the primary (top-left) pane; secondary panes
+   display only per-conversation stats (model quota, tok/s, and context length). */
+html[data-cx-ext-remu-studio-pane-mode] [data-quota-orb="dock"],
+html[data-cx-ext-remu-studio-pane-mode] [class*="viewportAnchor"]:has([data-quota-orb="dock"]) {
+  display: none !important;
 }
 
 html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
@@ -1927,9 +1951,9 @@ html[data-cx-ext-remu-studio-compact] [data-cx-region="sidebar"] [data-row-key] 
 }
 
 /* Ensure conversation column flexes cleanly beneath single-pane two-level tabs */
-.remu-single-chrome + * [data-cx-region="conversation"],
-.remu-single-chrome ~ [data-cx-region="conversation"],
-.remu-single-chrome ~ [data-split-workspace] {
+:not([data-cx-ext-remu-studio-split-active]) > .remu-single-chrome + * [data-cx-region="conversation"],
+:not([data-cx-ext-remu-studio-split-active]) > .remu-single-chrome ~ [data-cx-region="conversation"],
+:not([data-cx-ext-remu-studio-split-active]) > .remu-single-chrome ~ [data-split-workspace] {
   flex: 1 1 0%;
   min-height: 0;
   height: auto !important;
@@ -2132,8 +2156,8 @@ html[data-windows-titlebar] .remu-proj-row {
 .remu-proj-tab,
 .remu-thread-tab {
   position: relative;
-  flex: 0 1 auto;
-  min-width: 64px;
+  flex: 0 0 auto;
+  min-width: 108px;
   max-width: 212px;
   display: inline-flex;
   align-items: center;
@@ -2155,10 +2179,35 @@ html[data-windows-titlebar] .remu-proj-row {
   height: 26px;
   margin-bottom: 4px;
   font-weight: 600;
+  max-width: 196px;
+}
+
+/* Safari-style compact Pinned Project Tab: icon + merged status/count pill only */
+.remu-proj-tab.is-pinned {
+  min-width: auto;
+  max-width: none;
+  padding: 0 7px;
+  gap: 4px;
+}
+
+.remu-proj-tab.is-pinned.is-active {
+  padding: 0 8px;
+}
+
+.remu-pinned-divider {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px 4px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--remu-border) 95%, transparent);
 }
 
 .remu-thread-tab {
   height: 25px;
+  min-width: 112px;
+  max-width: 224px;
   margin-bottom: 4px;
   font-size: 11.5px;
   font-weight: 500;
@@ -2269,8 +2318,8 @@ html[data-windows-titlebar] .remu-proj-row {
 
 .remu-sub-tab {
   position: relative;
-  flex: 0 1 auto;
-  min-width: 58px;
+  flex: 0 0 auto;
+  min-width: 96px;
   max-width: 196px;
   height: 23px;
   display: inline-flex;
@@ -2367,10 +2416,18 @@ html[data-windows-titlebar] .remu-proj-row {
 
 .remu-tab-label {
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 34px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.remu-thread-tab .remu-tab-label {
+  min-width: 40px;
+}
+
+.remu-sub-tab .remu-tab-label {
+  min-width: 32px;
 }
 
 .remu-proj-fallback-icon {
@@ -2418,14 +2475,93 @@ html[data-windows-titlebar] .remu-proj-row {
   border: none;
 }
 
+/* Merged Status + Sub-Tab Count pill (replaces redundant status dot beside count badge) */
 .remu-proj-count {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  box-sizing: border-box;
   font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
-  padding: 0 4px;
+  padding: 0 4.5px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--remu-ink) 8%, transparent);
   color: var(--remu-ink-3);
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.remu-proj-count.is-running {
+  background: color-mix(in srgb, var(--remu-running) 20%, transparent);
+  color: var(--remu-running);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--remu-running) 44%, transparent);
+  animation: remuCountPulseRunning 1.5s ease-in-out infinite;
+}
+
+.remu-proj-count.is-awaiting-subs {
+  background: linear-gradient(
+    135deg,
+    rgba(245, 158, 11, 0.24) 0%,
+    rgba(139, 92, 246, 0.24) 100%
+  );
+  color: #b45309;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.45);
+  animation: remuCountPulseRelay 1.85s ease-in-out infinite;
+}
+
+body[data-ds-dark-theme] .remu-proj-count.is-awaiting-subs {
+  color: #fbbf24;
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.45);
+}
+
+.remu-proj-count.is-waiting {
+  background: color-mix(in srgb, var(--remu-waiting) 22%, transparent);
+  color: var(--remu-waiting);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--remu-waiting) 52%, transparent);
+}
+
+.remu-proj-count.is-done {
+  background: rgba(16, 185, 129, 0.18);
+  color: #059669;
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.45);
+}
+
+body[data-ds-dark-theme] .remu-proj-count.is-done {
+  background: rgba(52, 211, 153, 0.2);
+  color: #34d399;
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.48);
+}
+
+.is-unread .remu-proj-count.is-done {
+  animation: remuUnreadBreatheRect 2.2s ease-in-out infinite;
+}
+
+body[data-ds-dark-theme] .is-unread .remu-proj-count.is-done {
+  animation-name: remuUnreadBreatheRectDark;
+}
+
+@keyframes remuCountPulseRunning {
+  0%, 100% {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--remu-running) 52%, transparent);
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--remu-running) 18%, transparent);
+    opacity: 0.78;
+  }
+}
+
+@keyframes remuCountPulseRelay {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 2.5px rgba(139, 92, 246, 0.36);
+  }
 }
 
 /* Circular conversation harness logos matching circular thread icon grammar */
@@ -2665,14 +2801,82 @@ html[data-windows-titlebar] .remu-proj-row {
 /* ── 7. VS Code-Style Recursive Split Shell & Primary Native Slot Projection ── */
 
 [data-cx-ext-remu-studio-split-active] [data-split-workspace],
-[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] {
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"]:not([data-split-workspace] [data-cx-region="conversation"]) {
   position: absolute !important;
   left: var(--remu-native-left, 0px) !important;
   top: var(--remu-native-top, 66px) !important;
   width: var(--remu-native-width, 50%) !important;
   height: var(--remu-native-height, calc(100% - 66px)) !important;
+  min-width: 0 !important;
+  max-width: var(--remu-native-width, 50%) !important;
+  box-sizing: border-box !important;
   z-index: 2;
   overflow: hidden;
+}
+
+/* Override CodexHost desktop's 680px chat-width floor (`--dsh-chat-user-width` / `--dsh-chat-content-width`)
+   inside our primary split pane so the left pane's composer card, toolbar & footer fit 100% cleanly! */
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"],
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [class*="body"] {
+  --dsh-chat-user-width: min(calc(100% - 16px), 920px) !important;
+  --dsh-chat-content-width: min(calc(100% - 16px), 920px) !important;
+  --dsh-composer-card-max-width: min(calc(100% - 12px), 952px) !important;
+  --dsh-composer-side-clearance: 8px !important;
+  --dsh-composer-dock-inset: 6px !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [class*="widthHandle"] {
+  display: none !important;
+}
+
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [class*="scrollBody"],
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [class*="composerSeat"],
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [class*="composerSeat"] > *,
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [class*="composerStack"],
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [class*="composerStack"] > *,
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [class*="composerHero"],
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [class*="cardStack"],
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [data-composer-card],
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [data-composer-toolbar],
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [data-cx-region="composer-dock"],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [class*="scrollBody"],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [class*="composerSeat"],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [class*="composerSeat"] > *,
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [class*="composerStack"],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [class*="composerStack"] > *,
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [class*="composerHero"],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [class*="cardStack"],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [data-composer-card],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [data-composer-toolbar],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [data-cx-region="composer-dock"] {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [class*="composerSeat"],
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [class*="composerStack"],
+[data-cx-ext-remu-studio-split-active] [data-cx-region="conversation"] [class*="composerStack"] > *,
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [class*="composerSeat"],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [class*="composerStack"],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="conversation"] [class*="composerStack"] > * {
+  width: 100% !important;
+}
+
+[data-cx-ext-remu-studio-split-active] [data-cx-region="composer-dock"],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="composer-dock"] {
+  width: 100% !important;
+  column-gap: 6px !important;
+  row-gap: 4px !important;
+}
+
+[data-cx-ext-remu-studio-split-active] [data-cx-region="composer-dock"] [data-composer-stat],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="composer-dock"] [data-composer-stat] {
+  max-width: min(260px, 100%) !important;
+  min-width: 0 !important;
 }
 
 [data-cx-ext-remu-studio-dragging-split] iframe.remu-pane-iframe {
@@ -5057,7 +5261,9 @@ embedpdf-viewer.remu-embedpdf-element {
 .remu-quota-dock-mount {
   display: inline-flex;
   align-items: center;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .remu-quota-dock-mount[hidden] {
@@ -5070,8 +5276,12 @@ embedpdf-viewer.remu-embedpdf-element {
   --remu-quota-critical: #d93e36;
   display: inline-flex;
   align-items: center;
-  height: 22px;
-  padding: 0 5px;
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 2px;
+  min-height: 22px;
+  max-width: 100%;
+  padding: 1px 5px;
   margin: 0;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--remu-border) 90%, transparent);
@@ -5213,6 +5423,105 @@ body[data-ds-dark-theme] .remu-quota-dock-pill {
   transform-origin: bottom center;
 }
 
+/* Inline Context Length ("上下文长度") Pill in Conversation Footer (all panes) */
+[data-cx-ext-remu-studio-native-ctx-replaced] {
+  display: none !important;
+}
+
+.remu-context-len-mount {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.remu-context-len-mount[hidden] {
+  display: none !important;
+}
+
+.remu-context-len-pill {
+  --remu-ctx-tone: #229a5b;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px 0 5px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--remu-border) 88%, transparent);
+  background: color-mix(in srgb, var(--remu-surface) 82%, transparent);
+  color: var(--remu-ink-2);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 560;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+body[data-ds-dark-theme] .remu-context-len-pill {
+  --remu-ctx-tone: #34c77b;
+  background: color-mix(in srgb, var(--remu-surface) 88%, transparent);
+}
+
+.remu-context-len-pill.is-warn {
+  --remu-ctx-tone: #c9820b;
+  border-color: color-mix(in srgb, #c9820b 40%, var(--remu-border));
+}
+
+body[data-ds-dark-theme] .remu-context-len-pill.is-warn {
+  --remu-ctx-tone: #f5b731;
+}
+
+.remu-context-len-pill.is-critical {
+  --remu-ctx-tone: #d93e36;
+  border-color: color-mix(in srgb, #d93e36 48%, var(--remu-border));
+  color: var(--remu-ctx-tone);
+}
+
+body[data-ds-dark-theme] .remu-context-len-pill.is-critical {
+  --remu-ctx-tone: #ff5e57;
+}
+
+.remu-context-len-pill:hover {
+  background: color-mix(in srgb, var(--remu-surface) 96%, var(--remu-accent) 4%);
+  border-color: color-mix(in srgb, var(--remu-accent) 44%, var(--remu-border));
+  color: var(--remu-ink);
+}
+
+.remu-context-len-ring {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+}
+
+.remu-context-len-ring svg {
+  display: block;
+  fill: none;
+}
+
+.remu-context-len-track {
+  stroke: color-mix(in srgb, var(--remu-ink) 14%, transparent);
+  stroke-width: 1.8px;
+}
+
+.remu-context-len-fill {
+  stroke: var(--remu-ctx-tone);
+  stroke-width: 1.9px;
+  stroke-linecap: round;
+  transition: stroke-dasharray 240ms ease;
+}
+
+.remu-context-len-text {
+  line-height: 1;
+}
+
 /* ── 12. Universal Panel Back Bar (all non-conversation panels: plugins, roles, extensions) ── */
 .remu-panel-back-bar {
   flex: none;
@@ -5302,7 +5611,7 @@ body[data-ds-dark-theme] .remu-quota-dock-pill {
   color: var(--remu-ink-2);
 }
 
-/* ── 13. Collapsible Top-Left New Session Bar (toggle immediately after CodexHost icon/logo) ── */
+/* ── 13. Collapsible Top-Left New Session Bar (right-aligned fold toggle in `.logoRow`) ── */
 [data-cx-ext-remu-studio-logo-row-enhanced] {
   justify-content: flex-start !important;
   gap: 4px !important;
@@ -5314,7 +5623,11 @@ body[data-ds-dark-theme] .remu-quota-dock-pill {
 }
 
 [data-cx-ext-remu-studio-sidebar-toggle-end] {
-  margin-left: auto !important;
+  margin-left: 0 !important;
+}
+
+[data-cx-ext-remu-studio-panel-toggle-hidden] {
+  display: none !important;
 }
 
 .remu-new-session-fold-slot {
@@ -5322,7 +5635,7 @@ body[data-ds-dark-theme] .remu-quota-dock-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-left: 2px;
+  margin-left: auto !important;
   -webkit-app-region: no-drag;
 }
 
@@ -5535,6 +5848,9 @@ body[data-ds-dark-theme] .remu-subcount-pill.is-unread {
   .remu-status-dot.is-running,
   .remu-status-dot.is-awaiting-subs,
   .remu-status-dot.is-done,
+  .remu-proj-count.is-running,
+  .remu-proj-count.is-awaiting-subs,
+  .remu-proj-count.is-done,
   .remu-subcount-dot.is-running,
   .remu-thread-tab.is-flash {
     animation: none !important;

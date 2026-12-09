@@ -27,6 +27,7 @@ const uiIconsMod = await importTs("src/shared/ui-icons.ts");
 const settingsMod = await importTs("src/shared/settings.ts");
 const sidebarMod = await importTs("src/web/sidebar-index.ts");
 const subthreadsMod = await importTs("src/web/subthreads.ts");
+const contextPillMod = await importTs("src/web/context-length-pill.ts");
 
 test.after(async () => {
   await rm(tempDir, { recursive: true, force: true });
@@ -255,6 +256,7 @@ test("remote workspace/session decoders, linked row keys, and Windows paths clas
     "check",
     "none",
     "handoff",
+    "pin",
     "layoutSingle",
     "layoutCols2",
     "layoutRows2",
@@ -424,4 +426,50 @@ test("deduplication across real projects and unclassified/remote-fallback ('未�
   // Active focus followed t-dup into realRemoteKey!
   assert.equal(cleanedLeaf.activeProjectKey, realRemoteKey);
   assert.equal(splitMod.getActiveThreadOfLeaf(cleanedLeaf), "t-dup");
+});
+
+test("pinnedProjects setting sanitizes duplicates and round-trips cleanly", () => {
+  const clean = settingsMod.normalizeSettings({
+    pinnedProjects: ["  proj-a ", "proj-b", "", "proj-a", 123, null, "remote-workspace:xyz"],
+  });
+  assert.deepEqual(clean.pinnedProjects, ["proj-a", "proj-b", "remote-workspace:xyz"]);
+
+  const roundTrip = settingsMod.normalizeSettings(settingsMod.serializeSettings(clean));
+  assert.deepEqual(roundTrip.pinnedProjects, ["proj-a", "proj-b", "remote-workspace:xyz"]);
+
+  const defaults = settingsMod.normalizeSettings({});
+  assert.deepEqual(defaults.pinnedProjects, []);
+});
+
+test("context length formatter renders compact token counts, window capacities, and percentages", () => {
+  assert.equal(contextPillMod.formatCompactTokens(420), "420");
+  assert.equal(contextPillMod.formatCompactTokens(84_200), "84.2K");
+  assert.equal(contextPillMod.formatCompactTokens(200_000), "200K");
+  assert.equal(contextPillMod.formatCompactTokens(1_048_576), "1M");
+
+  assert.deepEqual(
+    contextPillMod.formatContextSummary(
+      { usedTokens: 84_000, windowTokens: 200_000, percent: 42 },
+      "zh-CN",
+    ),
+    {
+      shortText: "84K/200K · 42%",
+      detailText: "84K / 200K (42%)",
+      percent: 42,
+    },
+  );
+  assert.deepEqual(
+    contextPillMod.formatContextSummary({ windowTokens: 128_000, percent: 65.4 }, "en"),
+    {
+      shortText: "65.4% · 128K",
+      detailText: "65.4% / 128K",
+      percent: 65.4,
+    },
+  );
+  assert.deepEqual(contextPillMod.formatContextSummary({ percent: 18 }, "zh-CN"), {
+    shortText: "上下文 18%",
+    detailText: "18%",
+    percent: 18,
+  });
+  assert.equal(contextPillMod.formatContextSummary({}, "zh-CN"), null);
 });

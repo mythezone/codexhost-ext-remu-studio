@@ -24,6 +24,7 @@ export type UiIconId =
   | "chat"
   | "inbox"
   | "globe"
+  | "pin"
   | "layoutSingle"
   | "layoutCols2"
   | "layoutRows2"
@@ -70,6 +71,8 @@ const UI_ICON_PATHS: Readonly<Record<UiIconId, string>> = {
     '<path d="M3 13l2.4-7.2A1.5 1.5 0 0 1 6.8 4.8h10.4a1.5 1.5 0 0 1 1.4 1L21 13v5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18v-5Z"/><path d="M3 13h5.5l1.3 2.5h4.4L15.5 13H21"/>',
   globe:
     '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
+  pin:
+    '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
   layoutSingle:
     '<rect x="3" y="4" width="18" height="16" rx="2.5"/>',
   layoutCols2:

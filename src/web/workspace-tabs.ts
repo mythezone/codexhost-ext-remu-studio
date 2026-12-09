@@ -59,7 +59,7 @@ import {
 } from "./split-model.js";
 
 const WORKSPACE_STORAGE_KEY = "remu-studio:workspace-split:v1";
-const HIDDEN_SUBTABS_STORAGE_KEY = "remu-studio:hidden-subtabs:v1";
+const OPENED_SUBTABS_STORAGE_KEY = "remu-studio:opened-subtabs:v1";
 export const PANE_QUERY_PARAM = "cxRemuPane";
 
 interface ContextMenuListItem {
@@ -102,6 +102,7 @@ export interface WorkspaceTabsCallbacks {
   onRenameThread(sessionId: string): void;
   onCustomizeProject(projectKey: string): void;
   onCustomizeThread(sessionId: string): void;
+  onTogglePinProject(projectKey: string): void;
   onChangeTheme(theme: ThemeId): void;
 }
 
@@ -145,14 +146,17 @@ export class WorkspaceTabsController {
   private lastRenderSig = "";
   private forceRender = false;
   private enabled = true;
-  private readonly hiddenSubTabs = new Map<string, Set<string>>();
+  private readonly openedSubTabs = new Map<string, Set<string>>();
+  private recentlyClosedSubTab: { id: string; until: number } | null = null;
+  private readonly stripScrollPositions = new Map<string, number>();
+  private readonly lastActiveStripItem = new Map<string, string>();
 
   constructor(
     private readonly dom: DomBridge,
     private readonly callbacks: WorkspaceTabsCallbacks,
   ) {
     this.state = this.loadState();
-    this.loadHiddenSubTabs();
+    this.loadOpenedSubTabs();
 
     // Listen for messages from secondary pane iframes (same-origin verified).
     window.addEventListener(
@@ -208,6 +212,7 @@ export class WorkspaceTabsController {
             const projKey = this.resolveProjectKeyForSession(sess.id, sess.workspaceId);
             const leaf = findLeaf(this.state.root, paneId);
             if (getActiveThreadOfLeaf(leaf) !== sess.id) {
+              this.recordOpenedSubTab(sess.id);
               this.state = openThreadInPane(this.state, paneId, { projectKey: projKey, threadId: sess.id });
               this.saveState();
               this.forceRender = true;
@@ -250,6 +255,7 @@ export class WorkspaceTabsController {
     window.addEventListener("pointermove", this.onGlobalPointerMove, { signal: this.abort.signal });
     window.addEventListener("pointerup", this.onGlobalPointerUp, { signal: this.abort.signal });
     window.addEventListener("pointercancel", () => this.finishTabDrag(false), { signal: this.abort.signal });
+    window.addEventListener("resize", () => this.syncPaneRects(), { signal: this.abort.signal });
   }
 
   private loadState(): WorkspaceSplitState {
@@ -270,16 +276,16 @@ export class WorkspaceTabsController {
     }
   }
 
-  private loadHiddenSubTabs(): void {
+  private loadOpenedSubTabs(): void {
     try {
-      const raw = window.localStorage.getItem(HIDDEN_SUBTABS_STORAGE_KEY);
+      const raw = window.localStorage.getItem(OPENED_SUBTABS_STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       if (!parsed || typeof parsed !== "object") return;
       for (const [rootId, arr] of Object.entries(parsed)) {
         if (Array.isArray(arr)) {
           const ids = arr.filter((x): x is string => typeof x === "string" && x.length > 0);
-          if (ids.length > 0) this.hiddenSubTabs.set(rootId, new Set(ids));
+          if (ids.length > 0) this.openedSubTabs.set(rootId, new Set(ids));
         }
       }
     } catch {
@@ -287,23 +293,38 @@ export class WorkspaceTabsController {
     }
   }
 
-  private saveHiddenSubTabs(): void {
+  private saveOpenedSubTabs(): void {
     try {
-      const entries = [...this.hiddenSubTabs.entries()]
+      const entries = [...this.openedSubTabs.entries()]
         .filter(([, set]) => set.size > 0)
         .slice(-80)
         .map(([k, set]) => [k, [...set]] as const);
-      window.localStorage.setItem(HIDDEN_SUBTABS_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+      window.localStorage.setItem(OPENED_SUBTABS_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
     } catch {
       // Ignore quota errors.
     }
   }
 
-  private unhideSubTab(rootId: string, subId: string): void {
-    const set = this.hiddenSubTabs.get(rootId);
-    if (set && set.delete(subId)) {
-      if (set.size === 0) this.hiddenSubTabs.delete(rootId);
-      this.saveHiddenSubTabs();
+  /** Opt-in sub-tab tracking: only sub-threads the user manually clicked/opened enter Row 3. */
+  private recordOpenedSubTab(threadId: string, explicitRootId?: string): void {
+    if (!threadId || !this.index) return;
+    if (
+      this.recentlyClosedSubTab &&
+      this.recentlyClosedSubTab.id === threadId &&
+      Date.now() < this.recentlyClosedSubTab.until
+    ) {
+      return;
+    }
+    const rootId = explicitRootId ?? buildThreadRelations(this.index.tree).rootOf(threadId);
+    if (!rootId || rootId === threadId) return;
+    let set = this.openedSubTabs.get(rootId);
+    if (!set) {
+      set = new Set<string>();
+      this.openedSubTabs.set(rootId, set);
+    }
+    if (!set.has(threadId)) {
+      set.add(threadId);
+      this.saveOpenedSubTabs();
     }
   }
 
@@ -314,13 +335,17 @@ export class WorkspaceTabsController {
     subId: string,
     wasActive: boolean,
   ): void {
-    let set = this.hiddenSubTabs.get(rootId);
-    if (!set) {
-      set = new Set<string>();
-      this.hiddenSubTabs.set(rootId, set);
+    this.recentlyClosedSubTab = { id: subId, until: Date.now() + 800 };
+    const set = this.openedSubTabs.get(rootId);
+    if (set && set.delete(subId)) {
+      if (set.size === 0) this.openedSubTabs.delete(rootId);
+      this.saveOpenedSubTabs();
     }
-    set.add(subId);
-    this.saveHiddenSubTabs();
+    // Keep the parent root open in this pane, and remove the closed sub-thread from pane tabs
+    // so sidebar clicks won't mistakenly jump back to a closed sub-tab.
+    this.state = openThreadInPane(this.state, paneId, { projectKey, threadId: rootId });
+    this.state = closeThreadInPane(this.state, paneId, projectKey, subId);
+    this.saveState();
     this.forceRender = true;
     if (wasActive) {
       this.navigatePaneToThread(paneId, projectKey, rootId);
@@ -566,7 +591,14 @@ export class WorkspaceTabsController {
       const projKey = this.resolveProjectKeyForSession(activeSession.id, activeSession.workspaceId);
       const leaf = findLeaf(this.state.root, targetPaneId);
       const currentActive = getActiveThreadOfLeaf(leaf);
-      if (activeSession.id !== this.lastNativeSyncedId || currentActive !== activeSession.id) {
+      const isClosedEcho =
+        this.recentlyClosedSubTab !== null &&
+        this.recentlyClosedSubTab.id === activeSession.id &&
+        Date.now() < this.recentlyClosedSubTab.until;
+      if (!isClosedEcho && (activeSession.id !== this.lastNativeSyncedId || currentActive !== activeSession.id)) {
+        if (activeSession.id !== this.lastNativeSyncedId) {
+          this.recordOpenedSubTab(activeSession.id);
+        }
         this.lastNativeSyncedId = activeSession.id;
         this.state = openThreadInPane(this.state, targetPaneId, {
           projectKey: projKey,
@@ -613,7 +645,7 @@ export class WorkspaceTabsController {
           })
           .join("|");
         const activeRoot = activeTid ? buildThreadRelations(this.index.tree).rootOf(activeTid) : "";
-        const hiddenKey = activeRoot ? [...(this.hiddenSubTabs.get(activeRoot) ?? [])].sort().join(",") : "";
+        const openedKey = activeRoot ? [...(this.openedSubTabs.get(activeRoot) ?? [])].sort().join(",") : "";
         const squad = this.settings.enableSquadBar
           ? buildSquadMembers(activeTid, this.index)
               .map((m) => {
@@ -623,12 +655,13 @@ export class WorkspaceTabsController {
               })
               .join(",")
           : "";
-        return `${l.id}:${l.activeProjectKey ?? ""}:${projMeta}#${squad}~${hiddenKey}`;
+        return `${l.id}:${l.activeProjectKey ?? ""}:${projMeta}#${squad}~${openedKey}`;
       })
       .join("||");
 
     const isPhone = Boolean(this.appFrame?.hasAttribute("data-phone"));
-    const sig = `${multiPane}|${isPhone}|${this.state.focusedPaneId}|${this.state.maximizedPaneId ?? ""}|${this.settings.theme}|${this.settings.enableUnreadGlow ? 1 : 0}|${this.isDark}|${this.locale}|${tabMetaFingerprint}`;
+    const pinnedSig = this.settings.pinnedProjects.join(",");
+    const sig = `${multiPane}|${isPhone}|${this.state.focusedPaneId}|${this.state.maximizedPaneId ?? ""}|${this.settings.theme}|${this.settings.enableUnreadGlow ? 1 : 0}|${pinnedSig}|${this.isDark}|${this.locale}|${tabMetaFingerprint}`;
     if (!this.forceRender && sig === this.lastRenderSig) {
       if (this.splitMount && !this.splitMount.container.hidden) this.syncPaneRects();
       return;
@@ -1021,9 +1054,30 @@ export class WorkspaceTabsController {
     const projList = document.createElement("div");
     projList.className = "remu-tab-strip remu-proj-strip";
     projList.setAttribute("role", "tablist");
-    this.enableWheelScroll(projList);
+    this.enableWheelScroll(projList, `${leaf.id}:proj`);
 
-    for (const pTab of leaf.projects) {
+    // Safari-style pinned project tabs stay grouped at the left edge before a subtle divider.
+    const pinnedOrder = this.settings.pinnedProjects;
+    const pinnedSet = new Set(pinnedOrder);
+    const pinnedTabs = leaf.projects
+      .filter((p) => pinnedSet.has(p.projectKey))
+      .sort((a, b) => pinnedOrder.indexOf(a.projectKey) - pinnedOrder.indexOf(b.projectKey));
+    const unpinnedTabs = leaf.projects.filter((p) => !pinnedSet.has(p.projectKey));
+    const orderedProjectTabs: Array<{ tab: (typeof leaf.projects)[number]; isPinned: boolean }> = [
+      ...pinnedTabs.map((tab) => ({ tab, isPinned: true })),
+      ...unpinnedTabs.map((tab) => ({ tab, isPinned: false })),
+    ];
+
+    let insertedPinnedDivider = false;
+    for (const { tab: pTab, isPinned } of orderedProjectTabs) {
+      if (!isPinned && pinnedTabs.length > 0 && !insertedPinnedDivider) {
+        insertedPinnedDivider = true;
+        const divider = document.createElement("span");
+        divider.className = "remu-pinned-divider";
+        divider.setAttribute("aria-hidden", "true");
+        projList.append(divider);
+      }
+
       const isActive = pTab.projectKey === leaf.activeProjectKey;
       const projMeta = this.index.projects.get(pTab.projectKey);
       const label = this.resolveProjectTabLabel(pTab.projectKey, projMeta);
@@ -1056,21 +1110,29 @@ export class WorkspaceTabsController {
 
       const isProjUnread = this.settings.enableUnreadGlow && projStatus === "done";
       const tab = document.createElement("div");
-      tab.className = `remu-proj-tab ${isActive ? "is-active" : ""}${isProjUnread ? " is-unread" : ""}`;
+      tab.className = `remu-proj-tab ${isActive ? "is-active" : ""}${isPinned ? " is-pinned" : ""}${isProjUnread ? " is-unread" : ""}`;
       tab.setAttribute("role", "tab");
       tab.setAttribute("aria-selected", String(isActive));
       tab.draggable = false;
       tab.dataset.remuProjectKey = pTab.projectKey;
+      if (isPinned) tab.dataset.remuPinned = "1";
       const hostDisplay = this.resolveHostLabel(projMeta?.hostName);
       const tooltipBase = projMeta?.label || label;
-      tab.title = hostDisplay ? `${tooltipBase} · ${hostDisplay}` : tooltipBase;
+      const baseTip = hostDisplay ? `${tooltipBase} · ${hostDisplay}` : tooltipBase;
+      tab.title = isPinned ? `${baseTip} (${pTab.threadIds.length})` : baseTip;
       if (colorTag && this.settings.showStickersOnTabs) {
         tab.style.setProperty("--remu-tab-accent", getColorMeta(colorTag).swatch);
         tab.dataset.tinted = "1";
       }
 
       if (iconStyle) {
-        tab.append(createIconTileElement(iconStyle, { size: 15, shape: "squircle", isDark: this.isDark }));
+        tab.append(
+          createIconTileElement(iconStyle, {
+            size: isPinned ? 16 : 15,
+            shape: "squircle",
+            isDark: this.isDark,
+          }),
+        );
       } else {
         const folderDot = document.createElement("span");
         folderDot.className = "remu-proj-fallback-icon";
@@ -1081,38 +1143,40 @@ export class WorkspaceTabsController {
               : projMeta?.isRemote || isRemoteFallbackWorkspaceKey(pTab.projectKey)
                 ? "globe"
                 : "folder",
-            13,
+            isPinned ? 15 : 13,
           ),
         );
         tab.append(folderDot);
       }
 
-      const text = document.createElement("span");
-      text.className = "remu-tab-label";
-      text.textContent = label;
-      tab.append(text);
-
-      if (projStatus) {
-        const dot = document.createElement("span");
-        dot.className = `remu-status-dot is-${projStatus}`;
-        tab.append(dot);
+      if (!isPinned) {
+        const text = document.createElement("span");
+        text.className = "remu-tab-label";
+        text.textContent = label;
+        tab.append(text);
       }
 
+      // Merged Status + Sub-Tab Count badge (replaces separate status dot + count pill).
       const countBadge = document.createElement("span");
-      countBadge.className = "remu-proj-count";
+      countBadge.className = `remu-proj-count${projStatus ? ` is-${projStatus}` : ""}`;
       countBadge.textContent = String(pTab.threadIds.length);
+      if (projStatus === "awaiting-subs") {
+        countBadge.title = tr(this.locale, "awaitingSubthreadsLabel");
+      }
       tab.append(countBadge);
 
-      const closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.className = "remu-tab-close";
-      closeBtn.title = tr(this.locale, "closeProjectTab");
-      closeBtn.textContent = "×";
-      closeBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        this.handleCloseProjectTab(leaf.id, pTab.projectKey);
-      });
-      tab.append(closeBtn);
+      if (!isPinned) {
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "remu-tab-close";
+        closeBtn.title = tr(this.locale, "closeProjectTab");
+        closeBtn.textContent = "×";
+        closeBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.handleCloseProjectTab(leaf.id, pTab.projectKey);
+        });
+        tab.append(closeBtn);
+      }
 
       tab.addEventListener("pointerdown", (e) => {
         if (e.button !== 0 || (e.target as Element)?.closest(".remu-tab-close")) return;
@@ -1143,7 +1207,7 @@ export class WorkspaceTabsController {
       });
 
       tab.addEventListener("auxclick", (e) => {
-        if (e.button === 1) {
+        if (e.button === 1 && !isPinned) {
           e.preventDefault();
           this.handleCloseProjectTab(leaf.id, pTab.projectKey);
         }
@@ -1172,6 +1236,14 @@ export class WorkspaceTabsController {
         });
 
         const entries: ContextMenuEntry[] = [
+          {
+            kind: "action",
+            label: tr(this.locale, isPinned ? "unpinProjectTab" : "pinProjectTab"),
+            icon: "pin",
+            action: isPinned ? "unpin-project" : "pin-project",
+            run: () => this.callbacks.onTogglePinProject(pTab.projectKey),
+          },
+          { kind: "sep" },
           { kind: "header", label: tr(this.locale, "tabMenuProjectChats") },
           {
             kind: "list",
@@ -1323,9 +1395,10 @@ export class WorkspaceTabsController {
     const activeRootId = activeTid ? rel.rootOf(activeTid) : undefined;
     const allSubMembers =
       this.settings.enableSquadBar && activeTid ? buildSquadMembers(activeTid, this.index) : [];
-    const hiddenForActiveRoot = activeRootId ? this.hiddenSubTabs.get(activeRootId) : undefined;
+    const openedForActiveRoot = activeRootId ? this.openedSubTabs.get(activeRootId) : undefined;
+    // Only include sub-threads the user manually clicked/opened (never auto-add every spawned sub-agent).
     const subMembers = allSubMembers.filter(
-      (m) => m.isRoot || m.isCurrent || !hiddenForActiveRoot?.has(m.id),
+      (m) => m.isRoot || m.isCurrent || Boolean(openedForActiveRoot?.has(m.id)),
     );
     const hasSubRow = subMembers.length >= 2;
     wrap.classList.toggle("has-subthread-row", hasSubRow);
@@ -1336,7 +1409,7 @@ export class WorkspaceTabsController {
     const threadList = document.createElement("div");
     threadList.className = "remu-tab-strip remu-thread-strip";
     threadList.setAttribute("role", "tablist");
-    this.enableWheelScroll(threadList);
+    this.enableWheelScroll(threadList, `${leaf.id}:thread`);
 
     if (activeProjTab) {
       // Group open tabs by Root conversation so Row 2 stays clean and Row 3 manages its sub-threads!
@@ -1406,7 +1479,8 @@ export class WorkspaceTabsController {
           tab.append(this.buildHarnessBadge(rid, sess?.harnessId || node?.harnessId, 13));
         }
 
-        if (aggStatus) {
+        // Only show a standalone status dot when there is no sub-thread count badge to merge status into.
+        if (aggStatus && descendants.length === 0) {
           const dot = document.createElement("span");
           dot.className = `remu-status-dot is-${aggStatus}`;
           if (aggStatus === "awaiting-subs") {
@@ -1429,9 +1503,12 @@ export class WorkspaceTabsController {
 
         if (descendants.length > 0) {
           const subCount = document.createElement("span");
-          subCount.className = "remu-proj-count remu-thread-subcount";
+          subCount.className = `remu-proj-count remu-thread-subcount${aggStatus ? ` is-${aggStatus}` : ""}`;
           subCount.textContent = String(descendants.length);
-          subCount.title = tr(this.locale, "subthreadsCount", { count: descendants.length });
+          subCount.title =
+            aggStatus === "awaiting-subs"
+              ? `${tr(this.locale, "subthreadsCount", { count: descendants.length })} · ${tr(this.locale, "awaitingSubthreadsLabel")}`
+              : tr(this.locale, "subthreadsCount", { count: descendants.length });
           tab.append(subCount);
         }
 
@@ -1490,7 +1567,7 @@ export class WorkspaceTabsController {
           e.preventDefault();
           e.stopPropagation();
           const entries: ContextMenuEntry[] = [];
-          const hiddenForRoot = this.hiddenSubTabs.get(rid);
+          const openedForRoot = this.openedSubTabs.get(rid);
 
           if (descendants.length > 0) {
             entries.push({ kind: "header", label: tr(this.locale, "tabMenuSubthreads") });
@@ -1504,7 +1581,7 @@ export class WorkspaceTabsController {
                   ds?.status ||
                   (dn?.status === "waiting" ? "waiting" : dn?.status === "running" ? "running" : "") ||
                   (ds?.awaitingSubthreads ? "awaiting-subs" : "");
-                const isInSubRow = !hiddenForRoot?.has(d.id);
+                const isInSubRow = Boolean(openedForRoot?.has(d.id)) || d.id === activeTid;
                 return {
                   label: dTitle,
                   iconEl: this.makeMiniThreadIcon(d.id, ds?.harnessId || dn?.harnessId),
@@ -1513,7 +1590,7 @@ export class WorkspaceTabsController {
                   action: "add-subthread-tab",
                   dataId: d.id,
                   run: () => {
-                    this.unhideSubTab(rid, d.id);
+                    this.recordOpenedSubTab(d.id, rid);
                     this.navigatePaneToThread(leaf.id, activeProjTab.projectKey, d.id);
                   },
                 };
@@ -1643,7 +1720,7 @@ export class WorkspaceTabsController {
       subList.className = "remu-tab-strip remu-subthread-strip";
       subList.setAttribute("role", "tablist");
       subList.setAttribute("aria-label", tr(this.locale, "subtabRowLabel"));
-      this.enableWheelScroll(subList);
+      this.enableWheelScroll(subList, `${leaf.id}:sub`);
 
       for (const member of subMembers) {
         const isSubUnread = this.settings.enableUnreadGlow && member.status === "done";
@@ -1830,7 +1907,11 @@ export class WorkspaceTabsController {
 
       subRow.append(subList);
       wrap.append(subRow);
+      this.restoreStripScroll(subList, `${leaf.id}:sub`, activeTid ?? "");
     }
+
+    this.restoreStripScroll(projList, `${leaf.id}:proj`, leaf.activeProjectKey ?? "");
+    this.restoreStripScroll(threadList, `${leaf.id}:thread`, activeRootId ?? "");
 
     return wrap;
   }
@@ -1924,6 +2005,7 @@ export class WorkspaceTabsController {
   }
 
   private navigatePaneToThread(paneId: string, projectKey: string, threadId: string): void {
+    this.recordOpenedSubTab(threadId);
     this.state = openThreadInPane(this.state, paneId, { projectKey, threadId });
     this.saveState();
     this.forceRender = true;
@@ -2009,6 +2091,7 @@ export class WorkspaceTabsController {
     projectKey: string,
     threadId: string,
   ): void {
+    this.recordOpenedSubTab(threadId);
     const result = splitPane(this.state, paneId, edge, { projectKey, threadId });
     this.state = result.state;
     this.saveState();
@@ -2811,7 +2894,7 @@ export class WorkspaceTabsController {
     this.centerCol.style.removeProperty("--remu-native-height");
   }
 
-  private enableWheelScroll(el: HTMLElement): void {
+  private enableWheelScroll(el: HTMLElement, stripKey?: string): void {
     el.addEventListener(
       "wheel",
       (e: WheelEvent) => {
@@ -2820,9 +2903,38 @@ export class WorkspaceTabsController {
         if (delta === 0) return;
         e.preventDefault();
         el.scrollLeft += delta;
+        if (stripKey) this.stripScrollPositions.set(stripKey, el.scrollLeft);
       },
       { passive: false },
     );
+    if (stripKey) {
+      el.addEventListener(
+        "scroll",
+        () => {
+          this.stripScrollPositions.set(stripKey, el.scrollLeft);
+        },
+        { passive: true },
+      );
+    }
+  }
+
+  private restoreStripScroll(el: HTMLElement, stripKey: string, activeItemKey: string): void {
+    const saved = this.stripScrollPositions.get(stripKey) ?? 0;
+    const prevActive = this.lastActiveStripItem.get(stripKey);
+    const activeChanged = Boolean(activeItemKey && activeItemKey !== prevActive);
+    this.lastActiveStripItem.set(stripKey, activeItemKey);
+
+    requestAnimationFrame(() => {
+      if (!el.isConnected) return;
+      if (saved > 0) el.scrollLeft = saved;
+      if (activeChanged) {
+        const activeEl = el.querySelector<HTMLElement>(".is-active");
+        if (activeEl) {
+          activeEl.scrollIntoView({ inline: "nearest", block: "nearest" });
+          this.stripScrollPositions.set(stripKey, el.scrollLeft);
+        }
+      }
+    });
   }
 
   private makeActionBtn(title: string, svg: string, onClick: () => void): HTMLButtonElement {

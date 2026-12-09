@@ -152,7 +152,9 @@ export class QuotaOrbDockManager {
     }
 
     const native = findNativeOrb(doc);
-    const composerDock = doc.querySelector<HTMLElement>('[data-cx-region="composer-dock"]');
+    const composerDock =
+      doc.querySelector<HTMLElement>('[data-cx-region="conversation"] [data-cx-region="composer-dock"]') ??
+      doc.querySelector<HTMLElement>('[data-cx-region="composer-dock"]');
 
     if (!native || !composerDock || !composerDock.isConnected) {
       this.releaseDockedVisuals();

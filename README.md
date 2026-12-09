@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.3.11-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.3.12-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -118,6 +118,11 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.3.12**
+  - **修复左右分屏左侧输入框裁切 + 悬浮球单窗显示 + 底部上下文长度展示**：在分屏模式下覆写桌面端 680px 最小内容宽度下限并加固 flex 容器防溢出，彻底解决左右分屏时左侧输入框及底栏被遮挡裁切的问题；全局多 Harness 悬浮配额球仅在主窗（左上角）底部显示，其余分屏窗口仅保留本对话的模型用量、`tok/s` 与上下文长度；新增底部内联「上下文长度」环形胶囊（实时展示已用/上限 Token 与占用百分比，如 `84K/200K · 42%`），避免与原生百分比重复。
+  - **精简左上角折叠控制**：隐藏「新会话」行右侧多余的原生展开按钮，仅保留顶部 Logo 行**右对齐**的单一折叠按钮，统一控制「新会话」与功能导航区收起/展开。
+  - **标签最小可读宽度、Safari 风格置顶项目标签与状态/数量徽章合并**：为三层标签设置不压缩最小可读宽度（保证至少完整显示首词），标签过多时支持鼠标滚轮顺滑横向滚动并自动记忆位置；项目标签右键新增「置顶标签页 / 取消置顶」（类似 Safari 置顶标签：固定左侧分隔线前、仅显示图标与合并状态/数量角标、屏蔽中键误关）；项目标签与带子对话的对话标签将运行/等待/未读状态直接合并至数量角标中，消除重复状态圆点。
+  - **子对话标签按需加入（防过多遮挡）**：第三层「子对话标签」不再自动把所有委派子对话全部塞进标签栏，仅当用户手动点击/打开某条子对话（或从二级对话标签右键菜单选择）时才加入子对话标签，关闭后自动收起。
 - **v0.3.11**
   - **全界面通用「返回对话」顶栏**：进入技能鸭等任意第三方插件页，以及默认的角色、插件、导入等非对话界面时，主区域顶部自动挂载清爽的「← 返回对话」导航条并显示将返回的原项目与对话标题，一键回到进入前的对话（且自动避让 macOS 红绿灯与移动端抽屉按钮，不与插件页自身标题栏重叠）。
   - **未读已完成对话 / 子对话 / 项目图标呼吸发光**：当任务完成且尚未阅读时，为侧栏对话与子对话的圆形头像添加正圆形翡翠绿 SVG 呼吸发光环，为含未读子对话的主对话提供柔和虚线光晕，为含未读完成项的项目图标、任务包图标及顶部三层标签同步呈现呼吸发光效果，点开阅读后自动消退（可在「reMU 界面工坊」开关）。
