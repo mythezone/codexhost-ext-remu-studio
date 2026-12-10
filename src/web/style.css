@@ -2095,26 +2095,29 @@ html[data-windows-titlebar] .remu-proj-row {
 .remu-proj-row {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
-  height: 36px;
-  padding: 5px 8px 0 8px;
+  box-sizing: border-box;
+  gap: 3px;
+  height: 32px;
+  padding: 4px 6px 0 6px;
   background: var(--remu-tab-well);
   border-bottom: none;
   min-width: 0;
 }
 
+.remu-proj-row > .remu-strip-sort-btn,
 .remu-proj-row > .remu-strip-add-btn,
 .remu-proj-row > .remu-pane-actions {
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 /* ── ROW 2: Browser-Style Connected Conversation Tabs (matching Project Tab flares!) ── */
 .remu-thread-row {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
-  height: 34px;
-  padding: 4px 10px 0 10px;
+  box-sizing: border-box;
+  gap: 3px;
+  height: 30px;
+  padding: 3px 8px 0 8px;
   background: var(--remu-tab-connected-bg);
   border-bottom: 1px solid var(--remu-border);
   min-width: 0;
@@ -2124,8 +2127,9 @@ html[data-windows-titlebar] .remu-proj-row {
   border-bottom: none;
 }
 
+.remu-thread-row > .remu-strip-sort-btn,
 .remu-thread-row > .remu-strip-add-btn {
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .remu-tab-strip {
@@ -2133,7 +2137,7 @@ html[data-windows-titlebar] .remu-proj-row {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -2143,7 +2147,7 @@ html[data-windows-titlebar] .remu-proj-row {
 .remu-thread-strip {
   align-items: flex-end;
   height: 100%;
-  padding-inline: 10px 10px;
+  padding-inline: 8px 8px;
   gap: 2px;
 }
 
@@ -2157,61 +2161,104 @@ html[data-windows-titlebar] .remu-proj-row {
 .remu-thread-tab {
   position: relative;
   flex: 0 0 auto;
-  min-width: 108px;
-  max-width: 212px;
+  box-sizing: border-box;
+  min-width: 78px;
+  max-width: 176px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 7px 0 9px;
-  border-radius: 8px;
+  gap: 4.5px;
+  padding: 0 7px;
+  border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--remu-ink-2);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.2;
   cursor: pointer;
   transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
   -webkit-app-region: no-drag;
 }
 
 .remu-proj-tab {
-  height: 26px;
-  margin-bottom: 4px;
+  height: 24px;
+  margin-bottom: 3px;
   font-weight: 600;
-  max-width: 196px;
+  min-width: 78px;
+  max-width: 164px;
 }
 
-/* Safari-style compact Pinned Project Tab: icon + merged status/count pill only */
-.remu-proj-tab.is-pinned {
+/* Safari-style compact Pinned Project & Conversation Tabs: icon + merged status/count pill only */
+.remu-proj-tab.is-pinned,
+.remu-thread-tab.is-pinned {
   min-width: auto;
   max-width: none;
-  padding: 0 7px;
-  gap: 4px;
+  padding: 0 6px;
+  gap: 3.5px;
 }
 
-.remu-proj-tab.is-pinned.is-active {
-  padding: 0 8px;
+.remu-proj-tab.is-pinned.is-active,
+.remu-thread-tab.is-pinned.is-active {
+  padding: 0 7px;
 }
 
 .remu-pinned-divider {
   flex: none;
   align-self: center;
   width: 1px;
-  height: 14px;
-  margin: 0 4px 4px;
+  height: 13px;
+  margin: 0 5px 3px;
   border-radius: 1px;
   background: color-mix(in srgb, var(--remu-border) 95%, transparent);
 }
 
+.remu-tab-strip.is-segmented .remu-pinned-divider {
+  margin-inline: 8px;
+}
+
+/* Segmented status-sort breathing gaps (visibly separates Pinned / Newest Unread / Running / Read) */
+.remu-tab-seg-gap {
+  position: relative;
+  flex: 0.35 0 20px;
+  min-width: 18px;
+  max-width: 44px;
+  height: 16px;
+  align-self: center;
+  margin-bottom: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.remu-tab-seg-gap::after {
+  content: "";
+  width: 3px;
+  height: 11px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--remu-ink-3) 34%, transparent);
+}
+
+.remu-tab-seg-gap.is-before-unread::after {
+  background: rgba(16, 185, 129, 0.58);
+}
+
+.remu-tab-seg-gap.is-before-running::after {
+  background: color-mix(in srgb, var(--remu-running) 62%, transparent);
+}
+
+.remu-tab-seg-gap.is-before-read::after {
+  background: color-mix(in srgb, var(--remu-ink-3) 30%, transparent);
+}
+
 .remu-thread-tab {
-  height: 25px;
-  min-width: 112px;
-  max-width: 224px;
-  margin-bottom: 4px;
+  height: 23px;
+  min-width: 82px;
+  max-width: 184px;
+  margin-bottom: 3px;
   font-size: 11.5px;
   font-weight: 500;
-  padding: 0 7px 0 8px;
+  padding: 0 7px;
 }
 
 .remu-proj-tab:not(.is-active):hover {
@@ -2227,10 +2274,10 @@ html[data-windows-titlebar] .remu-proj-row {
 /* Browser-style connected active Project tab (Row 1 -> Row 2) */
 .remu-proj-tab.is-active {
   z-index: 2;
-  height: 31px;
+  height: 28px;
   margin-bottom: 0;
-  padding: 0 9px 0 11px;
-  border-radius: 10px 10px 0 0;
+  padding: 0 8px;
+  border-radius: 9px 9px 0 0;
   border: none;
   background: var(--remu-tab-connected-bg);
   color: var(--remu-ink);
@@ -2242,32 +2289,32 @@ html[data-windows-titlebar] .remu-proj-row {
   content: "";
   position: absolute;
   bottom: 0;
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   pointer-events: none;
 }
 
 .remu-proj-tab.is-active::before {
-  left: -9.5px;
-  background: radial-gradient(circle at 0 0, transparent 9.4px, var(--remu-tab-connected-bg) 10px);
+  left: -8.5px;
+  background: radial-gradient(circle at 0 0, transparent 8.4px, var(--remu-tab-connected-bg) 9px);
 }
 
 .remu-proj-tab.is-active::after {
-  right: -9.5px;
-  background: radial-gradient(circle at 100% 0, transparent 9.4px, var(--remu-tab-connected-bg) 10px);
+  right: -8.5px;
+  background: radial-gradient(circle at 100% 0, transparent 8.4px, var(--remu-tab-connected-bg) 9px);
 }
 
 .remu-proj-tab[data-tinted="1"].is-active {
-  box-shadow: inset 0 2.2px 0 var(--remu-tab-accent);
+  box-shadow: inset 0 2px 0 var(--remu-tab-accent);
 }
 
 /* Browser-style connected active Conversation tab (Row 2 -> Row 3 or Canvas!) */
 .remu-thread-tab.is-active {
   z-index: 2;
-  height: 30px;
+  height: 27px;
   margin-bottom: 0;
-  padding: 0 8px 0 10px;
-  border-radius: 9px 9px 0 0;
+  padding: 0 8px;
+  border-radius: 8px 8px 0 0;
   border: none;
   background: var(--remu-subtab-connected-bg);
   color: var(--remu-ink);
@@ -2280,19 +2327,19 @@ html[data-windows-titlebar] .remu-proj-row {
   content: "";
   position: absolute;
   bottom: 0;
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   pointer-events: none;
 }
 
 .remu-thread-tab.is-active::before {
-  left: -8.5px;
-  background: radial-gradient(circle at 0 0, transparent 8.4px, var(--remu-subtab-connected-bg) 9px);
+  left: -7.5px;
+  background: radial-gradient(circle at 0 0, transparent 7.4px, var(--remu-subtab-connected-bg) 8px);
 }
 
 .remu-thread-tab.is-active::after {
-  right: -8.5px;
-  background: radial-gradient(circle at 100% 0, transparent 8.4px, var(--remu-subtab-connected-bg) 9px);
+  right: -7.5px;
+  background: radial-gradient(circle at 100% 0, transparent 7.4px, var(--remu-subtab-connected-bg) 8px);
 }
 
 .remu-thread-tab[data-tinted="1"].is-active {
@@ -2303,29 +2350,31 @@ html[data-windows-titlebar] .remu-proj-row {
 .remu-subthread-row {
   display: flex;
   align-items: center;
+  box-sizing: border-box;
   gap: 4px;
-  height: 31px;
-  padding: 0 12px;
+  height: 28px;
+  padding: 0 10px;
   background: var(--remu-subtab-connected-bg);
   border-bottom: 1px solid var(--remu-border);
   min-width: 0;
 }
 
 .remu-subthread-strip {
-  gap: 5px;
+  gap: 4px;
   padding-inline: 2px;
 }
 
 .remu-sub-tab {
   position: relative;
   flex: 0 0 auto;
-  min-width: 96px;
-  max-width: 196px;
-  height: 23px;
+  box-sizing: border-box;
+  min-width: 72px;
+  max-width: 164px;
+  height: 21px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 8px 0 7px;
+  gap: 4px;
+  padding: 0 7px;
   border-radius: 999px;
   border: 1px solid transparent;
   background: color-mix(in srgb, var(--remu-ink) 4%, transparent);
@@ -2416,18 +2465,18 @@ html[data-windows-titlebar] .remu-proj-row {
 
 .remu-tab-label {
   flex: 1 1 auto;
-  min-width: 34px;
+  min-width: 30px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .remu-thread-tab .remu-tab-label {
-  min-width: 40px;
+  min-width: 34px;
 }
 
 .remu-sub-tab .remu-tab-label {
-  min-width: 32px;
+  min-width: 28px;
 }
 
 .remu-proj-fallback-icon {
@@ -2616,29 +2665,37 @@ body[data-ds-dark-theme] .is-unread .remu-proj-count.is-done {
   color: var(--remu-ink);
 }
 
+.remu-strip-sort-btn,
 .remu-strip-add-btn,
 .remu-action-btn {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   padding: 0;
-  border: none;
+  border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: var(--remu-ink-2);
-  font-size: 15px;
+  font-size: 14px;
   cursor: pointer;
   -webkit-app-region: no-drag;
-  transition: background-color 110ms ease, color 110ms ease;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
 }
 
+.remu-strip-sort-btn:hover,
 .remu-strip-add-btn:hover,
 .remu-action-btn:hover {
   background: color-mix(in srgb, var(--remu-ink) 8%, transparent);
   color: var(--remu-ink);
+}
+
+.remu-strip-sort-btn.is-active {
+  background: color-mix(in srgb, var(--remu-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--remu-accent) 36%, transparent);
+  color: var(--remu-accent);
 }
 
 .remu-pane-actions {

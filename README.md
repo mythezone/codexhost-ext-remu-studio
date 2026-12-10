@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.3.12-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.3.13-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -118,6 +118,10 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.3.13**
+  - **对话框回车仅换行（`⌘+Enter` / `Ctrl+Enter` 快捷发送）**：禁止在主窗口与分屏对话框中直接按回车发送消息，普通回车始终换行（兼容 Chromium / Electron 与 Safari / WKWebView Lexical 编辑器）；快捷发送在 macOS 上使用 `⌘+Enter`，在 Windows/Linux 上使用 `Ctrl+Enter`，并完整保留中文输入法选词与 `/`、`@` 补全菜单高亮回车确认（可在「reMU 界面工坊」随时开关）。
+  - **两层标签栏分段状态排序与对话置顶**：在项目标签行与对话标签行分别新增分段排序按钮；开启后标签不再紧贴左对齐，而是按清晰间隔分为四段——**已固定（Pin） → 最新有完成未读 → 小段间隔 → 正在运行 / 待处理 → 小段间隔 → 已完成并已查看**，对话标签同步支持右键「固定对话标签」与完全一致的四段分组排序。
+  - **更紧凑的标签设计与双击关闭**：全面收紧三层标签栏高度、内边距与宽度占比，移除所有标签上的 `×` 关闭按钮，改为**双击关闭**（跨 DOM 刷新防丢击，固定标签防误关，右键菜单与中键仍保留关闭入口）。
 - **v0.3.12**
   - **修复左右分屏左侧输入框裁切 + 悬浮球单窗显示 + 底部上下文长度展示**：在分屏模式下覆写桌面端 680px 最小内容宽度下限并加固 flex 容器防溢出，彻底解决左右分屏时左侧输入框及底栏被遮挡裁切的问题；全局多 Harness 悬浮配额球仅在主窗（左上角）底部显示，其余分屏窗口仅保留本对话的模型用量、`tok/s` 与上下文长度；新增底部内联「上下文长度」环形胶囊（实时展示已用/上限 Token 与占用百分比，如 `84K/200K · 42%`），避免与原生百分比重复。
   - **精简左上角折叠控制**：隐藏「新会话」行右侧多余的原生展开按钮，仅保留顶部 Logo 行**右对齐**的单一折叠按钮，统一控制「新会话」与功能导航区收起/展开。

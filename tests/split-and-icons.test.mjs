@@ -28,6 +28,8 @@ const settingsMod = await importTs("src/shared/settings.ts");
 const sidebarMod = await importTs("src/web/sidebar-index.ts");
 const subthreadsMod = await importTs("src/web/subthreads.ts");
 const contextPillMod = await importTs("src/web/context-length-pill.ts");
+const enterGuardMod = await importTs("src/web/composer-enter-guard.ts");
+const tabSortingMod = await importTs("src/web/tab-sorting.ts");
 
 test.after(async () => {
   await rm(tempDir, { recursive: true, force: true });
@@ -257,6 +259,7 @@ test("remote workspace/session decoders, linked row keys, and Windows paths clas
     "none",
     "handoff",
     "pin",
+    "sortSegments",
     "layoutSingle",
     "layoutCols2",
     "layoutRows2",
@@ -472,4 +475,100 @@ test("context length formatter renders compact token counts, window capacities, 
     percent: 18,
   });
   assert.equal(contextPillMod.formatContextSummary({}, "zh-CN"), null);
+});
+
+test("v0.3.13 settings normalize enterInsertsNewline, pinnedThreads, and two-row sort flags", () => {
+  const defaults = settingsMod.normalizeSettings({});
+  assert.equal(defaults.enterInsertsNewline, true);
+  assert.equal(defaults.sortProjectTabsByStatus, false);
+  assert.equal(defaults.sortThreadTabsByStatus, false);
+  assert.deepEqual(defaults.pinnedThreads, []);
+
+  const custom = settingsMod.normalizeSettings({
+    enterInsertsNewline: false,
+    sortProjectTabsByStatus: true,
+    sortThreadTabsByStatus: true,
+    pinnedThreads: [" t-1 ", "t-2", "", "t-1", 99],
+  });
+  assert.equal(custom.enterInsertsNewline, false);
+  assert.equal(custom.sortProjectTabsByStatus, true);
+  assert.equal(custom.sortThreadTabsByStatus, true);
+  assert.deepEqual(custom.pinnedThreads, ["t-1", "t-2"]);
+
+  const roundTrip = settingsMod.normalizeSettings(settingsMod.serializeSettings(custom));
+  assert.equal(roundTrip.enterInsertsNewline, false);
+  assert.equal(roundTrip.sortProjectTabsByStatus, true);
+  assert.equal(roundTrip.sortThreadTabsByStatus, true);
+  assert.deepEqual(roundTrip.pinnedThreads, ["t-1", "t-2"]);
+});
+
+test("classifyComposerEnterKey enforces Enter=newline and Cmd+Enter(macOS)/Ctrl+Enter(Win) send", () => {
+  const base = {
+    key: "Enter",
+    shiftKey: false,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    isComposing: false,
+    isMac: true,
+    hasHighlightedTriggerMenu: false,
+  };
+
+  // Plain Enter ALWAYS inserts newline on both macOS and Windows
+  assert.equal(enterGuardMod.classifyComposerEnterKey(base), "newline");
+  assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, isMac: false }), "newline");
+
+  // Quick send: Cmd+Enter on macOS, Ctrl+Enter on Windows/Linux
+  assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, isMac: true, metaKey: true }), "submit");
+  assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, isMac: true, ctrlKey: true }), "block");
+  assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, isMac: false, ctrlKey: true }), "submit");
+  assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, isMac: false, metaKey: true }), "block");
+  assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, metaKey: true, ctrlKey: true }), "block");
+
+  // Shift+Enter, IME composition, and highlighted slash/@ trigger menus pass through untouched
+  assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, shiftKey: true }), "pass");
+  assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, isComposing: true }), "pass");
+  assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, hasHighlightedTriggerMenu: true }), "pass");
+  assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, key: "a" }), "pass");
+});
+
+test("buildOrderedTabEntries groups tabs into Pinned | Newest Unread | Running | Viewed segments", () => {
+  const items = [
+    { key: "read-old", isPinned: false, pinIndex: -1, status: "", activityAtMs: 100, originalIndex: 0, data: "read-old" },
+    { key: "run-sub", isPinned: false, pinIndex: -1, status: "awaiting-subs", activityAtMs: 300, originalIndex: 1, data: "run-sub" },
+    { key: "done-older", isPinned: false, pinIndex: -1, status: "done", activityAtMs: 200, originalIndex: 2, data: "done-older" },
+    { key: "pin-2", isPinned: true, pinIndex: 1, status: "", activityAtMs: 50, originalIndex: 3, data: "pin-2" },
+    { key: "run-wait", isPinned: false, pinIndex: -1, status: "waiting", activityAtMs: 250, originalIndex: 4, data: "run-wait" },
+    { key: "done-newest", isPinned: false, pinIndex: -1, status: "done", activityAtMs: 500, originalIndex: 5, data: "done-newest" },
+    { key: "pin-1", isPinned: true, pinIndex: 0, status: "running", activityAtMs: 400, originalIndex: 6, data: "pin-1" },
+    { key: "read-new", isPinned: false, pinIndex: -1, status: "", activityAtMs: 350, originalIndex: 7, data: "read-new" },
+    { key: "run-main", isPinned: false, pinIndex: -1, status: "running", activityAtMs: 450, originalIndex: 8, data: "run-main" },
+  ];
+
+  // Unsorted: pinned first by pinIndex, divider, then unpinned in original order
+  const unsorted = tabSortingMod.buildOrderedTabEntries(items, false);
+  assert.deepEqual(
+    unsorted.map((e) => (e.kind === "divider" ? `|${e.variant}|` : e.item.key)),
+    ["pin-1", "pin-2", "|pinned|", "read-old", "run-sub", "done-older", "run-wait", "done-newest", "read-new", "run-main"],
+  );
+
+  // Segmented: Pinned | pinned-divider | Newest Done -> Older Done | seg-gap(running) | Waiting -> Running -> Awaiting-Subs | seg-gap(read) | Viewed
+  const segmented = tabSortingMod.buildOrderedTabEntries(items, true);
+  assert.deepEqual(
+    segmented.map((e) => (e.kind === "divider" ? `|${e.variant}:${e.beforeSegment}|` : `${e.segment}:${e.item.key}`)),
+    [
+      "pinned:pin-1",
+      "pinned:pin-2",
+      "|pinned:unread|",
+      "unread:done-newest",
+      "unread:done-older",
+      "|segment:running|",
+      "running:run-wait",
+      "running:run-main",
+      "running:run-sub",
+      "|segment:read|",
+      "read:read-new",
+      "read:read-old",
+    ],
+  );
 });

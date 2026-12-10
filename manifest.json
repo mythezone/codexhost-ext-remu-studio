@@ -1,7 +1,7 @@
 {
   "manifestVersion": 2,
   "id": "remu-studio",
-  "version": "0.3.12",
+  "version": "0.3.13",
   "name": {
     "en": "reMU Studio UI",
     "zh-CN": "reMU 界面美学工坊"

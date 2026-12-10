@@ -385,10 +385,12 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
         | "enableTextEditor"
         | "dockQuotaOrbInFooter"
         | "enableUnreadGlow"
-        | "collapseNewSessionRow";
+        | "collapseNewSessionRow"
+        | "enterInsertsNewline";
       label: string;
       desc?: string;
     }> = [
+      { key: "enterInsertsNewline", label: tr(locale, "toggleEnterNewline"), desc: tr(locale, "toggleEnterNewlineDesc") },
       { key: "autoSuggestProjectIcons", label: tr(locale, "toggleAutoIcons"), desc: tr(locale, "toggleAutoIconsDesc") },
       { key: "enableUnreadGlow", label: tr(locale, "toggleUnreadGlow"), desc: tr(locale, "toggleUnreadGlowDesc") },
       { key: "collapseNewSessionRow", label: tr(locale, "toggleCollapseNewSession"), desc: tr(locale, "toggleCollapseNewSessionDesc") },

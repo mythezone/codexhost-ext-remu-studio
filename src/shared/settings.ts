@@ -47,6 +47,12 @@ export interface RemuStudioSettings {
   dockQuotaOrbInFooter: boolean;
   enableUnreadGlow: boolean;
   collapseNewSessionRow: boolean;
+  /** Disable plain Enter to send in chat composer (Enter always inserts newline; Cmd/Ctrl+Enter sends). */
+  enterInsertsNewline: boolean;
+  /** Group Row 1 Project tabs into spaced status segments (Pinned -> Newest Unread -> Running -> Read). */
+  sortProjectTabsByStatus: boolean;
+  /** Group Row 2 Conversation tabs into spaced status segments (Pinned -> Newest Unread -> Running -> Read). */
+  sortThreadTabsByStatus: boolean;
   workspaceIcons: Record<string, CustomIconStyle>;
   workspaceColors: Record<string, ColorTagId>;
   threadIcons: Record<string, CustomIconStyle>;
@@ -57,6 +63,8 @@ export interface RemuStudioSettings {
   hiddenHosts: string[];
   /** Safari-style pinned top-row Project Tab keys (compact icon + merged status/count badge). */
   pinnedProjects: string[];
+  /** Safari-style pinned second-row Conversation Tab IDs (compact avatar + merged status/count badge). */
+  pinnedThreads: string[];
   /** Custom project task-pack folders ("任务包") grouping conversations inside each project. */
   taskPacks: TaskPack[];
 }
@@ -77,6 +85,9 @@ export const DEFAULT_SETTINGS: RemuStudioSettings = {
   dockQuotaOrbInFooter: true,
   enableUnreadGlow: true,
   collapseNewSessionRow: false,
+  enterInsertsNewline: true,
+  sortProjectTabsByStatus: false,
+  sortThreadTabsByStatus: false,
   workspaceIcons: {},
   workspaceColors: {},
   threadIcons: {},
@@ -84,6 +95,7 @@ export const DEFAULT_SETTINGS: RemuStudioSettings = {
   hostTagStyles: {},
   hiddenHosts: [],
   pinnedProjects: [],
+  pinnedThreads: [],
   taskPacks: [],
 };
 
@@ -212,6 +224,10 @@ function sanitizePinnedProjects(raw: unknown): string[] {
   return sanitizeStringList(raw, 64);
 }
 
+function sanitizePinnedThreads(raw: unknown): string[] {
+  return sanitizeStringList(raw, 128);
+}
+
 export function normalizeSettings(raw: unknown): RemuStudioSettings {
   if (!isRecord(raw)) return { ...DEFAULT_SETTINGS };
   // Support both `remu-studio` settings and imported iCodexHost `LocalDisplayCustomization` snapshots!
@@ -278,6 +294,18 @@ export function normalizeSettings(raw: unknown): RemuStudioSettings {
       typeof raw.collapseNewSessionRow === "boolean"
         ? raw.collapseNewSessionRow
         : DEFAULT_SETTINGS.collapseNewSessionRow,
+    enterInsertsNewline:
+      typeof raw.enterInsertsNewline === "boolean"
+        ? raw.enterInsertsNewline
+        : DEFAULT_SETTINGS.enterInsertsNewline,
+    sortProjectTabsByStatus:
+      typeof raw.sortProjectTabsByStatus === "boolean"
+        ? raw.sortProjectTabsByStatus
+        : DEFAULT_SETTINGS.sortProjectTabsByStatus,
+    sortThreadTabsByStatus:
+      typeof raw.sortThreadTabsByStatus === "boolean"
+        ? raw.sortThreadTabsByStatus
+        : DEFAULT_SETTINGS.sortThreadTabsByStatus,
     workspaceIcons: sanitizeIconRecord(raw.workspaceIcons),
     workspaceColors: sanitizeColorRecord(raw.workspaceColors),
     threadIcons: sanitizeIconRecord(raw.threadIcons),
@@ -285,6 +313,7 @@ export function normalizeSettings(raw: unknown): RemuStudioSettings {
     hostTagStyles: sanitizeHostTagStyles(rawHosts),
     hiddenHosts: sanitizeHiddenHosts(raw.hiddenHosts),
     pinnedProjects: sanitizePinnedProjects(raw.pinnedProjects),
+    pinnedThreads: sanitizePinnedThreads(raw.pinnedThreads),
     taskPacks: sanitizeTaskPacks(raw.taskPacks),
   };
 }

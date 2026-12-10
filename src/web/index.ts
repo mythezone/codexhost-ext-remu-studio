@@ -52,6 +52,7 @@ import { PANE_QUERY_PARAM, WorkspaceTabsController } from "./workspace-tabs.js";
 import { DocumentPreviewEnhancer } from "./document-enhancer.js";
 import { QuotaOrbDockManager } from "./quota-orb-dock.js";
 import { ContextLengthPillManager } from "./context-length-pill.js";
+import { ComposerEnterGuard } from "./composer-enter-guard.js";
 
 interface CodexHostWebApi {
   readonly id: string;
@@ -135,11 +136,14 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
   // Secondary split panes NEVER show the global multi-harness Quota Orb (only the primary top-left
   // pane shows it); secondary panes show per-conversation stats (model quota, tok/s, and context length).
   const contextLenPill = new ContextLengthPillManager(api.dom);
+  const enterGuard = new ComposerEnterGuard(document);
+  enterGuard.setEnabled(settings.enterInsertsNewline);
   let docTimer: number | null = null;
   const syncDocPreview = (): void => {
     docTimer = null;
     if (abort.signal.aborted) return;
     const curLocale = detectLocale();
+    enterGuard.setEnabled(settings.enterInsertsNewline);
     docEnhancer.setConfig({
       enableEmbedPdf: settings.enableEmbedPdf,
       enableTextEditor: settings.enableTextEditor,
@@ -252,6 +256,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
     abort.abort();
     if (docTimer !== null) window.clearTimeout(docTimer);
     paneDocObserver.disconnect();
+    enterGuard.dispose();
     contextLenPill.dispose();
     docEnhancer.dispose();
     stopStorage();
@@ -745,6 +750,8 @@ export function activate(api: CodexHostWebApi): () => void {
   });
   const quotaOrbDock = new QuotaOrbDockManager(api.dom);
   const contextLenPill = new ContextLengthPillManager(api.dom);
+  const enterGuard = new ComposerEnterGuard(document);
+  enterGuard.setEnabled(settings.enterInsertsNewline);
 
   workspaceTabs = new WorkspaceTabsController(api.dom, {
     resolveProjectIcon: (projectKey) => decorations.resolveProjectIcon(projectKey, settings, index),
@@ -778,6 +785,26 @@ export function activate(api: CodexHostWebApi): () => void {
           : [...cur.pinnedProjects, projectKey];
         return { ...cur, pinnedProjects };
       });
+    },
+    onTogglePinThread: (threadId) => {
+      persistSettings((cur) => {
+        const pinnedThreads = cur.pinnedThreads.includes(threadId)
+          ? cur.pinnedThreads.filter((k) => k !== threadId)
+          : [...cur.pinnedThreads, threadId];
+        return { ...cur, pinnedThreads };
+      });
+    },
+    onToggleSortProjects: () => {
+      persistSettings((cur) => ({
+        ...cur,
+        sortProjectTabsByStatus: !cur.sortProjectTabsByStatus,
+      }));
+    },
+    onToggleSortThreads: () => {
+      persistSettings((cur) => ({
+        ...cur,
+        sortThreadTabsByStatus: !cur.sortThreadTabsByStatus,
+      }));
     },
     onChangeTheme: (theme: ThemeId) => {
       persistSettings((cur) => ({ ...cur, theme }));
@@ -859,6 +886,7 @@ export function activate(api: CodexHostWebApi): () => void {
     locale = detectLocale();
     isDark = isDarkThemeActive();
     applyThemeMarks(api.dom, settings);
+    enterGuard.setEnabled(settings.enterInsertsNewline);
 
     const activeSession = api.session.getActive();
     rememberActiveSession(activeSession);
@@ -1025,6 +1053,7 @@ export function activate(api: CodexHostWebApi): () => void {
     stopTree?.();
     clearPendingNewPack();
     activeModalClose?.();
+    enterGuard.dispose();
     quotaOrbDock.dispose();
     contextLenPill.dispose();
     docEnhancer.dispose();
