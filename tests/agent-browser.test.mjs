@@ -181,6 +181,11 @@ test(
         res.end("Revenue: $42M\n");
         return;
       }
+      if (url.pathname === "/tab2") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(`<!doctype html><html><head><title>Second Tab</title></head><body><h1>Tab Two</h1></body></html>`);
+        return;
+      }
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(`<!doctype html>
 <html>
@@ -355,27 +360,83 @@ test(
       assert.equal(path.basename(confirmedDl.savedPath), "custom-renamed.txt");
       assert.equal(await readFile(confirmedDl.savedPath, "utf8"), "Revenue: $42M\n");
 
-      // F. Live WebSocket Viewer receives both JSON state and valid binary JPEG screencast frame!
+      // F. Live WebSocket Viewer: Viewport Sync (540x760), Multi-Tab Switch Back & Forth (monotonic seq!),
+      //    and Human Mouse Click + Chinese IME Text Input into <input>!
       const wsViewer = await wsMod.connectWebSocket(bridge.getWsUrl());
       let gotState = false;
-      let gotJpeg = false;
+      const receivedFrames = [];
       wsViewer.on("message", (data, isBinary) => {
         if (!isBinary && typeof data === "string") {
           const parsed = JSON.parse(data);
           if (parsed.type === "state" && parsed.snapshot?.running) gotState = true;
         } else if (isBinary && Buffer.isBuffer(data) && data.byteLength > 14) {
-          // Verify JPEG SOI magic bytes 0xFF 0xD8 immediately after 12-byte header
-          if (data[12] === 0xff && data[13] === 0xd8) gotJpeg = true;
+          if (data[12] === 0xff && data[13] === 0xd8) {
+            receivedFrames.push({
+              seq: data.readUInt32BE(0),
+              width: data.readUInt32BE(4),
+              height: data.readUInt32BE(8),
+            });
+          }
         }
       });
-      // Nudge viewport to trigger an immediate screencast frame
-      wsViewer.send(JSON.stringify({ type: "viewport", width: 800, height: 600, dpr: 1 }));
-      for (let i = 0; i < 60 && !(gotState && gotJpeg); i += 1) {
-        await new Promise((r) => setTimeout(r, 100));
+
+      // F1. Resize viewport to portrait sidebar size (540x760) and verify Chrome innerWidth/innerHeight matches 1:1!
+      wsViewer.send(JSON.stringify({ type: "viewport", width: 540, height: 760, dpr: 1.5 }));
+      for (let i = 0; i < 60 && !(gotState && receivedFrames.some((f) => f.width === 540 && f.height === 760)); i += 1) {
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      assert.equal(gotState, true, "Expected WS viewer to receive JSON state snapshot");
+      assert.ok(
+        receivedFrames.some((f) => f.width === 540 && f.height === 760),
+        `Expected 540x760 frame, got: ${JSON.stringify(receivedFrames)}`,
+      );
+      const vpDims = await browser.agentEvaluate(undefined, "({ w: window.innerWidth, h: window.innerHeight })");
+      assert.deepEqual(vpDims, { w: 540, h: 760 });
+
+      // F2. Click directly into #user-input via human mouse coords + verify live cursor sync ('text') + type ASCII + Chinese IME text!
+      const seenCursors = [];
+      browser.on("cursor", (c) => seenCursors.push(c));
+      await browser.agentEvaluate(undefined, `window.__m = []; document.addEventListener('mousedown', e => window.__m.push({x:e.clientX,y:e.clientY,t:e.target.id||e.target.tagName})); 'ok'`);
+      const inputCenter = await browser.agentEvaluate(
+        undefined,
+        `(() => { const r = document.getElementById('user-input').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`,
+      );
+      await browser.dispatchInput(undefined, { kind: "mouse", action: "move", x: inputCenter.x, y: inputCenter.y, button: "none", clickCount: 0, modifiers: 0 });
+      await new Promise((r) => setTimeout(r, 80));
+      assert.ok(seenCursors.includes("text"), `Expected live cursor 'text' over input, got: ${JSON.stringify(seenCursors)}`);
+      await browser.dispatchInput(undefined, { kind: "mouse", action: "down", x: inputCenter.x, y: inputCenter.y, button: "left", clickCount: 1, modifiers: 0 });
+      await browser.dispatchInput(undefined, { kind: "mouse", action: "up", x: inputCenter.x, y: inputCenter.y, button: "left", clickCount: 1, modifiers: 0 });
+      await browser.dispatchInput(undefined, { kind: "text", text: "Hi中文" });
+      const typedDiag = await browser.agentEvaluate(
+        undefined,
+        "({ val: document.getElementById('user-input').value, active: document.activeElement?.id, clicks: window.__m, x: " + inputCenter.x + ", y: " + inputCenter.y + " })",
+      );
+      assert.equal(typedDiag.val, "Hi中文", JSON.stringify(typedDiag));
+
+      // F3. Open Tab 2 -> inherits 540x760 viewport & advances seq -> switch BACK to Tab 1 -> immediately emits higher seq frame!
+      const tab1Id = (await browser.getStatus()).activeTabId;
+      const tab2 = await browser.openTab(`${baseUrl}/tab2`);
+      const tab2Dims = await browser.agentEvaluate(tab2.id, "({ w: window.innerWidth, h: window.innerHeight })");
+      assert.deepEqual(tab2Dims, { w: 540, h: 760 });
+      const seqBeforeSwitchBack = receivedFrames.at(-1)?.seq ?? 0;
+
+      await browser.selectTab(tab1Id);
+      for (let i = 0; i < 40 && (receivedFrames.at(-1)?.seq ?? 0) <= seqBeforeSwitchBack; i += 1) {
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      const latestAfterSwitchBack = receivedFrames.at(-1);
+      assert.ok(
+        latestAfterSwitchBack && latestAfterSwitchBack.seq > seqBeforeSwitchBack,
+        `Expected fresh higher-seq frame when switching back to Tab 1 (before=${seqBeforeSwitchBack}, after=${latestAfterSwitchBack?.seq})`,
+      );
+      // Verify frame seqs are strictly monotonic across all tab switches!
+      for (let i = 1; i < receivedFrames.length; i += 1) {
+        assert.ok(
+          receivedFrames[i].seq > receivedFrames[i - 1].seq,
+          `Frame seq must strictly increase across tab switches (${receivedFrames[i - 1].seq} -> ${receivedFrames[i].seq})`,
+        );
       }
       wsViewer.close();
-      assert.equal(gotState, true, "Expected WS viewer to receive JSON state snapshot");
-      assert.equal(gotJpeg, true, "Expected WS viewer to receive binary JPEG screencast frame");
 
       // G. Generated standalone CLI script works out of the box
       const cliOut = await execFileAsync(process.execPath, [bridge.getCliScriptPath(), "status"], {

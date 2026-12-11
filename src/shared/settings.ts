@@ -46,6 +46,8 @@ export interface RemuStudioSettings {
   compactSidebarCards: boolean;
   enableEmbedPdf: boolean;
   enableTextEditor: boolean;
+  /** Replace CodexHost's read-only File Workspace with the built-in offline CodeMirror 6 IDE (new/edit/rename/delete/search). */
+  enableWorkspaceIde: boolean;
   dockQuotaOrbInFooter: boolean;
   enableUnreadGlow: boolean;
   collapseNewSessionRow: boolean;
@@ -81,6 +83,8 @@ export interface RemuStudioSettings {
   pinnedThreads: string[];
   /** Custom project task-pack folders ("任务包") grouping conversations inside each project. */
   taskPacks: TaskPack[];
+  /** Additional local directory paths attached to each project (Multi-Root Workspace support). */
+  projectExtraDirs: Record<string, string[]>;
 }
 
 export const DEFAULT_SETTINGS: RemuStudioSettings = {
@@ -97,6 +101,7 @@ export const DEFAULT_SETTINGS: RemuStudioSettings = {
   compactSidebarCards: false,
   enableEmbedPdf: true,
   enableTextEditor: true,
+  enableWorkspaceIde: true,
   dockQuotaOrbInFooter: true,
   enableUnreadGlow: true,
   collapseNewSessionRow: false,
@@ -118,6 +123,7 @@ export const DEFAULT_SETTINGS: RemuStudioSettings = {
   pinnedProjects: [],
   pinnedThreads: [],
   taskPacks: [],
+  projectExtraDirs: {},
 };
 
 const VALID_THEMES = new Set<string>(THEMES.map((t) => t.id));
@@ -249,6 +255,96 @@ function sanitizePinnedThreads(raw: unknown): string[] {
   return sanitizeStringList(raw, 128);
 }
 
+export function normalizeDirPathKey(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed === "/" || /^[A-Za-z]:[/\\]?$/u.test(trimmed)) return trimmed;
+  return trimmed.replace(/[/\\]+$/u, "");
+}
+
+function sanitizeProjectExtraDirs(raw: unknown): Record<string, string[]> {
+  if (!isRecord(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const cleanKey = normalizeDirPathKey(k);
+    if (!cleanKey || cleanKey.length > 512 || !Array.isArray(v)) continue;
+    const dirs: string[] = [];
+    const seen = new Set<string>([cleanKey]);
+    for (const item of v) {
+      if (typeof item !== "string") continue;
+      const cleanDir = normalizeDirPathKey(item);
+      if (!cleanDir || cleanDir.length > 512 || seen.has(cleanDir)) continue;
+      seen.add(cleanDir);
+      dirs.push(cleanDir);
+      if (dirs.length >= 20) break;
+    }
+    if (dirs.length > 0) out[cleanKey] = dirs;
+  }
+  return out;
+}
+
+export function getProjectExtraDirs(
+  map: Readonly<Record<string, readonly string[]>>,
+  keys: ReadonlyArray<string | undefined>,
+  primaryRoot?: string,
+): string[] {
+  const primaryNorm = primaryRoot ? normalizeDirPathKey(primaryRoot) : "";
+  const seen = new Set<string>(primaryNorm ? [primaryNorm] : []);
+  const out: string[] = [];
+  for (const rawKey of keys) {
+    if (!rawKey) continue;
+    const key = normalizeDirPathKey(rawKey);
+    const list = map[rawKey] ?? map[key];
+    if (!list) continue;
+    for (const dir of list) {
+      const clean = normalizeDirPathKey(dir);
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function addProjectExtraDir(
+  map: Readonly<Record<string, readonly string[]>>,
+  projectKey: string,
+  dirPath: string,
+  primaryRoot?: string,
+): Record<string, string[]> {
+  const key = normalizeDirPathKey(projectKey);
+  const cleanDir = normalizeDirPathKey(dirPath);
+  const primaryNorm = primaryRoot ? normalizeDirPathKey(primaryRoot) : "";
+  if (!key || !cleanDir || (primaryNorm && cleanDir === primaryNorm)) {
+    return { ...(map as Record<string, string[]>) };
+  }
+  const existing = map[key] ? [...map[key]] : [];
+  if (existing.includes(cleanDir)) return { ...(map as Record<string, string[]>) };
+  return {
+    ...(map as Record<string, string[]>),
+    [key]: [...existing, cleanDir].slice(0, 20),
+  };
+}
+
+export function removeProjectExtraDir(
+  map: Readonly<Record<string, readonly string[]>>,
+  keys: ReadonlyArray<string | undefined>,
+  dirPath: string,
+): Record<string, string[]> {
+  const target = normalizeDirPathKey(dirPath);
+  const next: Record<string, string[]> = {};
+  const matchKeys = new Set(keys.filter(Boolean).map((k) => normalizeDirPathKey(k!)));
+  for (const [k, list] of Object.entries(map)) {
+    if (matchKeys.has(normalizeDirPathKey(k))) {
+      const filtered = list.filter((d) => normalizeDirPathKey(d) !== target);
+      if (filtered.length > 0) next[k] = filtered;
+    } else {
+      next[k] = [...list];
+    }
+  }
+  return next;
+}
+
 function sanitizeBrowserProfile(raw: unknown): string {
   if (typeof raw !== "string") return DEFAULT_SETTINGS.browserProfile;
   const clean = raw
@@ -331,6 +427,10 @@ export function normalizeSettings(raw: unknown): RemuStudioSettings {
       typeof raw.enableTextEditor === "boolean"
         ? raw.enableTextEditor
         : DEFAULT_SETTINGS.enableTextEditor,
+    enableWorkspaceIde:
+      typeof raw.enableWorkspaceIde === "boolean"
+        ? raw.enableWorkspaceIde
+        : DEFAULT_SETTINGS.enableWorkspaceIde,
     dockQuotaOrbInFooter:
       typeof raw.dockQuotaOrbInFooter === "boolean"
         ? raw.dockQuotaOrbInFooter
@@ -376,6 +476,7 @@ export function normalizeSettings(raw: unknown): RemuStudioSettings {
     pinnedProjects: sanitizePinnedProjects(raw.pinnedProjects),
     pinnedThreads: sanitizePinnedThreads(raw.pinnedThreads),
     taskPacks: sanitizeTaskPacks(raw.taskPacks),
+    projectExtraDirs: sanitizeProjectExtraDirs(raw.projectExtraDirs),
   };
 }
 

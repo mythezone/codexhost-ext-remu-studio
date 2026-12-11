@@ -23,7 +23,21 @@ import {
   writeLocalTextFile,
   type TextFileEncoding,
 } from "./file-ops.js";
+import {
+  createWorkspaceDir,
+  createWorkspaceTextFile,
+  deleteWorkspaceEntry,
+  listWorkspaceDir,
+  pickLocalDirNative,
+  readWorkspaceImagePreview,
+  renameWorkspaceEntry,
+  revealWorkspacePath,
+  searchWorkspaceFiles,
+  searchWorkspaceText,
+  validateLocalDir,
+} from "./workspace-fs.js";
 import { AgentBrowserBridgeServer, installHarnessMcpConfig } from "./mcp-bridge.js";
+import { getCopilotQuota } from "./copilot-quota.js";
 
 interface BackendContext {
   readonly extensionId: string;
@@ -312,6 +326,105 @@ export async function activate(ctx: BackendContext): Promise<() => Promise<void>
     return await httpServer.ensureStarted();
   });
 
+  // ── Built-in Workspace IDE File System RPC Handlers ──
+
+  ctx.handle("fs.listDir", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await listWorkspaceDir(
+      String(p.root ?? ""),
+      typeof p.dir === "string" ? p.dir : "",
+    );
+  });
+
+  ctx.handle("fs.createFile", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await createWorkspaceTextFile(
+      String(p.root ?? ""),
+      String(p.relativePath ?? ""),
+      typeof p.content === "string" ? p.content : "",
+    );
+  });
+
+  ctx.handle("fs.createDir", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await createWorkspaceDir(
+      String(p.root ?? ""),
+      String(p.relativePath ?? ""),
+    );
+  });
+
+  ctx.handle("fs.rename", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await renameWorkspaceEntry(
+      String(p.root ?? ""),
+      String(p.fromPath ?? ""),
+      String(p.toPath ?? ""),
+    );
+  });
+
+  ctx.handle("fs.delete", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await deleteWorkspaceEntry(
+      String(p.root ?? ""),
+      String(p.targetPath ?? ""),
+    );
+  });
+
+  ctx.handle("fs.searchFiles", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await searchWorkspaceFiles(
+      String(p.root ?? ""),
+      typeof p.query === "string" ? p.query : "",
+      typeof p.limit === "number" ? p.limit : 60,
+    );
+  });
+
+  ctx.handle("fs.searchText", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await searchWorkspaceText(
+      String(p.root ?? ""),
+      typeof p.query === "string" ? p.query : "",
+      {
+        caseSensitive: p.caseSensitive === true,
+        limit: typeof p.limit === "number" ? p.limit : 80,
+      },
+    );
+  });
+
+  ctx.handle("fs.readImage", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await readWorkspaceImagePreview(
+      String(p.root ?? ""),
+      String(p.relativePath ?? ""),
+    );
+  });
+
+  ctx.handle("fs.reveal", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    await revealWorkspacePath(String(p.path ?? ""));
+    return { ok: true };
+  });
+
+  ctx.handle("fs.validateDir", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await validateLocalDir(String(p.path ?? ""));
+  });
+
+  ctx.handle("fs.pickLocalDir", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    const chosen = await pickLocalDirNative(typeof p.prompt === "string" ? p.prompt : undefined);
+    if (!chosen) return { path: null };
+    const validated = await validateLocalDir(chosen);
+    return { path: validated.absolutePath, name: validated.name };
+  });
+
+  // ── Live GitHub Copilot Quota RPC Handler ──
+
+  ctx.handle("quota.copilot", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await getCopilotQuota(p.refresh === true);
+  });
+
   // ── Shared Cross-Project Agent Browser RPC Handlers ──
 
   ctx.handle("browser.status", async () => {
@@ -554,11 +667,12 @@ export async function activate(ctx: BackendContext): Promise<() => Promise<void>
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
     const target = p.target === "claude" || p.target === "copilot" ? p.target : "codex";
     await browserBridge.ensureStarted();
-    return await installHarnessMcpConfig(
+    const installed = await installHarnessMcpConfig(
       target,
       browserBridge.getStdioScriptPath(),
       browserBridge.getMcpUrl() || "http://127.0.0.1:9334/mcp",
     );
+    return { ...installed, configPath: installed.filePath, ok: true };
   });
 
   ctx.handle("browser.popoutChrome", async () => {

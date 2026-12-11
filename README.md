@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.4.0-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.5.0-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -67,10 +67,14 @@
 ### 5. 离线 EmbedPDF 预览、文本在线编辑保存与用量球停靠
 - **离线 EmbedPDF v3（PDFium WASM）**：完整离线打包在扩展内部，零外部网络请求、不误跳系统浏览器，支持全文检索、缩略图、目录大纲、批注高亮、签名、表单与深浅色主题同步，也可一键切回原生预览。
 - **文档在线编辑保存**：在右侧文本 / 代码 / Markdown 预览栏增加「编辑」按钮（快捷键 `Ctrl/⌘+E`），支持行号、查找替换、`Ctrl/⌘+S` 原子写入以及并发修改冲突检测（防止覆盖 Agent 刚刚改写的文件）。
-- **悬浮配额球水平停靠**：将新版 CodexHost 右侧边缘的悬浮用量球水平收纳至对话底部状态栏（与 GitLab 仓库等插件同行排列），点击依然完整弹出各 Harness 用量详情。
+- **悬浮配额球水平停靠 + GitHub Copilot 实时用量**：将新版 CodexHost 右侧边缘的悬浮用量球水平收纳至对话底部状态栏（与 GitLab 仓库等插件同行排列），并在原有 Gemini / Codex / Cursor 之外实时接入 **GitHub Copilot** 用量环与弹层详情（套餐徽章、剩余次数、重置倒计时，与原生刷新按钮联动）。
 - **便捷导航**：`reMU 界面工坊` 设置页左上角新增「← 返回对话」按钮，无需手动点选侧栏对话即可一键回到上次会话。
 
-### 6. 跨项目共享 Agent 交互浏览器（持久化 Chrome + 内置 MCP / CDP / CLI）
+### 6. 内置离线 CodeMirror 6 多根目录 IDE & 项目多本地目录
+- **开源离线 CodeMirror 6 工作区 IDE**：直接取代 CodexHost 本地只读文件工作区（远程会话保持原生，并保留右上角一键「原生」回退），支持**直接新建文本文档与文件夹**（含一键新建 `notes.md` / `untitled.txt`）、15+ 编程语言高亮、代码折叠、多光标、查找替换、重命名、删除、全项目全文搜索跳转、Markdown 实时预览、图片预览与 `Ctrl/⌘+S` 原子防冲突保存。
+- **单项目多本地目录（补齐原版 Codex 多目录体验）**：在侧栏项目右键菜单、顶部项目标签右键菜单或 IDE 顶栏点击 **「添加 / 管理本地目录…」**，通过系统原生文件夹选择器（macOS / Windows / Linux）或手动路径即可为同一项目挂接多个本地目录；IDE 自动切换为多根目录资源树（可折叠分组、跨目录重名标签互不冲突、跨全部目录过滤与全文检索），并支持一键将项目全部本地目录路径插入当前对话输入框。
+
+### 7. 跨项目共享 Agent 交互浏览器（持久化 Chrome + 内置 MCP / CDP / CLI）
 - **全面接管侧栏浏览器（支持一键切回原生）**：自动接管 CodexHost 桌面端（Tauri WKWebView/WebView2）与 Web 端内置侧栏浏览器，同时在顶部标签栏提供一键快捷展开入口；底层驱动本机 Chrome / Edge / Brave 持久化 Profile（`~/.codexhost/remu-browser/profiles/<name>`），跨项目、跨对话共享登录态与 Cookie，彻底免去每次让 Agent 重新登录的烦恼。
 - **人机协同实时画面与内置标准 MCP Server + CDP 端点**：
   - 本地通过零依赖回环 WebSocket 推流 30–60fps 高清画面与键鼠/中文输入法/粘贴交互（远程 LAN / iPad 自动降级至宿主鉴权 RPC 轮询）。
@@ -129,6 +133,18 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.5.0**
+  - **项目支持添加多个本地目录（补齐原版 Codex 多目录体验）**：
+    - 在侧栏项目右键/`⋯` 菜单、顶部项目标签右键菜单与工作区 IDE 顶栏新增 **「添加 / 管理本地目录…」**（支持 macOS / Windows / Linux 系统原生目录选择弹窗、手动路径校验与 `~/` 展开），可将多个本地代码仓库或文档目录挂接到同一个 CodexHost 项目并持久化保存，支持一键将全部目录路径插入当前对话输入框。
+    - 内置 IDE 自动升级为 **多根目录工作区（Multi-Root Explorer）**：以可折叠分组展示主目录与所有附加目录（各根目录支持独立新建文件/文件夹与移除）、按绝对路径隔离标签页（多目录同名 `README.md` 可同时打开并自动区分来源），并支持跨全部根目录的文件过滤与全文搜索跳转。
+  - **配额悬浮球新增 GitHub Copilot 实时用量**：
+    - 后端新增只读 `quota.copilot` RPC，自动发现本机 GitHub Copilot / `gh` 登录态并实时查询 `api.github.com/copilot_internal/user` 配额（零 Token 泄露至前端、3 分钟缓存并支持手动强制刷新）。
+    - 在对话底部水平配额胶囊中将 **GitHub Copilot** 作为第 4 枚实时环形用量指示器与 Gemini / Codex / Cursor 并列展示（自动消除冗余 `+1`），点击展开的原生配额弹层中同步注入风格一致的 **GitHub Copilot** 卡片（套餐标识、高级请求剩余百分比与次数、进度条及重置倒计时，点击弹层刷新按钮同步更新）。
+  - **内置离线开源 CodeMirror 6 IDE 取代只读文件工作区**：
+    - 离线打包 CodeMirror 6 引擎（支持 JS/TS/JSX/TSX、Python、Rust、Go、C/C++、HTML、CSS、JSON、Markdown、YAML、SQL、XML 等 15+ 语言，随宿主自动切换深浅色主题），解决原工作区无法直接新建文本文档的问题，提供一键新建文档/文件夹、行内重命名、删除、全文检索跳转、Markdown 预览、图片查看与 `Ctrl/⌘+S` 原子防冲突保存（保留一键「原生」回退，远程主机自动保持原生树）。
+  - **内置 Agent 交互浏览器流畅度与交互全面精修**：
+    - 修复浏览器画面卡顿、视口宽高不同步与高 DPI 点击偏移（强制 2× 渲染配合 `deviceScaleFactor: 0` 实现 1:1 坐标点击），采用全局单调 `globalFrameSeq` + 切标签即时首帧推送彻底解决切回旧标签黑屏/不刷新问题。
+    - 新增真 `<textarea>` 输入/中文输入法/粘贴承接、页面实时鼠标指针样式同步（`text`/`pointer`/`grab` 等）以及输入框闪动光标定时补帧；启动参数彻底禁用 Chrome 自动更新检测；移除地址栏下方闲置浅蓝条（仅 Agent 活跃操作时浮层提示）；修复 `Agent / MCP` 一键写入响应与抽屉底部日志遮蔽问题。
 - **v0.4.0**
   - **跨项目共享 Agent 交互浏览器（全面接管 CodexHost 默认侧栏浏览器）**：
     - 零新增运行时依赖实现 RFC 6455 WebSocket 引擎、Chrome CDP 持久化浏览器管理器与标准 Streamable HTTP MCP Server（18 项工具：`browser_status` / `browser_tabs` / `browser_navigate` / `browser_snapshot` / `browser_click` / `browser_fill` / `browser_type` / `browser_press_key` / `browser_hover` / `browser_scroll` / `browser_screenshot` / `browser_evaluate` / `browser_wait_for` / `browser_handle_dialog` / `browser_console` / `browser_network` / `browser_cookies` / `browser_downloads`）。

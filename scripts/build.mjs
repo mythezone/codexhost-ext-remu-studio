@@ -142,6 +142,25 @@ try {
 
   await bundleEmbedPdfAssets(stage);
 
+  // Build offline same-origin CodeMirror 6 IDE runtime (`ide/codemirror.mjs`, < 2 MiB)
+  const ideOutPath = path.join(stage, "ide", "codemirror.mjs");
+  await mkdir(path.dirname(ideOutPath), { recursive: true });
+  await build({
+    entryPoints: ["src/ide/codemirror-runtime.ts"],
+    outfile: ideOutPath,
+    format: "esm",
+    platform: "browser",
+    target: "es2022",
+    bundle: true,
+    minify: true,
+    charset: "utf8",
+  });
+  const ideBytes = (await readFile(ideOutPath)).byteLength;
+  if (ideBytes > MAX_SCRIPT_BYTES) {
+    throw new Error(`ide/codemirror.mjs (${ideBytes} bytes) exceeds CodexHost 2 MiB script limit!`);
+  }
+  console.log(`Built offline CodeMirror 6 IDE runtime ide/codemirror.mjs (${(ideBytes / 1024).toFixed(0)} KB)`);
+
   // Copy bundled Nano Banana 3D studio icon assets (`assets/icons/*.png` + `assets/icons/index.json`)
   const iconsSrcDir = path.resolve("assets/icons");
   if (existsSync(iconsSrcDir)) {

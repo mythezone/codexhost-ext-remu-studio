@@ -43,6 +43,7 @@ import {
 export interface TaskPackCallbacks {
   describeHarness(harnessId: string): { name: string; icon?: string } | undefined;
   onCreatePack(projectKey: string, initialSessionId?: string): void;
+  onManageProjectDirs?(projectKey: string): void;
   onNewChatInPack(projectKey: string, packId: string): void;
   onCustomizePack(packId: string): void;
   onRenamePack(packId: string, nextName: string): void;
@@ -604,6 +605,20 @@ export class TaskPackManager {
         "folderPlus",
       );
       frag.append(btn);
+      const proj = this.latestIndex?.projects.get(ctx.projectKey);
+      if (!proj?.isRemote && this.callbacks.onManageProjectDirs) {
+        frag.append(
+          this.makeNativeMenuButton(
+            tr(locale, "projectDirsManage"),
+            "manage-project-dirs",
+            () => {
+              closeNativeOpenMenu(nativeMenu);
+              this.callbacks.onManageProjectDirs?.(ctx.projectKey);
+            },
+            "folderOpen",
+          ),
+        );
+      }
     } else if (ctx.kind === "session" && ctx.sessionId) {
       const sid = ctx.sessionId;
       const packs = getPacksForProject(this.latestSettings.taskPacks, ctx.projectKey);
@@ -736,6 +751,14 @@ export class TaskPackManager {
         icon: "folderPlus",
         run: () => this.callbacks.onCreatePack(ctx.projectKey),
       });
+      const proj = this.latestIndex?.projects.get(ctx.projectKey);
+      if (!proj?.isRemote && this.callbacks.onManageProjectDirs) {
+        items.push({
+          label: tr(locale, "projectDirsManage"),
+          icon: "folderOpen",
+          run: () => this.callbacks.onManageProjectDirs?.(ctx.projectKey),
+        });
+      }
     } else if (ctx.kind === "session" && ctx.sessionId && this.latestSettings) {
       const sid = ctx.sessionId;
       const packs = getPacksForProject(this.latestSettings.taskPacks, ctx.projectKey);

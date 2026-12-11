@@ -7,6 +7,12 @@
 export type UiIconId =
   | "folder"
   | "folderPlus"
+  | "file"
+  | "filePlus"
+  | "search"
+  | "sidebar"
+  | "save"
+  | "eye"
   | "edit"
   | "palette"
   | "sparkles"
@@ -48,6 +54,18 @@ const UI_ICON_PATHS: Readonly<Record<UiIconId, string>> = {
     '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l1.8 2h9A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-11Z"/>',
   folderPlus:
     '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l1.8 2h9A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-11Z"/><path d="M12 10.5v5M9.5 13h5"/>',
+  file:
+    '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  filePlus:
+    '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11.5v5M9.5 14h5"/>',
+  search:
+    '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/>',
+  sidebar:
+    '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+  save:
+    '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
+  eye:
+    '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
   edit:
     '<path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4L16.5 3.5Z"/>',
   palette:
@@ -226,7 +244,17 @@ const BUNDLED_HARNESS_GLYPHS: ReadonlyArray<readonly [RegExp, BundledHarnessGlyp
     },
   ],
   [
-    /qwen|kimi|aider|goose|cline|windsurf|copilot/iu,
+    /copilot/iu,
+    {
+      color: "#8B949E",
+      body:
+        '<path d="M5 10.5C5 7.5 7.8 5.5 12 5.5s7 2 7 5v1.5c1.1.4 1.8 1.3 1.8 2.5v1.8c0 .9-.7 1.7-1.6 1.9l-2.3.5c-1.5.3-3.2.5-4.9.5s-3.4-.2-4.9-.5l-2.3-.5c-.9-.2-1.6-1-1.6-1.9v-1.8c0-1.2.7-2.1 1.8-2.5v-1.5Z" fill="currentColor" opacity="0.24" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>' +
+        '<rect x="7.5" y="10.2" width="3.3" height="3.8" rx="1.4" fill="currentColor" stroke="none"/>' +
+        '<rect x="13.2" y="10.2" width="3.3" height="3.8" rx="1.4" fill="currentColor" stroke="none"/>',
+    },
+  ],
+  [
+    /qwen|kimi|aider|goose|cline|windsurf/iu,
     {
       color: "#8B5CF6",
       body:

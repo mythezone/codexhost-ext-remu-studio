@@ -425,6 +425,10 @@ export class CdpBrowserManager extends EventEmitter {
   private readonly downloads = new Map<string, InternalDownload>();
   private activeTabId: string | null = null;
   private viewerCount = 0;
+  private globalFrameSeq = 0;
+  private desiredViewport: { width: number; height: number; deviceScaleFactor: number } = {
+    ...DEFAULT_VIEWPORT,
+  };
   private agentActivity: BrowserAgentActivity | null = null;
   private agentActivityTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -681,7 +685,7 @@ export class CdpBrowserManager extends EventEmitter {
       port = await findFreePort(this.preferredCdpPort);
 
       const args = [
-        ...(headed ? [] : ["--headless=new"]),
+        ...(headed ? [] : ["--headless=new", "--force-device-scale-factor=2"]),
         ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
         `--remote-debugging-port=${port}`,
         "--remote-debugging-address=127.0.0.1",
@@ -690,6 +694,18 @@ export class CdpBrowserManager extends EventEmitter {
         "--disable-blink-features=AutomationControlled",
         "--no-first-run",
         "--no-default-browser-check",
+        "--disable-component-update",
+        "--disable-background-networking",
+        "--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT",
+        "--disable-infobars",
+        "--disable-sync",
+        "--disable-default-apps",
+        "--disable-domain-reliability",
+        "--no-pings",
+        "--no-service-autorun",
+        "--metrics-recording-only",
+        "--hide-crash-restore-bubble",
+        "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,CalculateNativeWinOcclusion,ChromeWhatsNewUI,ChromeLabs,IPH_DemoMode",
         "--disable-background-timer-throttling",
         "--disable-backgrounding-occluded-windows",
         "--disable-renderer-backgrounding",
@@ -700,6 +716,12 @@ export class CdpBrowserManager extends EventEmitter {
       const child = spawn(exe, args, {
         stdio: ["ignore", "ignore", "pipe"],
         detached: false,
+        env: {
+          ...process.env,
+          GOOGLE_API_KEY: "no",
+          GOOGLE_DEFAULT_CLIENT_ID: "no",
+          GOOGLE_DEFAULT_CLIENT_SECRET: "no",
+        },
       });
       this.proc = child;
 
@@ -841,6 +863,20 @@ export class CdpBrowserManager extends EventEmitter {
     });
   }
 
+  /** Zero-overhead fire-and-forget CDP send for high-frequency screencast acks, mouseMove & wheel. */
+  private fireCdp(method: string, params: Record<string, unknown> = {}, sessionId?: string): void {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== 1) return;
+    const id = ++this.cdpCallId;
+    const payload: Record<string, unknown> = { id, method, params };
+    if (sessionId) payload.sessionId = sessionId;
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {
+      // Ignore transient socket drop.
+    }
+  }
+
   private onCdpMessage(raw: string): void {
     let msg: Record<string, unknown>;
     try {
@@ -910,7 +946,20 @@ export class CdpBrowserManager extends EventEmitter {
             : [...this.tabs.keys()].at(-1) ?? null;
           this.activeTabId = opener;
           if (opener && this.viewerCount > 0) {
-            await this.ensureScreencastForActiveTab();
+            const openerTab = this.tabs.get(opener);
+            if (openerTab) {
+              if (
+                openerTab.viewport.width !== this.desiredViewport.width ||
+                openerTab.viewport.height !== this.desiredViewport.height ||
+                openerTab.viewport.deviceScaleFactor !== this.desiredViewport.deviceScaleFactor
+              ) {
+                openerTab.viewport = { ...this.desiredViewport };
+                await this.applyViewport(openerTab);
+                openerTab.screencastActive = false;
+              }
+              await this.ensureScreencastForActiveTab();
+              await this.pushImmediateFrame(openerTab);
+            }
           }
         }
         this.broadcastState();
@@ -979,8 +1028,8 @@ export class CdpBrowserManager extends EventEmitter {
       const meta = (params.metadata && typeof params.metadata === "object"
         ? params.metadata
         : {}) as Record<string, unknown>;
-      void this.sendCdp("Page.screencastFrameAck", { sessionId: ackId }, sessionId).catch(() => undefined);
-      if (!b64) return;
+      this.fireCdp("Page.screencastFrameAck", { sessionId: ackId }, sessionId);
+      if (!b64 || tab.targetId !== this.activeTabId) return;
       const jpeg = Buffer.from(b64, "base64");
       const width =
         typeof meta.deviceWidth === "number" && meta.deviceWidth > 0
@@ -990,16 +1039,25 @@ export class CdpBrowserManager extends EventEmitter {
         typeof meta.deviceHeight === "number" && meta.deviceHeight > 0
           ? Math.round(meta.deviceHeight)
           : tab.viewport.height;
-      tab.frameSeq += 1;
+      this.globalFrameSeq += 1;
+      tab.frameSeq = this.globalFrameSeq;
       const packet: ScreencastFramePacket = {
         tabId: tab.targetId,
-        seq: tab.frameSeq,
+        seq: this.globalFrameSeq,
         width,
         height,
         jpeg,
       };
       tab.latestFrame = packet;
       this.emit("frame", packet);
+      return;
+    }
+
+    if (method === "Runtime.bindingCalled") {
+      if (params.name === "__remuCursor" && tab.targetId === this.activeTabId) {
+        const cursor = typeof params.payload === "string" && params.payload.length <= 32 ? params.payload : "default";
+        this.emit("cursor", cursor);
+      }
       return;
     }
 
@@ -1013,7 +1071,9 @@ export class CdpBrowserManager extends EventEmitter {
       tab.loading = false;
       await this.refreshTabNavState(tab);
       this.broadcastState();
-      if (this.viewerCount > 0 && tab.targetId === this.activeTabId) {
+      // Only push a manual screenshot if screencast hasn't delivered any frame yet;
+      // avoid calling Page.captureScreenshot on every subframe load (which stalls Chrome's compositor!).
+      if (this.viewerCount > 0 && tab.targetId === this.activeTabId && !tab.latestFrame) {
         void this.pushImmediateFrame(tab);
       }
       return;
@@ -1269,20 +1329,84 @@ export class CdpBrowserManager extends EventEmitter {
         networkLogs: [],
         snapshotRefs: new Map(),
         screencastActive: false,
-        viewport: { ...DEFAULT_VIEWPORT },
+        viewport: { ...this.desiredViewport },
         latestFrame: null,
         frameSeq: 0,
       };
       this.tabs.set(targetId, tab);
       this.sessionToTarget.set(sessionId, targetId);
 
-      // Enable required domains & stealth ordinary UA on every page!
+      // Enable required domains, stealth ordinary UA, cursor sync & blinking caret bridge on every page!
+      const cursorCaretBridgeScript = `(() => {
+        if (window.__remuUiBridgeInstalled) return;
+        window.__remuUiBridgeInstalled = true;
+        let lastCursor = "";
+        let lastProbeAt = 0;
+        const isTextEditable = (el) => {
+          if (!el || el.nodeType !== 1) return false;
+          if (el.isContentEditable) return true;
+          if (el.tagName === "TEXTAREA") return true;
+          if (el.tagName === "INPUT") {
+            const t = (el.type || "text").toLowerCase();
+            return !["button","submit","reset","checkbox","radio","file","range","color","hidden"].includes(t);
+          }
+          return false;
+        };
+        const resolveCursor = (el) => {
+          if (!el || el.nodeType !== 1) return "default";
+          const cs = getComputedStyle(el).cursor;
+          if (cs && cs !== "auto") return cs;
+          if (isTextEditable(el)) return "text";
+          if (el.closest && el.closest("a[href], button, [role='button'], summary, select, label")) return "pointer";
+          return "default";
+        };
+        document.addEventListener("mousemove", (e) => {
+          const now = performance.now();
+          if (now - lastProbeAt < 50) return;
+          lastProbeAt = now;
+          const next = resolveCursor(e.target);
+          if (next !== lastCursor) {
+            lastCursor = next;
+            try { window.__remuCursor?.(next); } catch {}
+          }
+        }, { passive: true, capture: true });
+        let caretTimer = null;
+        let tickEl = null;
+        let flip = false;
+        const stopCaretTick = () => {
+          if (caretTimer !== null) { clearInterval(caretTimer); caretTimer = null; }
+          if (tickEl) { tickEl.remove(); tickEl = null; }
+        };
+        const startCaretTick = () => {
+          if (caretTimer !== null) return;
+          tickEl = document.createElement("div");
+          tickEl.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;pointer-events:none;z-index:2147483647;opacity:0.02;background:#888;";
+          (document.documentElement || document.body)?.appendChild(tickEl);
+          caretTimer = setInterval(() => {
+            if (!isTextEditable(document.activeElement)) { stopCaretTick(); return; }
+            flip = !flip;
+            if (tickEl) tickEl.style.opacity = flip ? "0.02" : "0.01";
+          }, 530);
+        };
+        document.addEventListener("focusin", (e) => {
+          if (isTextEditable(e.target)) startCaretTick();
+          else stopCaretTick();
+        }, { passive: true, capture: true });
+        document.addEventListener("focusout", () => {
+          setTimeout(() => { if (!isTextEditable(document.activeElement)) stopCaretTick(); }, 40);
+        }, { passive: true, capture: true });
+      })();`;
+
       await Promise.all([
         this.sendCdp("Page.enable", {}, sessionId).catch(() => undefined),
         this.sendCdp("Runtime.enable", {}, sessionId).catch(() => undefined),
         this.sendCdp("Network.enable", {}, sessionId).catch(() => undefined),
         this.sendCdp("DOM.enable", {}, sessionId).catch(() => undefined),
         this.sendCdp("Page.setInterceptFileChooserDialog", { enabled: true }, sessionId).catch(() => undefined),
+        this.sendCdp("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId).catch(() => undefined),
+        this.sendCdp("Runtime.addBinding", { name: "__remuCursor" }, sessionId).catch(() => undefined),
+        this.sendCdp("Page.addScriptToEvaluateOnNewDocument", { source: cursorCaretBridgeScript }, sessionId).catch(() => undefined),
+        this.sendCdp("Runtime.evaluate", { expression: cursorCaretBridgeScript }, sessionId).catch(() => undefined),
         this.ordinaryUserAgent
           ? this.sendCdp(
               "Emulation.setUserAgentOverride",
@@ -1326,13 +1450,18 @@ export class CdpBrowserManager extends EventEmitter {
   }
 
   private async applyViewport(tab: InternalTab): Promise<void> {
+    // Use deviceScaleFactor: 0 (native DPR from --force-device-scale-factor=2 or real OS window)
+    // so Chromium renders crisp Retina pixels WITHOUT synthetic DPR emulation shifting
+    // Input.dispatchMouseEvent coordinates by (x / dpr, y / dpr)!
     await this.sendCdp(
       "Emulation.setDeviceMetricsOverride",
       {
         width: tab.viewport.width,
         height: tab.viewport.height,
-        deviceScaleFactor: tab.viewport.deviceScaleFactor,
+        deviceScaleFactor: 0,
         mobile: false,
+        screenWidth: tab.viewport.width,
+        screenHeight: tab.viewport.height,
       },
       tab.sessionId,
     ).catch(() => undefined);
@@ -1363,13 +1492,14 @@ export class CdpBrowserManager extends EventEmitter {
       const want = this.viewerCount > 0 && tab === active;
       if (want && !tab.screencastActive) {
         tab.screencastActive = true;
+        // Match native 2x Retina backing store cleanly with crisp compact JPEG quality (avoids CPU downscaling!).
         await this.sendCdp(
           "Page.startScreencast",
           {
             format: "jpeg",
-            quality: 82,
-            maxWidth: Math.min(2200, Math.round(tab.viewport.width * tab.viewport.deviceScaleFactor)),
-            maxHeight: Math.min(2200, Math.round(tab.viewport.height * tab.viewport.deviceScaleFactor)),
+            quality: 70,
+            maxWidth: Math.min(1800, Math.round(tab.viewport.width * 2)),
+            maxHeight: Math.min(1800, Math.round(tab.viewport.height * 2)),
             everyNthFrame: 1,
           },
           tab.sessionId,
@@ -1387,20 +1517,22 @@ export class CdpBrowserManager extends EventEmitter {
   }
 
   private async pushImmediateFrame(tab: InternalTab): Promise<void> {
-    if (!this.isRunning() || this.viewerCount <= 0) return;
+    if (!this.isRunning() || this.viewerCount <= 0 || tab.targetId !== this.activeTabId) return;
     try {
       const res = await this.sendCdp(
         "Page.captureScreenshot",
-        { format: "jpeg", quality: 82 },
+        { format: "jpeg", quality: 76 },
         tab.sessionId,
         5000,
       );
+      if (tab.targetId !== this.activeTabId) return;
       const data = typeof res.data === "string" ? res.data : "";
       if (!data) return;
-      tab.frameSeq += 1;
+      this.globalFrameSeq += 1;
+      tab.frameSeq = this.globalFrameSeq;
       const packet: ScreencastFramePacket = {
         tabId: tab.targetId,
-        seq: tab.frameSeq,
+        seq: this.globalFrameSeq,
         width: tab.viewport.width,
         height: tab.viewport.height,
         jpeg: Buffer.from(data, "base64"),
@@ -1412,22 +1544,27 @@ export class CdpBrowserManager extends EventEmitter {
     }
   }
 
-  async setViewport(tabId: string | undefined, width: number, height: number, dpr = 2): Promise<void> {
-    await this.ensureRunning();
-    const tab = this.getActiveTab(tabId);
-    if (!tab) return;
+  async setViewport(tabId: string | undefined, width: number, height: number, dpr = 1.5): Promise<void> {
     const w = Math.max(280, Math.min(2560, Math.round(width)));
     const h = Math.max(200, Math.min(2000, Math.round(height)));
-    const scale = Math.max(1, Math.min(2, Number.isFinite(dpr) ? dpr : 2));
-    if (tab.viewport.width === w && tab.viewport.height === h && tab.viewport.deviceScaleFactor === scale) {
-      return;
-    }
+    const scale = Math.max(1, Math.min(2, Number.isFinite(dpr) ? dpr : 1.5));
+    this.desiredViewport = { width: w, height: h, deviceScaleFactor: scale };
+    if (!this.isRunning()) return;
+    const tab = this.getActiveTab(tabId);
+    if (!tab) return;
+    const changed =
+      tab.viewport.width !== w ||
+      tab.viewport.height !== h ||
+      tab.viewport.deviceScaleFactor !== scale;
     tab.viewport = { width: w, height: h, deviceScaleFactor: scale };
+    if (!changed) return;
     await this.applyViewport(tab);
     if (tab.screencastActive) {
       tab.screencastActive = false;
       await this.sendCdp("Page.stopScreencast", {}, tab.sessionId).catch(() => undefined);
       await this.ensureScreencastForActiveTab();
+    } else if (this.viewerCount > 0) {
+      await this.pushImmediateFrame(tab);
     }
   }
 
@@ -1449,13 +1586,14 @@ export class CdpBrowserManager extends EventEmitter {
     }
     // Capture a fresh frame on demand when polling (remote/iPad fallback mode).
     try {
-      const res = await this.sendCdp("Page.captureScreenshot", { format: "jpeg", quality: 78 }, tab.sessionId);
+      const res = await this.sendCdp("Page.captureScreenshot", { format: "jpeg", quality: 74 }, tab.sessionId);
       const data = typeof res.data === "string" ? res.data : "";
       if (!data) return null;
-      tab.frameSeq += 1;
+      this.globalFrameSeq += 1;
+      tab.frameSeq = this.globalFrameSeq;
       return {
         tabId: tab.targetId,
-        seq: tab.frameSeq,
+        seq: this.globalFrameSeq,
         width: tab.viewport.width,
         height: tab.viewport.height,
         base64: data,
@@ -1488,7 +1626,24 @@ export class CdpBrowserManager extends EventEmitter {
     if (!tab) throw new Error(`Tab not found: ${tabId}`);
     this.activeTabId = tab.targetId;
     await this.sendCdp("Target.activateTarget", { targetId: tab.targetId }).catch(() => undefined);
+    await this.sendCdp("Page.bringToFront", {}, tab.sessionId).catch(() => undefined);
+    await this.sendCdp("Emulation.setFocusEmulationEnabled", { enabled: true }, tab.sessionId).catch(() => undefined);
+    // Keep every tab's viewport matched to the viewer's actual container size!
+    if (
+      tab.viewport.width !== this.desiredViewport.width ||
+      tab.viewport.height !== this.desiredViewport.height ||
+      tab.viewport.deviceScaleFactor !== this.desiredViewport.deviceScaleFactor
+    ) {
+      tab.viewport = { ...this.desiredViewport };
+      await this.applyViewport(tab);
+      if (tab.screencastActive) {
+        tab.screencastActive = false;
+        await this.sendCdp("Page.stopScreencast", {}, tab.sessionId).catch(() => undefined);
+      }
+    }
     await this.ensureScreencastForActiveTab();
+    // Always push an immediate fresh frame on tab switch so idle tabs repaint instantaneously!
+    await this.pushImmediateFrame(tab);
     this.broadcastState();
     return this.getStatus();
   }
@@ -1506,8 +1661,25 @@ export class CdpBrowserManager extends EventEmitter {
     this.tabs.delete(tabId);
     this.sessionToTarget.delete(tab.sessionId);
     if (this.activeTabId === tabId) {
-      this.activeTabId = [...this.tabs.keys()].at(-1) ?? null;
-      await this.ensureScreencastForActiveTab();
+      const nextId = [...this.tabs.keys()].at(-1) ?? null;
+      this.activeTabId = nextId;
+      if (nextId) {
+        const nextTab = this.tabs.get(nextId);
+        if (nextTab) {
+          await this.sendCdp("Target.activateTarget", { targetId: nextTab.targetId }).catch(() => undefined);
+          if (
+            nextTab.viewport.width !== this.desiredViewport.width ||
+            nextTab.viewport.height !== this.desiredViewport.height ||
+            nextTab.viewport.deviceScaleFactor !== this.desiredViewport.deviceScaleFactor
+          ) {
+            nextTab.viewport = { ...this.desiredViewport };
+            await this.applyViewport(nextTab);
+            nextTab.screencastActive = false;
+          }
+          await this.ensureScreencastForActiveTab();
+          await this.pushImmediateFrame(nextTab);
+        }
+      }
     }
     this.broadcastState();
     return this.getStatus();
@@ -1562,23 +1734,24 @@ export class CdpBrowserManager extends EventEmitter {
           : event.action === "up"
             ? "mouseReleased"
             : "mouseMoved";
-      await this.sendCdp(
-        "Input.dispatchMouseEvent",
-        {
-          type,
-          x: event.x,
-          y: event.y,
-          button: event.button,
-          clickCount: event.clickCount,
-          modifiers: event.modifiers,
-        },
-        tab.sessionId,
-      ).catch(() => undefined);
+      const payload = {
+        type,
+        x: event.x,
+        y: event.y,
+        button: event.button,
+        clickCount: event.clickCount,
+        modifiers: event.modifiers,
+      };
+      if (type === "mouseMoved") {
+        this.fireCdp("Input.dispatchMouseEvent", payload, tab.sessionId);
+        return;
+      }
+      await this.sendCdp("Input.dispatchMouseEvent", payload, tab.sessionId).catch(() => undefined);
       return;
     }
 
     if (event.kind === "wheel") {
-      await this.sendCdp(
+      this.fireCdp(
         "Input.dispatchMouseEvent",
         {
           type: "mouseWheel",
@@ -1589,12 +1762,22 @@ export class CdpBrowserManager extends EventEmitter {
           modifiers: event.modifiers,
         },
         tab.sessionId,
-      ).catch(() => undefined);
+      );
       return;
     }
 
     if (event.kind === "key") {
       const type = event.action === "down" ? (event.text ? "keyDown" : "rawKeyDown") : "keyUp";
+      // Map macOS / cross-platform editing shortcuts so Cmd+A / Cmd+Z / Cmd+X / Cmd+C work inside web inputs!
+      const commands: string[] = [];
+      if (event.action === "down" && (event.modifiers & 4 || event.modifiers & 2)) {
+        const lower = event.key.toLowerCase();
+        if (lower === "a") commands.push("selectAll");
+        else if (lower === "z") commands.push(event.modifiers & 8 ? "redo" : "undo");
+        else if (lower === "y") commands.push("redo");
+        else if (lower === "x") commands.push("cut");
+        else if (lower === "c") commands.push("copy");
+      }
       await this.sendCdp(
         "Input.dispatchKeyEvent",
         {
@@ -1605,6 +1788,7 @@ export class CdpBrowserManager extends EventEmitter {
           nativeVirtualKeyCode: event.keyCode,
           modifiers: event.modifiers,
           ...(event.text ? { text: event.text, unmodifiedText: event.text } : {}),
+          ...(commands.length > 0 ? { commands } : {}),
         },
         tab.sessionId,
       ).catch(() => undefined);
@@ -1892,7 +2076,7 @@ export class CdpBrowserManager extends EventEmitter {
       }
       for (const t of this.tabs.values()) t.agentControlled = false;
       this.broadcastState();
-    }, 8000);
+    }, 3000);
     this.agentActivityTimer.unref();
     this.broadcastState();
   }

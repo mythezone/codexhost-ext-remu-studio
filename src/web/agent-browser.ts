@@ -181,13 +181,17 @@ class AgentBrowserClient {
   private pollTimer: number | null = null;
   private statusPollTimer: number | null = null;
   private lastPolledSeq = 0;
+  private lastActiveTabId: string | null = null;
   private activeViewCount = 0;
   private disposed = false;
   private lastConfigSig = "";
   private decodingFrame = false;
+  private pendingBinaryBuf: ArrayBuffer | null = null;
+  private lastViewport: { width: number; height: number; dpr: number } | null = null;
 
   private readonly statusListeners = new Set<() => void>();
   private readonly frameListeners = new Set<() => void>();
+  private readonly cursorListeners = new Set<(cursor: string) => void>();
 
   constructor(private readonly backend?: BrowserBackendApi) {}
 
@@ -199,6 +203,11 @@ class AgentBrowserClient {
   onFrame(listener: () => void): () => void {
     this.frameListeners.add(listener);
     return () => this.frameListeners.delete(listener);
+  }
+
+  onCursor(listener: (cursor: string) => void): () => void {
+    this.cursorListeners.add(listener);
+    return () => this.cursorListeners.delete(listener);
   }
 
   retainView(): void {
@@ -274,6 +283,9 @@ class AgentBrowserClient {
       if (next) {
         this.applyStatus(next);
         this.ensureTransport();
+        if (this.lastViewport) {
+          this.setViewport(this.lastViewport.width, this.lastViewport.height, this.lastViewport.dpr);
+        }
       }
       return next;
     } catch (err) {
@@ -309,6 +321,7 @@ class AgentBrowserClient {
 
   setViewport(width: number, height: number, dpr: number): void {
     const payload = { width, height, dpr };
+    this.lastViewport = payload;
     this.sendWsOrRpc({ type: "viewport", ...payload }, "browser.viewport", payload);
   }
 
@@ -354,6 +367,10 @@ class AgentBrowserClient {
   }
 
   private applyStatus(next: BrowserStatusSnapshot): void {
+    if (next.activeTabId !== this.lastActiveTabId) {
+      this.lastActiveTabId = next.activeTabId;
+      this.lastPolledSeq = 0;
+    }
     this.status = next;
     this.emitStatus();
     if (this.activeViewCount > 0 && !this.wsConnected && next.bridgeWsUrl && isLoopbackHost()) {
@@ -408,6 +425,9 @@ class AgentBrowserClient {
         if (this.ws !== ws) return;
         this.wsConnected = true;
         this.stopRpcPolling();
+        if (this.lastViewport) {
+          this.setViewport(this.lastViewport.width, this.lastViewport.height, this.lastViewport.dpr);
+        }
       });
 
       ws.addEventListener("message", (event) => {
@@ -418,7 +438,18 @@ class AgentBrowserClient {
               type?: string;
               snapshot?: BrowserStatusSnapshot;
               status?: BrowserStatusSnapshot;
+              cursor?: string;
             };
+            if (parsed.type === "cursor" && typeof parsed.cursor === "string") {
+              for (const cb of this.cursorListeners) {
+                try {
+                  cb(parsed.cursor);
+                } catch {
+                  // Ignore listener errors.
+                }
+              }
+              return;
+            }
             const snap = parsed.snapshot ?? parsed.status;
             if ((parsed.type === "state" || parsed.type === "status") && snap) {
               this.applyStatus(snap);
@@ -460,12 +491,17 @@ class AgentBrowserClient {
   }
 
   private handleBinaryFrame(buf: ArrayBuffer): void {
-    if (buf.byteLength <= FRAME_HEADER_BYTES || this.decodingFrame) return;
+    if (buf.byteLength <= FRAME_HEADER_BYTES) return;
+    if (this.decodingFrame) {
+      // Keep only the newest pending frame so scrolling/tab switches never lose the final frame!
+      this.pendingBinaryBuf = buf;
+      return;
+    }
     const view = new DataView(buf);
     const seq = view.getUint32(0, false);
     const width = view.getUint32(4, false);
     const height = view.getUint32(8, false);
-    if (this.latestFrame && seq <= this.latestFrame.seq) return;
+    if (this.latestFrame && seq < this.latestFrame.seq) return;
     const jpegBlob = new Blob([buf.slice(FRAME_HEADER_BYTES)], { type: "image/jpeg" });
     this.decodeBlobFrame(seq, width, height, jpegBlob);
   }
@@ -474,16 +510,22 @@ class AgentBrowserClient {
     this.decodingFrame = true;
     const done = (bitmap: ImageBitmap | HTMLImageElement | null): void => {
       this.decodingFrame = false;
-      if (!bitmap || this.disposed) return;
-      const prev = this.latestFrame?.bitmap;
-      this.latestFrame = { seq, width, height, bitmap };
-      this.emitFrame();
-      if (prev && "close" in prev && typeof prev.close === "function") {
-        try {
-          prev.close();
-        } catch {
-          // Ignore close errors.
+      if (bitmap && !this.disposed) {
+        const prev = this.latestFrame?.bitmap;
+        this.latestFrame = { seq, width, height, bitmap };
+        this.emitFrame();
+        if (prev && "close" in prev && typeof prev.close === "function") {
+          try {
+            prev.close();
+          } catch {
+            // Ignore close errors.
+          }
         }
+      }
+      if (this.pendingBinaryBuf && !this.disposed) {
+        const nextBuf = this.pendingBinaryBuf;
+        this.pendingBinaryBuf = null;
+        this.handleBinaryFrame(nextBuf);
       }
     };
 
@@ -565,6 +607,7 @@ class AgentBrowserClient {
     this.stopTransport();
     this.statusListeners.clear();
     this.frameListeners.clear();
+    this.cursorListeners.clear();
   }
 }
 
@@ -600,9 +643,15 @@ class AgentBrowserView {
   private lastRenderedStandbySig = "";
   private lastRenderedDrawerSig = "";
   private initialUrlHandled = false;
+  private wasRunning = false;
   private composingText = false;
   private pointerDown = false;
+  private pointerDownButton: "left" | "middle" | "right" = "left";
   private lastMouseMoveAt = 0;
+  private wheelRaf: number | null = null;
+  private pendingWheel: { x: number; y: number; deltaX: number; deltaY: number; modifiers: number } | null = null;
+  private mcpInstallFeedback: { text: string; isError: boolean } | null = null;
+  private readonly mcpInstalledTargets = new Set<string>();
 
   // Drawer cached data
   private cookies: BrowserCookieItem[] = [];
@@ -623,14 +672,18 @@ class AgentBrowserView {
   private readonly agentBannerEl: HTMLDivElement;
   private readonly stageEl: HTMLDivElement;
   private readonly canvasEl: HTMLCanvasElement;
+  private readonly canvasCtx: CanvasRenderingContext2D | null;
+  private readonly imeSinkEl: HTMLTextAreaElement;
   private readonly standbyEl: HTMLDivElement;
   private readonly modalLayerEl: HTMLDivElement;
   private readonly drawerLayerEl: HTMLDivElement;
   private readonly shelfEl: HTMLDivElement;
   private readonly toastEl: HTMLDivElement;
 
+  private paintRaf: number | null = null;
   private readonly stopStatus: () => void;
   private readonly stopFrame: () => void;
+  private readonly stopCursor: () => void;
   private readonly abort = new AbortController();
 
   constructor(
@@ -752,7 +805,7 @@ class AgentBrowserView {
         if (val) {
           this.client.navigate(val);
           this.urlInputEl.blur();
-          this.canvasEl.focus();
+          this.imeSinkEl.focus({ preventScroll: true });
         }
       },
       { signal: this.abort.signal },
@@ -801,7 +854,18 @@ class AgentBrowserView {
 
     this.canvasEl = document.createElement("canvas");
     this.canvasEl.className = "remu-ab-canvas";
-    this.canvasEl.tabIndex = 0;
+    this.canvasCtx = this.canvasEl.getContext("2d", { alpha: false, desynchronized: true });
+
+    // Hidden real <textarea> sink so macOS/Windows Chinese IME, Paste (Cmd/Ctrl+V),
+    // and keyboard editing work 100% natively in both WKWebView and Chromium!
+    this.imeSinkEl = document.createElement("textarea");
+    this.imeSinkEl.className = "remu-ab-ime-sink";
+    this.imeSinkEl.setAttribute("aria-hidden", "true");
+    this.imeSinkEl.setAttribute("autocapitalize", "off");
+    this.imeSinkEl.setAttribute("autocomplete", "off");
+    this.imeSinkEl.setAttribute("autocorrect", "off");
+    this.imeSinkEl.spellcheck = false;
+    this.imeSinkEl.tabIndex = 0;
 
     this.standbyEl = document.createElement("div");
     this.standbyEl.className = "remu-ab-standby";
@@ -820,6 +884,8 @@ class AgentBrowserView {
 
     this.stageEl.append(
       this.canvasEl,
+      this.imeSinkEl,
+      this.agentBannerEl,
       this.standbyEl,
       this.modalLayerEl,
       this.drawerLayerEl,
@@ -831,19 +897,23 @@ class AgentBrowserView {
     this.shelfEl.className = "remu-ab-shelf";
     this.shelfEl.hidden = true;
 
-    this.el.append(tabBar, navBar, this.agentBannerEl, this.stageEl, this.shelfEl);
+    this.el.append(tabBar, navBar, this.stageEl, this.shelfEl);
 
     this.bindCanvasEvents();
     this.observeResize();
 
     this.stopStatus = this.client.onStatus(() => this.renderStatus());
-    this.stopFrame = this.client.onFrame(() => this.paintLatestFrame());
+    this.stopFrame = this.client.onFrame(() => this.schedulePaintFrame());
+    this.stopCursor = this.client.onCursor((cursor) => {
+      this.canvasEl.style.cursor = cursor || "default";
+    });
     this.client.retainView();
 
     this.renderStatus();
     this.paintLatestFrame();
 
     // Auto-start persistent Chrome when mounted inside a sidebar browser or quick drawer!
+    window.requestAnimationFrame(() => this.syncViewportSize(true));
     void this.bootstrapBrowser();
   }
 
@@ -868,9 +938,10 @@ class AgentBrowserView {
         : undefined;
 
     if (!status?.running) {
+      this.syncViewportSize(true);
       await this.client.ensureRunning(cleanInit);
       this.initialUrlHandled = true;
-      this.syncViewportSize();
+      this.syncViewportSize(true);
       return;
     }
     if (cleanInit && !this.initialUrlHandled) {
@@ -880,7 +951,7 @@ class AgentBrowserView {
         this.client.navigate(cleanInit);
       }
     }
-    this.syncViewportSize();
+    this.syncViewportSize(true);
   }
 
   private makeIconBtn(icon: Parameters<typeof createUiIconSvg>[0], title: string, onClick: () => void): HTMLButtonElement {
@@ -919,13 +990,36 @@ class AgentBrowserView {
 
   private mapCanvasCoords(e: MouseEvent | WheelEvent): { x: number; y: number } {
     const rect = this.canvasEl.getBoundingClientRect();
-    const vpWidth = this.viewportWidth || Math.max(360, Math.round(rect.width || 960));
-    const vpHeight = this.viewportHeight || Math.max(280, Math.round(rect.height || 680));
-    const scaleX = rect.width > 0 ? vpWidth / rect.width : 1;
-    const scaleY = rect.height > 0 ? vpHeight / rect.height : 1;
+    const frame = this.client.latestFrame;
+    const logicalW = frame?.width || this.viewportWidth || Math.max(360, Math.round(rect.width || 960));
+    const logicalH = frame?.height || this.viewportHeight || Math.max(280, Math.round(rect.height || 680));
+    if (rect.width <= 0 || rect.height <= 0) {
+      return { x: 0, y: 0 };
+    }
+    // Account for exact rendered bitmap bounds inside <canvas> (in case object-fit: contain
+    // momentarily letterboxes during a live container drag-resize).
+    const frameAspect = logicalW / logicalH;
+    const boxAspect = rect.width / rect.height;
+    let renderW = rect.width;
+    let renderH = rect.height;
+    let offX = 0;
+    let offY = 0;
+    if (Math.abs(frameAspect - boxAspect) > 0.004) {
+      if (boxAspect > frameAspect) {
+        renderH = rect.height;
+        renderW = rect.height * frameAspect;
+        offX = (rect.width - renderW) / 2;
+      } else {
+        renderW = rect.width;
+        renderH = rect.width / frameAspect;
+        offY = (rect.height - renderH) / 2;
+      }
+    }
+    const normX = (e.clientX - rect.left - offX) / renderW;
+    const normY = (e.clientY - rect.top - offY) / renderH;
     return {
-      x: Math.max(0, Math.min(vpWidth, Math.round((e.clientX - rect.left) * scaleX))),
-      y: Math.max(0, Math.min(vpHeight, Math.round((e.clientY - rect.top) * scaleY))),
+      x: Math.max(0, Math.min(logicalW - 1, Math.round(normX * logicalW))),
+      y: Math.max(0, Math.min(logicalH - 1, Math.round(normY * logicalH))),
     };
   }
 
@@ -933,29 +1027,47 @@ class AgentBrowserView {
     const sig = this.abort.signal;
 
     this.canvasEl.addEventListener(
-      "pointerdown",
+      "mousedown",
       (e) => {
         if (!this.client.status?.running) return;
-        this.canvasEl.focus();
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.addressFocused) this.urlInputEl.blur();
+        this.imeSinkEl.focus({ preventScroll: true });
         this.pointerDown = true;
+        this.pointerDownButton = mouseButtonFromNumber(e.button);
         const { x, y } = this.mapCanvasCoords(e);
+        const modifiers = modifiersFromEvent(e);
+        // Move cursor to exact target before pressing so Chrome updates hover & input focus reliably!
+        this.client.sendInput({
+          kind: "mouse",
+          action: "move",
+          x,
+          y,
+          button: "none",
+          clickCount: 0,
+          modifiers,
+        });
         this.client.sendInput({
           kind: "mouse",
           action: "down",
           x,
           y,
-          button: mouseButtonFromNumber(e.button),
+          button: this.pointerDownButton,
           clickCount: Math.max(1, e.detail || 1),
-          modifiers: modifiersFromEvent(e),
+          modifiers,
         });
       },
       { signal: sig },
     );
 
-    this.canvasEl.addEventListener(
-      "pointerup",
+    window.addEventListener(
+      "mouseup",
       (e) => {
-        if (!this.client.status?.running) return;
+        if (!this.pointerDown || !this.client.status?.running) {
+          this.pointerDown = false;
+          return;
+        }
         this.pointerDown = false;
         const { x, y } = this.mapCanvasCoords(e);
         this.client.sendInput({
@@ -963,7 +1075,7 @@ class AgentBrowserView {
           action: "up",
           x,
           y,
-          button: mouseButtonFromNumber(e.button),
+          button: this.pointerDownButton,
           clickCount: Math.max(1, e.detail || 1),
           modifiers: modifiersFromEvent(e),
         });
@@ -972,11 +1084,12 @@ class AgentBrowserView {
     );
 
     this.canvasEl.addEventListener(
-      "pointermove",
+      "mousemove",
       (e) => {
         if (!this.client.status?.running) return;
         const now = performance.now();
-        if (!this.pointerDown && now - this.lastMouseMoveAt < 36) return;
+        const interval = this.pointerDown ? 24 : 70;
+        if (now - this.lastMouseMoveAt < interval) return;
         this.lastMouseMoveAt = now;
         const { x, y } = this.mapCanvasCoords(e);
         this.client.sendInput({
@@ -984,7 +1097,7 @@ class AgentBrowserView {
           action: "move",
           x,
           y,
-          button: this.pointerDown ? mouseButtonFromNumber(e.button) : "none",
+          button: this.pointerDown ? this.pointerDownButton : "none",
           clickCount: 0,
           modifiers: modifiersFromEvent(e),
         });
@@ -1000,25 +1113,46 @@ class AgentBrowserView {
       { signal: sig },
     );
 
+    // Coalesce high-frequency trackpad wheel events into 1 smooth dispatch per animation frame.
     this.canvasEl.addEventListener(
       "wheel",
       (e) => {
         if (!this.client.status?.running) return;
         e.preventDefault();
         const { x, y } = this.mapCanvasCoords(e);
-        this.client.sendInput({
-          kind: "wheel",
-          x,
-          y,
-          deltaX: e.deltaX,
-          deltaY: e.deltaY,
-          modifiers: modifiersFromEvent(e),
-        });
+        const mod = modifiersFromEvent(e);
+        if (this.pendingWheel) {
+          this.pendingWheel.x = x;
+          this.pendingWheel.y = y;
+          this.pendingWheel.deltaX += e.deltaX;
+          this.pendingWheel.deltaY += e.deltaY;
+          this.pendingWheel.modifiers = mod;
+        } else {
+          this.pendingWheel = { x, y, deltaX: e.deltaX, deltaY: e.deltaY, modifiers: mod };
+        }
+        if (this.wheelRaf === null) {
+          this.wheelRaf = window.requestAnimationFrame(() => {
+            this.wheelRaf = null;
+            const w = this.pendingWheel;
+            this.pendingWheel = null;
+            if (w && this.client.status?.running) {
+              this.client.sendInput({
+                kind: "wheel",
+                x: w.x,
+                y: w.y,
+                deltaX: Math.round(w.deltaX),
+                deltaY: Math.round(w.deltaY),
+                modifiers: w.modifiers,
+              });
+            }
+          });
+        }
       },
       { passive: false, signal: sig },
     );
 
-    this.canvasEl.addEventListener(
+    // Bind keyboard, Chinese/Japanese IME, and clipboard paste to real <textarea> sink!
+    this.imeSinkEl.addEventListener(
       "compositionstart",
       () => {
         this.composingText = true;
@@ -1026,23 +1160,31 @@ class AgentBrowserView {
       { signal: sig },
     );
 
-    this.canvasEl.addEventListener(
+    this.imeSinkEl.addEventListener(
       "compositionend",
       (e) => {
         this.composingText = false;
-        if (e.data && this.client.status?.running) {
-          this.client.sendInput({ kind: "text", text: e.data });
+        const text = e.data || this.imeSinkEl.value;
+        this.imeSinkEl.value = "";
+        if (text && this.client.status?.running) {
+          this.client.sendInput({ kind: "text", text });
         }
       },
       { signal: sig },
     );
 
-    this.canvasEl.addEventListener(
+    this.imeSinkEl.addEventListener(
       "keydown",
       (e) => {
-        if (!this.client.status?.running || this.composingText || e.isComposing) return;
-        // Let native paste event handle Cmd/Ctrl+V so host clipboard flows directly into Chrome!
+        if (!this.client.status?.running) return;
+        // Never intercept IME candidate selection keys (Enter/Space/Arrow during Pinyin composition).
+        if (this.composingText || e.isComposing || e.key === "Process" || e.keyCode === 229) {
+          e.stopPropagation();
+          return;
+        }
+        // Let native paste event fire cleanly on Cmd/Ctrl+V so host clipboard flows directly into Chrome!
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v") {
+          e.stopPropagation();
           return;
         }
         e.preventDefault();
@@ -1061,10 +1203,14 @@ class AgentBrowserView {
       { signal: sig },
     );
 
-    this.canvasEl.addEventListener(
+    this.imeSinkEl.addEventListener(
       "keyup",
       (e) => {
-        if (!this.client.status?.running || this.composingText || e.isComposing) return;
+        if (!this.client.status?.running) return;
+        if (this.composingText || e.isComposing || e.key === "Process" || e.keyCode === 229) {
+          e.stopPropagation();
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         this.client.sendInput({
@@ -1079,13 +1225,29 @@ class AgentBrowserView {
       { signal: sig },
     );
 
-    this.canvasEl.addEventListener(
+    // Fallback for OS Emoji picker / dictation / touch keyboards that bypass keydown.
+    this.imeSinkEl.addEventListener(
+      "input",
+      () => {
+        if (this.composingText) return;
+        const val = this.imeSinkEl.value;
+        this.imeSinkEl.value = "";
+        if (val && this.client.status?.running) {
+          this.client.sendInput({ kind: "text", text: val });
+        }
+      },
+      { signal: sig },
+    );
+
+    this.imeSinkEl.addEventListener(
       "paste",
       (e) => {
         if (!this.client.status?.running) return;
         const text = e.clipboardData?.getData("text/plain");
+        e.preventDefault();
+        e.stopPropagation();
+        this.imeSinkEl.value = "";
         if (text) {
-          e.preventDefault();
           this.client.sendInput({ kind: "text", text });
         }
       },
@@ -1099,32 +1261,40 @@ class AgentBrowserView {
       if (this.resizeTimer !== null) window.clearTimeout(this.resizeTimer);
       this.resizeTimer = window.setTimeout(() => {
         this.resizeTimer = null;
-        this.syncViewportSize();
-      }, 180);
+        this.syncViewportSize(false);
+      }, 110);
     });
     this.resizeObserver.observe(this.stageEl);
   }
 
-  private syncViewportSize(): void {
+  private syncViewportSize(force = false): void {
     const rect = this.stageEl.getBoundingClientRect();
     if (rect.width < 120 || rect.height < 120) return;
-    const width = Math.max(360, Math.min(1920, Math.round(rect.width)));
-    const height = Math.max(280, Math.min(1440, Math.round(rect.height)));
-    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    const width = Math.max(320, Math.min(1920, Math.round(rect.width)));
+    const height = Math.max(240, Math.min(1440, Math.round(rect.height)));
+    const dpr = Math.min(1.5, Math.max(1, window.devicePixelRatio || 1));
     this.viewportWidth = width;
     this.viewportHeight = height;
     const sig = `${width}x${height}@${dpr}`;
-    if (sig === this.lastViewportSig) return;
-    this.lastViewportSig = sig;
+    if (!force && sig === this.lastViewportSig && this.client.status?.running) return;
     if (this.client.status?.running) {
-      this.client.setViewport(width, height, dpr);
+      this.lastViewportSig = sig;
     }
+    this.client.setViewport(width, height, dpr);
+  }
+
+  private schedulePaintFrame(): void {
+    if (this.paintRaf !== null) return;
+    this.paintRaf = window.requestAnimationFrame(() => {
+      this.paintRaf = null;
+      this.paintLatestFrame();
+    });
   }
 
   private paintLatestFrame(): void {
     const frame = this.client.latestFrame;
     if (!frame) return;
-    const ctx = this.canvasEl.getContext("2d");
+    const ctx = this.canvasCtx ?? this.canvasEl.getContext("2d", { alpha: false });
     if (!ctx) return;
     const bmp = frame.bitmap;
     const w = "width" in bmp ? bmp.width : frame.width;
@@ -1180,6 +1350,15 @@ class AgentBrowserView {
   private renderStatus(): void {
     const st = this.client.status;
     const activeTab = st?.tabs.find((t) => t.id === st.activeTabId);
+
+    // Ensure viewport syncs immediately whenever Chrome transitions from stopped -> running!
+    const isNowRunning = Boolean(st?.running);
+    if (isNowRunning && !this.wasRunning) {
+      this.wasRunning = true;
+      this.syncViewportSize(true);
+    } else if (!isNowRunning) {
+      this.wasRunning = false;
+    }
 
     // Profile chip
     this.profileChipEl.textContent = st?.activeProfile || "default";
@@ -1642,6 +1821,8 @@ class AgentBrowserView {
       this.cookies.length,
       this.cookieFilter,
       this.mcpSnippets?.cdpUrl,
+      this.mcpInstallFeedback?.text,
+      this.mcpInstalledTargets.size,
       this.consoleLogs.length,
       this.networkLogs.length,
     ]);
@@ -2064,7 +2245,7 @@ class AgentBrowserView {
     installTitle.className = "remu-ab-label";
     installTitle.textContent = tr(this.locale, "browserMcpOneClickTitle");
     const btnRow = document.createElement("div");
-    btnRow.className = "remu-ab-row remu-ab-row-wrap";
+    btnRow.className = "remu-ab-mcp-grid";
 
     const harnesses: ReadonlyArray<{ id: "codex" | "claude" | "copilot"; label: string }> = [
       { id: "codex", label: tr(this.locale, "browserMcpInstallCodex") },
@@ -2074,22 +2255,51 @@ class AgentBrowserView {
     for (const h of harnesses) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "remu-ab-primary-btn remu-ab-btn-sm";
-      btn.textContent = h.label;
+      const installed = this.mcpInstalledTargets.has(h.id);
+      btn.className = `remu-ab-primary-btn remu-ab-btn-sm${installed ? " is-installed" : ""}`;
+      btn.textContent = installed ? `✓ ${h.label}` : h.label;
       btn.addEventListener("click", () => {
+        btn.disabled = true;
         void this.client
-          .invoke<{ configPath?: string; ok?: boolean }>("browser.installMcp", { target: h.id })
+          .invoke<{ filePath?: string; configPath?: string; ok?: boolean }>("browser.installMcp", {
+            target: h.id,
+          })
           .then((res) => {
-            if (res?.configPath) {
-              this.flashToast(
-                tr(this.locale, "browserMcpInstalledToast", { path: res.configPath }),
-              );
+            const writtenPath = res?.filePath || res?.configPath || "";
+            if (writtenPath) {
+              this.mcpInstalledTargets.add(h.id);
+              const msg = tr(this.locale, "browserMcpInstalledToast", { path: writtenPath });
+              this.mcpInstallFeedback = { text: `✓ ${msg}`, isError: false };
+              this.flashToast(msg);
+            } else {
+              this.mcpInstallFeedback = {
+                text: tr(this.locale, "editorBackendUnavailable"),
+                isError: true,
+              };
+              this.flashToast(this.mcpInstallFeedback.text);
             }
+          })
+          .catch((err) => {
+            const msg = err instanceof Error ? err.message : String(err);
+            this.mcpInstallFeedback = { text: msg, isError: true };
+            this.flashToast(msg);
+          })
+          .finally(() => {
+            btn.disabled = false;
+            this.lastRenderedDrawerSig = "";
+            this.renderDrawer();
           });
       });
       btnRow.append(btn);
     }
     installSec.append(installTitle, btnRow);
+
+    if (this.mcpInstallFeedback) {
+      const fb = document.createElement("div");
+      fb.className = `remu-ab-install-feedback${this.mcpInstallFeedback.isError ? " is-error" : ""}`;
+      fb.textContent = this.mcpInstallFeedback.text;
+      installSec.append(fb);
+    }
 
     // 3. Copyable Endpoints
     const epSec = document.createElement("div");
@@ -2163,6 +2373,12 @@ class AgentBrowserView {
 
     const logList = document.createElement("div");
     logList.className = "remu-ab-log-list";
+    if (this.consoleLogs.length === 0 && this.networkLogs.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "remu-ab-empty";
+      empty.textContent = "—";
+      logList.append(empty);
+    }
     for (const c of this.consoleLogs.slice(-15).reverse()) {
       const item = document.createElement("div");
       item.className = `remu-ab-log-line is-${c.level}`;
@@ -2184,9 +2400,12 @@ class AgentBrowserView {
     this.abort.abort();
     this.stopStatus();
     this.stopFrame();
+    this.stopCursor();
     this.resizeObserver?.disconnect();
     if (this.resizeTimer !== null) window.clearTimeout(this.resizeTimer);
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    if (this.wheelRaf !== null) window.cancelAnimationFrame(this.wheelRaf);
+    if (this.paintRaf !== null) window.cancelAnimationFrame(this.paintRaf);
     this.client.releaseView();
     this.el.remove();
   }

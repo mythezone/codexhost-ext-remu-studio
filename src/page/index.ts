@@ -476,6 +476,7 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
         | "compactSidebarCards"
         | "enableEmbedPdf"
         | "enableTextEditor"
+        | "enableWorkspaceIde"
         | "enableAgentBrowser"
         | "dockQuotaOrbInFooter"
         | "enableUnreadGlow"
@@ -485,6 +486,7 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
       desc?: string;
     }> = [
       { key: "enableAgentBrowser", label: tr(locale, "toggleAgentBrowser"), desc: tr(locale, "toggleAgentBrowserDesc") },
+      { key: "enableWorkspaceIde", label: tr(locale, "toggleWorkspaceIde"), desc: tr(locale, "toggleWorkspaceIdeDesc") },
       { key: "enterInsertsNewline", label: tr(locale, "toggleEnterNewline"), desc: tr(locale, "toggleEnterNewlineDesc") },
       { key: "autoSuggestProjectIcons", label: tr(locale, "toggleAutoIcons"), desc: tr(locale, "toggleAutoIconsDesc") },
       { key: "enableUnreadGlow", label: tr(locale, "toggleUnreadGlow"), desc: tr(locale, "toggleUnreadGlowDesc") },
@@ -667,7 +669,8 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
         void api.backend
           ?.invoke("browser.installMcp", { target: h.id })
           .then((res) => {
-            const p = (res as { configPath?: string } | null)?.configPath;
+            const obj = res as { filePath?: string; configPath?: string } | null;
+            const p = obj?.filePath || obj?.configPath;
             if (p) flashStatus(tr(locale, "browserMcpInstalledToast", { path: p }));
           })
           .catch((err) => flashStatus(String(err)));

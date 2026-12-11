@@ -14,7 +14,11 @@ import { createUiIconSvg } from "../shared/ui-icons.js";
 import { THEMES, WORKING_ANIMATIONS, type ThemeId } from "../shared/palette.js";
 import {
   DEFAULT_SETTINGS,
+  addProjectExtraDir,
+  getProjectExtraDirs,
+  normalizeDirPathKey,
   normalizeSettings,
+  removeProjectExtraDir,
   serializeSettings,
   type RemuStudioSettings,
 } from "../shared/settings.js";
@@ -57,6 +61,8 @@ import { QuotaOrbDockManager } from "./quota-orb-dock.js";
 import { ContextLengthPillManager } from "./context-length-pill.js";
 import { ComposerEnterGuard } from "./composer-enter-guard.js";
 import { AgentBrowserManager } from "./agent-browser.js";
+import { WorkspaceIdeManager, insertFilePathsToChat } from "./workspace-ide.js";
+import { openProjectDirsModal } from "./project-dirs-modal.js";
 
 interface CodexHostWebApi {
   readonly id: string;
@@ -144,21 +150,89 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
   const enterGuard = new ComposerEnterGuard(document);
   enterGuard.setEnabled(settings.enterInsertsNewline);
   const paneBrowser = new AgentBrowserManager({ dom: api.dom, backend: api.backend });
+  const paneModalHost = api.dom.mount(document.body, "append");
+  if (paneModalHost) paneModalHost.container.className = "remu-modal-host";
+  let paneModalClose: (() => void) | null = null;
+  const persistPaneSettings = (
+    updater: (cur: RemuStudioSettings) => RemuStudioSettings,
+  ): void => {
+    settings = updater(settings);
+    applyThemeMarks(api.dom, settings);
+    scheduleDocSync();
+    void api.storage.set(serializeSettings(settings)).catch(() => undefined);
+  };
+  const paneIde = new WorkspaceIdeManager({
+    dom: api.dom,
+    backend: api.backend,
+    getExtraDirs: (rootPath) =>
+      getProjectExtraDirs(settings.projectExtraDirs, [rootPath], rootPath),
+    onOpenProjectDirs: (rootPath) => {
+      if (!paneModalHost) return;
+      paneModalClose?.();
+      const canonicalKey = normalizeDirPathKey(rootPath);
+      const label = rootPath.replace(/[\\/]+$/u, "").split(/[\\/]/u).pop() || rootPath;
+      paneModalClose = openProjectDirsModal({
+        host: paneModalHost.container,
+        projectLabel: label,
+        primaryRoot: rootPath,
+        initialExtraDirs: getProjectExtraDirs(settings.projectExtraDirs, [rootPath], rootPath),
+        locale: detectLocale(),
+        backend: api.backend,
+        onAddDir: (dirPath) => {
+          persistPaneSettings((cur) => ({
+            ...cur,
+            projectExtraDirs: addProjectExtraDir(
+              cur.projectExtraDirs,
+              canonicalKey,
+              dirPath,
+              rootPath,
+            ),
+          }));
+        },
+        onRemoveDir: (dirPath) => {
+          persistPaneSettings((cur) => ({
+            ...cur,
+            projectExtraDirs: removeProjectExtraDir(
+              cur.projectExtraDirs,
+              [canonicalKey, rootPath],
+              dirPath,
+            ),
+          }));
+        },
+        onSendPathsToChat: (paths) => {
+          insertFilePathsToChat(document, paths);
+        },
+      });
+    },
+    onRemoveExtraDir: (rootPath, dirPath) => {
+      persistPaneSettings((cur) => ({
+        ...cur,
+        projectExtraDirs: removeProjectExtraDir(
+          cur.projectExtraDirs,
+          [normalizeDirPathKey(rootPath), rootPath],
+          dirPath,
+        ),
+      }));
+    },
+  });
   let docTimer: number | null = null;
   const syncDocPreview = (): void => {
     docTimer = null;
     if (abort.signal.aborted) return;
     const curLocale = detectLocale();
+    const curDark = isDarkThemeActive();
     enterGuard.setEnabled(settings.enterInsertsNewline);
     docEnhancer.setConfig({
       enableEmbedPdf: settings.enableEmbedPdf,
       enableTextEditor: settings.enableTextEditor,
-      isDark: isDarkThemeActive(),
+      isDark: curDark,
       locale: curLocale,
     });
     docEnhancer.sync(document);
     paneBrowser.setConfig(settings, curLocale);
     paneBrowser.sync(document);
+    paneIde.setConfig(settings.enableWorkspaceIde, curDark, curLocale);
+    paneIde.sync(document);
     contextLenPill.sync(document, api.session.getActive(), curLocale);
   };
   const scheduleDocSync = (): void => {
@@ -187,7 +261,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
       const target = m.target as Element;
       if (
         target instanceof HTMLElement &&
-        target.closest(".remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-quota-dock-mount, .remu-context-len-mount, .remu-browser-mount, .remu-browser-shell, .remu-browser-quick-overlay")
+        target.closest(".remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-quota-dock-mount, .remu-copilot-quota-mount, .remu-context-len-mount, .remu-browser-mount, .remu-browser-shell, .remu-browser-quick-overlay, .remu-ide-mount, .remu-ide-shell, .remu-ide-ctx-menu, .remu-modal-host")
       ) {
         continue;
       }
@@ -210,6 +284,8 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
       "data-document-preview",
       "data-textpreview-state",
       "data-sidebar-browser-frame",
+      "data-files-state",
+      "data-files-root",
     ],
   });
   scheduleDocSync();
@@ -265,8 +341,11 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
     abort.abort();
     if (docTimer !== null) window.clearTimeout(docTimer);
     paneDocObserver.disconnect();
+    paneModalClose?.();
+    paneModalHost?.dispose();
     enterGuard.dispose();
     paneBrowser.dispose();
+    paneIde.dispose();
     contextLenPill.dispose();
     docEnhancer.dispose();
     stopStorage();
@@ -689,10 +768,133 @@ export function activate(api: CodexHostWebApi): () => void {
     onCustomizeThread: openThreadPicker,
   });
   const subthreads = new SubthreadFoldManager(api.dom, openSubthreadSmart);
+  const isAbsoluteLocalPath = (v: string | undefined): v is string =>
+    Boolean(v && (v.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(v)));
+
+  const resolveProjectDirBinding = (
+    projectKeyOrRoot: string,
+  ): {
+    canonicalKey: string;
+    lookupKeys: string[];
+    primaryRoot?: string;
+    projectLabel: string;
+  } => {
+    const active = api.session.getActive();
+    let proj = index.projects.get(projectKeyOrRoot);
+    const normInput = normalizeDirPathKey(projectKeyOrRoot);
+
+    if (!proj) {
+      for (const candidate of index.projects.values()) {
+        if (
+          (candidate.cwd && normalizeDirPathKey(candidate.cwd) === normInput) ||
+          normalizeDirPathKey(candidate.key) === normInput
+        ) {
+          proj = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!proj && active?.cwd && normalizeDirPathKey(active.cwd) === normInput) {
+      proj =
+        (active.workspaceId ? index.projects.get(active.workspaceId) : undefined) ??
+        index.getProjectForSession(active.id);
+    }
+
+    let primaryRoot: string | undefined =
+      (proj?.cwd && isAbsoluteLocalPath(proj.cwd) ? proj.cwd : undefined) ??
+      (isAbsoluteLocalPath(projectKeyOrRoot) ? projectKeyOrRoot : undefined);
+
+    if (!primaryRoot && proj && active?.cwd && isAbsoluteLocalPath(active.cwd)) {
+      const activeProjKey =
+        active.workspaceId ?? index.sessions.get(active.id)?.projectKey;
+      if (activeProjKey === proj.key) {
+        primaryRoot = active.cwd;
+      }
+    }
+
+    if (!primaryRoot && proj) {
+      const filesEl = document.querySelector<HTMLElement>(
+        '[data-files-state="tree"][data-files-root]',
+      );
+      const domRoot = filesEl?.getAttribute("data-files-root")?.trim();
+      const activeProjKey =
+        active?.workspaceId ?? (active ? index.sessions.get(active.id)?.projectKey : undefined);
+      if (domRoot && isAbsoluteLocalPath(domRoot) && activeProjKey === proj.key) {
+        primaryRoot = domRoot;
+      }
+    }
+
+    const lookupKeys: string[] = [];
+    const pushKey = (k?: string): void => {
+      if (!k) return;
+      if (!lookupKeys.includes(k)) lookupKeys.push(k);
+      const nk = normalizeDirPathKey(k);
+      if (nk && !lookupKeys.includes(nk)) lookupKeys.push(nk);
+    };
+    pushKey(primaryRoot);
+    pushKey(proj?.key);
+    pushKey(projectKeyOrRoot);
+
+    const canonicalKey = primaryRoot
+      ? normalizeDirPathKey(primaryRoot)
+      : (proj?.key ?? projectKeyOrRoot);
+    const projectLabel =
+      proj?.label ||
+      (primaryRoot
+        ? primaryRoot.replace(/[\\/]+$/u, "").split(/[\\/]/u).pop() || primaryRoot
+        : projectKeyOrRoot);
+
+    return { canonicalKey, lookupKeys, primaryRoot, projectLabel };
+  };
+
+  const openManageProjectDirs = (projectKeyOrRoot: string): void => {
+    if (!modalHost) return;
+    activeModalClose?.();
+    const binding = resolveProjectDirBinding(projectKeyOrRoot);
+    activeModalClose = openProjectDirsModal({
+      host: modalHost.container,
+      projectLabel: binding.projectLabel,
+      primaryRoot: binding.primaryRoot,
+      initialExtraDirs: getProjectExtraDirs(
+        settings.projectExtraDirs,
+        binding.lookupKeys,
+        binding.primaryRoot,
+      ),
+      locale,
+      backend: api.backend,
+      onAddDir: (dirPath) => {
+        persistSettings((cur) => ({
+          ...cur,
+          projectExtraDirs: addProjectExtraDir(
+            cur.projectExtraDirs,
+            binding.canonicalKey,
+            dirPath,
+            binding.primaryRoot,
+          ),
+        }));
+      },
+      onRemoveDir: (dirPath) => {
+        persistSettings((cur) => ({
+          ...cur,
+          projectExtraDirs: removeProjectExtraDir(
+            cur.projectExtraDirs,
+            binding.lookupKeys,
+            dirPath,
+          ),
+        }));
+      },
+      onSendPathsToChat: (paths) => {
+        insertFilePathsToChat(document, paths);
+      },
+    });
+  };
+
   const taskPacks = new TaskPackManager(api.dom, {
     describeHarness: (id) => api.harnesses?.describe(id),
     onCreatePack: (projectKey, initialSessionId) =>
       openCreateTaskPackModal(projectKey, initialSessionId),
+    onManageProjectDirs: (projectKey) => openManageProjectDirs(projectKey),
     onNewChatInPack: (projectKey, packId) => startNewChatInPack(projectKey, packId),
     onCustomizePack: (packId) => openEditTaskPackModal(packId),
     onRenamePack: (packId, nextName) => {
@@ -758,7 +960,7 @@ export function activate(api: CodexHostWebApi): () => void {
     },
     isActiveSessionRemote: () => Boolean(api.session.getActive()?.isRemote),
   });
-  const quotaOrbDock = new QuotaOrbDockManager(api.dom);
+  const quotaOrbDock = new QuotaOrbDockManager(api.dom, api.backend);
   const contextLenPill = new ContextLengthPillManager(api.dom);
   const enterGuard = new ComposerEnterGuard(document);
   enterGuard.setEnabled(settings.enterInsertsNewline);
@@ -767,6 +969,26 @@ export function activate(api: CodexHostWebApi): () => void {
     backend: api.backend,
     onUpdateSettings: (patch) => {
       persistSettings((cur) => ({ ...cur, ...patch }));
+    },
+  });
+  const workspaceIde = new WorkspaceIdeManager({
+    dom: api.dom,
+    backend: api.backend,
+    getExtraDirs: (rootPath) => {
+      const binding = resolveProjectDirBinding(rootPath);
+      return getProjectExtraDirs(settings.projectExtraDirs, binding.lookupKeys, rootPath);
+    },
+    onOpenProjectDirs: (rootPath) => openManageProjectDirs(rootPath),
+    onRemoveExtraDir: (rootPath, dirPath) => {
+      const binding = resolveProjectDirBinding(rootPath);
+      persistSettings((cur) => ({
+        ...cur,
+        projectExtraDirs: removeProjectExtraDir(
+          cur.projectExtraDirs,
+          binding.lookupKeys,
+          dirPath,
+        ),
+      }));
     },
   });
 
@@ -779,6 +1001,7 @@ export function activate(api: CodexHostWebApi): () => void {
     openSubthreadFloating: openSubthreadSmart,
     openThreadFloating,
     onCreateTaskPack: (projectKey) => openCreateTaskPackModal(projectKey),
+    onManageProjectDirs: (projectKey) => openManageProjectDirs(projectKey),
     onNewChatInProject: (projectKey) => {
       const btn = findProjectNewSessionButton(document, projectKey);
       if (btn) btn.click();
@@ -1003,6 +1226,9 @@ export function activate(api: CodexHostWebApi): () => void {
     agentBrowser.setConfig(settings, locale);
     agentBrowser.sync(document);
 
+    workspaceIde.setConfig(settings.enableWorkspaceIde, isDark, locale);
+    workspaceIde.sync(document);
+
     quotaOrbDock.setConfig(settings.dockQuotaOrbInFooter, locale);
     quotaOrbDock.sync(document);
     contextLenPill.sync(document, activeSession, locale);
@@ -1119,7 +1345,7 @@ export function activate(api: CodexHostWebApi): () => void {
 
   // Watch DOM changes in sidebar, theme attributes, live status dots, and panel transitions.
   const OWN_CONTAINERS =
-    ".remu-single-chrome, .remu-iframe-layer, .remu-split-shell, .remu-overlay-root, .remu-modal-host, .remu-float-layer, .remu-subcount-mount, .remu-work-ring-mount, .remu-icon-slot-mount, .remu-sticker-mount, .remu-customize-trigger-mount, .remu-host-tab-icon, .remu-host-tab-alias, .remu-host-meta-chip, .remu-host-visibility-section, .remu-panel-back-bar, .remu-new-session-fold-slot, .remu-server-scroll-slot, .remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-pack-list, .remu-native-menu-ext, .remu-new-in-pack-pill, .remu-quota-dock-mount, .remu-context-len-mount, .remu-browser-mount, .remu-browser-shell, .remu-browser-quick-overlay";
+    ".remu-single-chrome, .remu-iframe-layer, .remu-split-shell, .remu-overlay-root, .remu-modal-host, .remu-float-layer, .remu-subcount-mount, .remu-work-ring-mount, .remu-icon-slot-mount, .remu-sticker-mount, .remu-customize-trigger-mount, .remu-host-tab-icon, .remu-host-tab-alias, .remu-host-meta-chip, .remu-host-visibility-section, .remu-panel-back-bar, .remu-new-session-fold-slot, .remu-server-scroll-slot, .remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-pack-list, .remu-native-menu-ext, .remu-new-in-pack-pill, .remu-quota-dock-mount, .remu-copilot-quota-mount, .remu-context-len-mount, .remu-browser-mount, .remu-browser-shell, .remu-browser-quick-overlay, .remu-ide-mount, .remu-ide-shell, .remu-ide-ctx-menu";
 
   const domObserver = new MutationObserver((records) => {
     for (const m of records) {
@@ -1164,6 +1390,8 @@ export function activate(api: CodexHostWebApi): () => void {
       "data-document-preview",
       "data-textpreview-state",
       "data-sidebar-browser-frame",
+      "data-files-state",
+      "data-files-root",
     ],
   });
 
@@ -1187,6 +1415,7 @@ export function activate(api: CodexHostWebApi): () => void {
     activeModalClose?.();
     enterGuard.dispose();
     agentBrowser.dispose();
+    workspaceIde.dispose();
     quotaOrbDock.dispose();
     contextLenPill.dispose();
     docEnhancer.dispose();

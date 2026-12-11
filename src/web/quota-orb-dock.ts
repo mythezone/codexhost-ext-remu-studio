@@ -13,6 +13,55 @@ import { tr, type StudioLocale } from "../shared/i18n.js";
 import { buildSafeInlineSvg, createBundledHarnessSvg } from "../shared/ui-icons.js";
 import { safeMark, safeUnmark, type DomBridge } from "./dom-marks.js";
 
+export interface QuotaBackendApi {
+  invoke(method: string, params?: unknown): Promise<unknown>;
+}
+
+interface CopilotQuotaWindow {
+  readonly id: string;
+  readonly label: string;
+  readonly remainingPercent: number;
+  readonly remaining: number;
+  readonly entitlement: number;
+  readonly used: number;
+  readonly unlimited: boolean;
+  readonly tone: "normal" | "warn" | "critical";
+  readonly resetsAt?: string;
+}
+
+interface CopilotQuotaSnapshot {
+  readonly available: boolean;
+  readonly plan?: string;
+  readonly planLabel?: string;
+  readonly remainingPercent?: number;
+  readonly tone: "normal" | "warn" | "critical";
+  readonly resetsAt?: string;
+  readonly windows: readonly CopilotQuotaWindow[];
+  readonly fetchedAt: number;
+}
+
+function formatCompactPercent(pct: number): string {
+  const clamped = Math.max(0, Math.min(100, pct));
+  if (clamped >= 10 || Math.abs(clamped - Math.round(clamped)) < 0.05) {
+    return `${Math.round(clamped)}%`;
+  }
+  return `${clamped.toFixed(1)}%`;
+}
+
+function formatResetCountdown(isoDate: string | undefined, locale: StudioLocale): string {
+  if (!isoDate) return "";
+  const ts = Date.parse(isoDate);
+  if (!Number.isFinite(ts)) return isoDate;
+  const diffMs = ts - Date.now();
+  if (diffMs <= 0) return locale === "zh-CN" ? "即将重置" : "Soon";
+  const hours = Math.floor(diffMs / 3_600_000);
+  const days = Math.floor(hours / 24);
+  if (days >= 1) return locale === "zh-CN" ? `${days}天后重置` : `in ${days}d`;
+  if (hours >= 1) return locale === "zh-CN" ? `${hours}小时后重置` : `in ${hours}h`;
+  const mins = Math.max(1, Math.floor(diffMs / 60_000));
+  return locale === "zh-CN" ? `${mins}分钟后重置` : `in ${mins}m`;
+}
+
 interface QuotaOrbItemSnapshot {
   readonly harnessId: string;
   readonly tone: "normal" | "warn" | "critical";
@@ -103,17 +152,25 @@ export class QuotaOrbDockManager {
   private orbObserver: MutationObserver | null = null;
   private bodyObserver: MutationObserver | null = null;
   private anchoredPopoverEl: HTMLElement | null = null;
+  private popoverCopilotMount: { container: HTMLElement; dispose(): void } | null = null;
+  private copilotQuota: CopilotQuotaSnapshot | null = null;
+  private copilotFetchTimer: number | null = null;
+  private lastPopoverCopilotSig = "";
   private lastRenderSig = "";
   private popoverWasOpenOnDown = false;
   private syncQueued = false;
   private readonly abort = new AbortController();
 
-  constructor(private readonly dom: DomBridge) {
-    // Watch `document.body` so `[data-quota-orb-popover]` is anchored right above the footer pill on first paint.
+  constructor(
+    private readonly dom: DomBridge,
+    private readonly backend?: QuotaBackendApi,
+  ) {
+    // Watch `document.body` so `[data-quota-orb-popover]` is anchored right above the footer pill
+    // AND enriched with live GitHub Copilot quota on first paint.
     this.bodyObserver = new MutationObserver(() => {
-      if (!this.enabled) return;
       this.syncPopoverPosition(document);
-      if (!this.observedAnchorEl || !this.observedAnchorEl.isConnected) {
+      this.syncPopoverCopilotSection(document);
+      if (this.enabled && (!this.observedAnchorEl || !this.observedAnchorEl.isConnected)) {
         this.scheduleSync();
       }
     });
@@ -123,6 +180,40 @@ export class QuotaOrbDockManager {
     window.addEventListener("resize", () => this.syncPopoverPosition(document), {
       signal: this.abort.signal,
     });
+    // Also listen for clicks on the popover's native Refresh icon so Copilot refreshes alongside Gemini/Codex/Cursor!
+    document.addEventListener(
+      "click",
+      (e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('[data-quota-orb-popover] button[class*="iconAction"]')) {
+          void this.refreshCopilotQuota(true);
+        }
+      },
+      { capture: true, signal: this.abort.signal },
+    );
+
+    if (this.backend) {
+      void this.refreshCopilotQuota(false);
+      this.copilotFetchTimer = window.setInterval(() => {
+        void this.refreshCopilotQuota(false);
+      }, 3 * 60_000);
+    }
+  }
+
+  private async refreshCopilotQuota(refresh: boolean): Promise<void> {
+    if (!this.backend || this.abort.signal.aborted) return;
+    try {
+      const res = (await this.backend.invoke("quota.copilot", { refresh })) as CopilotQuotaSnapshot | null;
+      if (this.abort.signal.aborted) return;
+      if (res && typeof res === "object" && "available" in res) {
+        this.copilotQuota = res;
+        this.lastRenderSig = "";
+        this.lastPopoverCopilotSig = "";
+        this.scheduleSync();
+      }
+    } catch {
+      // Copilot quota unavailable or unauthenticated; stay silent.
+    }
   }
 
   setConfig(enabled: boolean, locale: StudioLocale): void {
@@ -146,6 +237,9 @@ export class QuotaOrbDockManager {
   }
 
   sync(doc: Document): void {
+    // Always keep Copilot quota synced inside `[data-quota-orb-popover]` even if footer docking is disabled.
+    this.syncPopoverCopilotSection(doc);
+
     if (!this.enabled) {
       this.teardown();
       return;
@@ -183,7 +277,8 @@ export class QuotaOrbDockManager {
       });
     }
 
-    const snap = readOrbSnapshot(native.anchor, native.dock);
+    const rawSnap = readOrbSnapshot(native.anchor, native.dock);
+    const snap = this.mergeCopilotIntoSnapshot(rawSnap);
     if (snap.hiddenByHost || snap.items.length === 0) {
       this.releaseDockedVisuals();
       return;
@@ -223,6 +318,170 @@ export class QuotaOrbDockManager {
     }
 
     this.syncPopoverPosition(doc);
+    this.syncPopoverCopilotSection(doc);
+  }
+
+  private mergeCopilotIntoSnapshot(snap: QuotaOrbSnapshot): QuotaOrbSnapshot {
+    const cp = this.copilotQuota;
+    if (!cp?.available || typeof cp.remainingPercent !== "number") return snap;
+    if (snap.items.some((it) => /copilot/iu.test(it.harnessId))) return snap;
+
+    const pct = cp.remainingPercent;
+    const arcLen = pct <= 0 ? 0 : Math.max(2.5, pct);
+    const valText = formatCompactPercent(pct);
+    const primaryWin = cp.windows.find((w) => !w.unlimited) ?? cp.windows[0];
+    const countDetail =
+      primaryWin && !primaryWin.unlimited && primaryWin.entitlement > 0
+        ? ` (${primaryWin.remaining.toLocaleString()} / ${primaryWin.entitlement.toLocaleString()})`
+        : "";
+    const label =
+      this.locale === "zh-CN"
+        ? `GitHub Copilot${cp.planLabel ? ` (${cp.planLabel})` : ""} 剩余 ${valText}${countDetail}`
+        : `GitHub Copilot${cp.planLabel ? ` (${cp.planLabel})` : ""} ${valText} remaining${countDetail}`;
+
+    const copilotItem: QuotaOrbItemSnapshot = {
+      harnessId: "copilot",
+      tone: cp.tone,
+      ariaLabel: label,
+      valueText: valText,
+      dashArray: `${arcLen} 100`,
+      expanded: snap.popoverOpen,
+    };
+
+    // If CodexHost hid the 4th account behind `+1` (because selectOrbQuotas caps visible at 3),
+    // avoid showing a duplicate `+1` when we already render Copilot directly on the capsule!
+    const overflowNum = snap.overflowText.match(/^\+(\d+)$/u);
+    const nextOverflow =
+      overflowNum && Number(overflowNum[1]) === 1 ? "" : snap.overflowText;
+
+    return {
+      ...snap,
+      items: [...snap.items, copilotItem],
+      overflowText: nextOverflow,
+    };
+  }
+
+  private syncPopoverCopilotSection(doc: Document): void {
+    const pop = doc.querySelector<HTMLElement>("[data-quota-orb-popover]");
+    const cp = this.copilotQuota;
+
+    if (!pop || !cp?.available) {
+      this.popoverCopilotMount?.dispose();
+      this.popoverCopilotMount = null;
+      this.lastPopoverCopilotSig = "";
+      return;
+    }
+
+    // Skip injection if CodexHost's native popover already contains a GitHub Copilot section.
+    const nativeSections = Array.from(pop.querySelectorAll<HTMLElement>("section")).filter(
+      (s) => !s.closest(".remu-copilot-quota-mount"),
+    );
+    const hasNativeCopilot = nativeSections.some((s) => /\bcopilot\b/iu.test(s.textContent ?? ""));
+    if (hasNativeCopilot) {
+      this.popoverCopilotMount?.dispose();
+      this.popoverCopilotMount = null;
+      this.lastPopoverCopilotSig = "";
+      return;
+    }
+
+    const accountList =
+      pop.querySelector<HTMLElement>('[class*="accountList"]') ??
+      pop.querySelector<HTMLElement>("section")?.parentElement ??
+      pop;
+
+    if (
+      !this.popoverCopilotMount ||
+      !this.popoverCopilotMount.container.isConnected ||
+      this.popoverCopilotMount.container.parentElement !== accountList
+    ) {
+      this.popoverCopilotMount?.dispose();
+      const mount = this.dom.mount(accountList, "append");
+      if (!mount) return;
+      mount.container.className = "remu-copilot-quota-mount";
+      this.popoverCopilotMount = mount;
+      this.lastPopoverCopilotSig = "";
+    }
+
+    const sig = JSON.stringify([cp.fetchedAt, cp.remainingPercent, cp.planLabel, this.locale]);
+    if (sig === this.lastPopoverCopilotSig) return;
+    this.lastPopoverCopilotSig = sig;
+
+    const section = document.createElement("section");
+    section.className = "remu-copilot-quota-block";
+
+    const head = document.createElement("div");
+    head.className = "remu-copilot-quota-head";
+    const iconSpan = document.createElement("span");
+    iconSpan.className = "remu-copilot-quota-icon";
+    iconSpan.append(createBundledHarnessSvg("copilot", 14));
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "remu-copilot-quota-name";
+    nameSpan.textContent = "GitHub Copilot";
+    head.append(iconSpan, nameSpan);
+    if (cp.planLabel) {
+      const meta = document.createElement("span");
+      meta.className = "remu-copilot-quota-plan";
+      meta.textContent = cp.planLabel;
+      head.append(meta);
+    }
+    section.append(head);
+
+    const winList = document.createElement("div");
+    winList.className = "remu-copilot-quota-windows";
+    // Show limited windows first (e.g. Premium Requests), plus compact unlimited badge if present.
+    const limited = cp.windows.filter((w) => !w.unlimited);
+    const displayWindows = limited.length > 0 ? limited : cp.windows.slice(0, 2);
+
+    for (const w of displayWindows) {
+      const row = document.createElement("div");
+      row.className = `remu-copilot-quota-row is-${w.tone}`;
+
+      const metaRow = document.createElement("div");
+      metaRow.className = "remu-copilot-quota-meta";
+
+      const leftGrp = document.createElement("span");
+      leftGrp.className = "remu-copilot-quota-lblgrp";
+      const lbl = document.createElement("span");
+      lbl.className = "remu-copilot-quota-lbl";
+      lbl.textContent =
+        w.id === "premium_interactions"
+          ? this.locale === "zh-CN"
+            ? "高级请求"
+            : "Premium"
+          : w.label;
+      leftGrp.append(lbl);
+
+      const countdown = formatResetCountdown(w.resetsAt ?? cp.resetsAt, this.locale);
+      if (countdown) {
+        const rst = document.createElement("span");
+        rst.className = "remu-copilot-quota-reset";
+        rst.textContent = countdown;
+        leftGrp.append(rst);
+      }
+
+      const valEl = document.createElement("span");
+      valEl.className = "remu-copilot-quota-val";
+      valEl.textContent = w.unlimited
+        ? "∞"
+        : w.entitlement > 0
+          ? `${formatCompactPercent(w.remainingPercent)} (${w.remaining.toLocaleString()}/${w.entitlement.toLocaleString()})`
+          : formatCompactPercent(w.remainingPercent);
+
+      metaRow.append(leftGrp, valEl);
+
+      const track = document.createElement("div");
+      track.className = "remu-copilot-quota-track";
+      const fill = document.createElement("span");
+      fill.className = "remu-copilot-quota-fill";
+      fill.style.width = `${Math.min(100, Math.max(0, w.remainingPercent))}%`;
+      track.append(fill);
+
+      row.append(metaRow, track);
+      winList.append(row);
+    }
+
+    section.append(winList);
+    this.popoverCopilotMount.container.replaceChildren(section);
   }
 
   private renderDockedCapsule(snap: QuotaOrbSnapshot): void {
@@ -333,8 +592,14 @@ export class QuotaOrbDockManager {
       const nativeBtn = native?.dock.querySelector<HTMLButtonElement>("button[data-quota-orb-button]");
       if (nativeBtn) {
         nativeBtn.click();
-        requestAnimationFrame(() => this.syncPopoverPosition(document));
-        window.setTimeout(() => this.syncPopoverPosition(document), 45);
+        requestAnimationFrame(() => {
+          this.syncPopoverPosition(document);
+          this.syncPopoverCopilotSection(document);
+        });
+        window.setTimeout(() => {
+          this.syncPopoverPosition(document);
+          this.syncPopoverCopilotSection(document);
+        }, 45);
       }
     });
 
@@ -403,6 +668,12 @@ export class QuotaOrbDockManager {
 
   dispose(): void {
     this.abort.abort();
+    if (this.copilotFetchTimer !== null) {
+      window.clearInterval(this.copilotFetchTimer);
+      this.copilotFetchTimer = null;
+    }
+    this.popoverCopilotMount?.dispose();
+    this.popoverCopilotMount = null;
     this.bodyObserver?.disconnect();
     this.bodyObserver = null;
     this.teardown();

@@ -591,15 +591,27 @@ export class AgentBrowserBridgeServer {
     this.stdioScriptPath = path.join(baseDir, "remu-browser-mcp.mjs");
     this.cliScriptPath = path.join(baseDir, "remu-browser-cli.mjs");
 
+    let stateTimer: ReturnType<typeof setTimeout> | null = null;
     this.browser.on("stateChanged", () => {
-      void this.broadcastStateToViewers();
-      void this.writeRuntimeMetadata();
+      if (stateTimer) return;
+      stateTimer = setTimeout(() => {
+        stateTimer = null;
+        void this.broadcastStateToViewers();
+      }, 35);
+      stateTimer.unref();
     });
     this.browser.on("started", () => {
       void this.writeRuntimeMetadata();
     });
     this.browser.on("frame", (packet: ScreencastFramePacket) => {
       this.broadcastFrameToViewers(packet);
+    });
+    this.browser.on("cursor", (cursor: string) => {
+      if (this.viewers.size === 0) return;
+      const msg = JSON.stringify({ type: "cursor", cursor });
+      for (const ws of this.viewers) {
+        if (ws.readyState === 1) ws.send(msg);
+      }
     });
   }
 

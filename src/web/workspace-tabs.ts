@@ -104,6 +104,7 @@ export interface WorkspaceTabsCallbacks {
   openSubthreadFloating(threadId: string): void;
   openThreadFloating(threadId: string, opts?: { pinned?: boolean; isSubthread?: boolean }): void;
   onCreateTaskPack(projectKey: string): void;
+  onManageProjectDirs?(projectKey: string): void;
   onNewChatInProject(projectKey: string): void;
   onRenameProject(projectKey: string): void;
   onRenameThread(sessionId: string): void;
@@ -1393,6 +1394,15 @@ export class WorkspaceTabsController {
             action: "new-task-pack",
             run: () => this.callbacks.onCreateTaskPack(pTab.projectKey),
           });
+          if (!projMeta?.isRemote && this.callbacks.onManageProjectDirs) {
+            entries.push({
+              kind: "action",
+              label: tr(this.locale, "projectDirsManage"),
+              icon: "folderOpen",
+              action: "manage-project-dirs",
+              run: () => this.callbacks.onManageProjectDirs?.(pTab.projectKey),
+            });
+          }
           if (!projMeta?.isRemote) {
             entries.push({
               kind: "action",
