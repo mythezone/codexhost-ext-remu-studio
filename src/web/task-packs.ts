@@ -842,6 +842,7 @@ export class TaskPackManager {
 
         for (let sIdx = 0; sIdx < pack.sessionIds.length; sIdx += 1) {
           const sid = pack.sessionIds[sIdx];
+          if (index.isArchived(sid)) continue;
           const branch = nativeBranchBySid.get(sid);
           if (branch) {
             this.branchPackMap.set(branch, { packId: pack.id, projectKey });
@@ -893,6 +894,7 @@ export class TaskPackManager {
       const sig = JSON.stringify({
         isDark,
         locale,
+        iconPackStyle: settings.iconPackStyle,
         activeSessionId: activeSessionId ?? "",
         renaming: this.inlineRenamePackId ?? "",
         standalone: !groupSessions,
@@ -904,7 +906,7 @@ export class TaskPackManager {
           color: p.color,
           borderStyle: p.borderStyle,
           collapsed: p.collapsed,
-          totalCount: p.sessionIds.length,
+          totalCount: p.sessionIds.filter((sid) => !index.isArchived(sid)).length,
           visibleNative: visibleCountByPack.get(p.id) ?? 0,
           packStatus: this.aggregatePackStatus(p, index),
           overflow: (overflowSidsByPack.get(p.id) ?? []).map((sid) => {
@@ -1006,6 +1008,7 @@ export class TaskPackManager {
   ): SessionLiveStatus | "awaiting-subs" {
     let status: SessionLiveStatus | "awaiting-subs" = "";
     for (const sid of pack.sessionIds) {
+      if (index.isArchived(sid)) continue;
       const s = index.sessions.get(sid);
       const st = s?.status ?? "";
       if (st === "waiting") return "waiting";
@@ -1216,11 +1219,12 @@ export class TaskPackManager {
     });
 
     // ── Folder Header Row ──
+    const liveCount = pack.sessionIds.filter((sid) => !index.isArchived(sid)).length;
     const row = document.createElement("div");
     row.className = "remu-pack-row";
     row.setAttribute("role", "treeitem");
     row.setAttribute("aria-expanded", String(!pack.collapsed));
-    row.title = `${pack.name} · ${tr(locale, "taskPackCountLabel", { count: pack.sessionIds.length })}`;
+    row.title = `${pack.name} · ${tr(locale, "taskPackCountLabel", { count: liveCount })}`;
 
     if (pack.color) {
       const meta = getColorMeta(pack.color);
@@ -1355,8 +1359,8 @@ export class TaskPackManager {
 
     const countPill = document.createElement("span");
     countPill.className = "remu-pack-count-pill";
-    countPill.dataset.remuPackCount = String(pack.sessionIds.length);
-    countPill.textContent = String(pack.sessionIds.length);
+    countPill.dataset.remuPackCount = String(liveCount);
+    countPill.textContent = String(liveCount);
 
     row.append(actions, countPill);
 
@@ -1430,7 +1434,8 @@ export class TaskPackManager {
       this.callbacks.onAssignSessionToPack(pack.projectKey, sessionId, pack.id);
     });
 
-    if (pack.sessionIds.length === 0) {
+    const liveCount = pack.sessionIds.filter((sid) => !index.isArchived(sid)).length;
+    if (liveCount === 0) {
       const wrap = document.createElement("div");
       wrap.className = "remu-pack-children";
       const empty = document.createElement("div");

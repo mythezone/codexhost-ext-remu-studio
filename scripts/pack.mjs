@@ -21,6 +21,7 @@ async function collectRelFiles(baseDir, subDir) {
 const manifest = JSON.parse(await readFile("dist/manifest.json", "utf8"));
 const embedPdfModules = await collectRelFiles("dist", "embedpdf");
 const embedPdfAssets = await collectRelFiles("dist", "assets/embedpdf");
+const studioIconAssets = await collectRelFiles("dist", "assets/icons");
 const entries = [
   "manifest.json",
   manifest.icon,
@@ -32,6 +33,7 @@ const entries = [
   manifest.backend?.entry,
   ...embedPdfModules,
   ...embedPdfAssets,
+  ...studioIconAssets,
 ].filter(Boolean);
 
 const release = path.resolve("dist-release");

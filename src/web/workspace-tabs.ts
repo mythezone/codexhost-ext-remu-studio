@@ -51,6 +51,7 @@ import {
   getActiveThreadOfLeaf,
   openProjectInPane,
   openThreadInPane,
+  pruneThreadsFromWorkspaceState,
   reclassifyThreadsInState,
   resizeSplit,
   resolveDropZone,
@@ -113,6 +114,7 @@ export interface WorkspaceTabsCallbacks {
   onToggleSortProjects(): void;
   onToggleSortThreads(): void;
   onChangeTheme(theme: ThemeId): void;
+  onArchivedSessionDetected?(sessionId: string): void;
 }
 
 type DragPayload =
@@ -147,6 +149,12 @@ export class WorkspaceTabsController {
   } | null = null;
 
   private lastNativeSyncedId = "";
+  private lastAttemptedNativeOpen: {
+    paneId: string;
+    projectKey: string;
+    threadId: string;
+    at: number;
+  } | null = null;
   private suppressClickUntil = 0;
   private settings!: RemuStudioSettings;
   private index!: SidebarIndex;
@@ -388,7 +396,7 @@ export class WorkspaceTabsController {
    * clicks jump straight to the Tab instead of opening a duplicate floating window).
    */
   focusThreadIfOpen(threadId: string): boolean {
-    if (!this.enabled || !threadId) return false;
+    if (!this.enabled || !threadId || this.index?.isArchived(threadId)) return false;
     const loc = findThreadInWorkspace(this.state, threadId);
     if (!loc) return false;
 
@@ -582,6 +590,69 @@ export class WorkspaceTabsController {
       }
     }
 
+    // Detect CodexHost's "archived conversation cannot be viewed" toast after a tab switch (e.g. a remote
+    // session archived from another client) and immediately evict & recover to a live unarchived tab!
+    if (
+      this.lastAttemptedNativeOpen &&
+      Date.now() - this.lastAttemptedNativeOpen.at <= 2500
+    ) {
+      if (activeSession?.id === this.lastAttemptedNativeOpen.threadId) {
+        this.lastAttemptedNativeOpen = null;
+      } else if (this.hasArchivedNotOpenableToast(doc)) {
+        const failed = this.lastAttemptedNativeOpen;
+        this.lastAttemptedNativeOpen = null;
+        if (this.index.markArchived(failed.threadId)) {
+          this.callbacks.onArchivedSessionDetected?.(failed.threadId);
+        }
+      }
+    } else if (this.lastAttemptedNativeOpen) {
+      this.lastAttemptedNativeOpen = null;
+    }
+
+    // Automatically prune archived conversations from ALL panes, project tabs, and Row 3 sub-tabs!
+    const prevPrimaryActive = getActiveThreadOfLeaf(findLeaf(this.state.root, this.state.primaryPaneId));
+    const prevSecondaryActives = new Map<string, string | undefined>();
+    for (const l of collectLeaves(this.state.root)) {
+      if (l.id !== this.state.primaryPaneId) {
+        prevSecondaryActives.set(l.id, getActiveThreadOfLeaf(l));
+      }
+    }
+    const prunedState = pruneThreadsFromWorkspaceState(this.state, (tid) => this.index.isArchived(tid));
+    let prunedActivePrimary = false;
+    if (prunedState !== this.state) {
+      this.state = prunedState;
+      this.saveState();
+      this.forceRender = true;
+      const nextPrimaryActive = getActiveThreadOfLeaf(findLeaf(this.state.root, this.state.primaryPaneId));
+      if (
+        nextPrimaryActive &&
+        nextPrimaryActive !== prevPrimaryActive &&
+        !this.index.isArchived(nextPrimaryActive) &&
+        (!activeSession?.id ||
+          this.index.isArchived(activeSession.id) ||
+          activeSession.id === prevPrimaryActive)
+      ) {
+        prunedActivePrimary = true;
+        const primaryLeaf = findLeaf(this.state.root, this.state.primaryPaneId);
+        this.openNativeThreadGuarded(
+          this.state.primaryPaneId,
+          primaryLeaf?.activeProjectKey ?? UNGROUPED_PROJECT_KEY,
+          nextPrimaryActive,
+        );
+      }
+      for (const [paneId, oldTid] of prevSecondaryActives) {
+        const nextTid = getActiveThreadOfLeaf(findLeaf(this.state.root, paneId));
+        if (nextTid && nextTid !== oldTid && !this.index.isArchived(nextTid)) {
+          const entry = this.iframes.get(paneId);
+          if (entry?.ready) this.postNavigateToIframe(paneId, entry, nextTid);
+          else if (entry) entry.pendingSessionId = nextTid;
+        }
+      }
+    }
+    if (this.pruneArchivedOpenedSubTabs()) {
+      this.forceRender = true;
+    }
+
     // Automatically migrate any unclassified threads (from either `__ungrouped__` OR remote fallback
     // "未归类") into their resolved real Project tabs, and deduplicate any thread appearing in both!
     const isUnclassified = (k: string): boolean => isUnclassifiedProjectKey(k, this.index.projects);
@@ -604,8 +675,14 @@ export class WorkspaceTabsController {
       this.forceRender = true;
     }
 
-    // Sync active native session into the primary pane (or focused pane if single-pane).
-    if (activeSession && activeSession.id && !activeSession.isBlank) {
+    // Sync active native session into the primary pane (never re-add archived sessions!).
+    if (
+      !prunedActivePrimary &&
+      activeSession &&
+      activeSession.id &&
+      !activeSession.isBlank &&
+      !this.index.isArchived(activeSession.id)
+    ) {
       const targetPaneId = this.state.primaryPaneId;
       const projKey = this.resolveProjectKeyForSession(activeSession.id, activeSession.workspaceId);
       const leaf = findLeaf(this.state.root, targetPaneId);
@@ -685,7 +762,7 @@ export class WorkspaceTabsController {
     const isPhone = Boolean(this.appFrame?.hasAttribute("data-phone"));
     const pinnedSig = `${this.settings.pinnedProjects.join(",")}/${this.settings.pinnedThreads.join(",")}`;
     const sortSig = `${this.settings.sortProjectTabsByStatus ? 1 : 0}${this.settings.sortThreadTabsByStatus ? 1 : 0}`;
-    const sig = `${multiPane}|${isPhone}|${this.state.focusedPaneId}|${this.state.maximizedPaneId ?? ""}|${this.settings.theme}|${this.settings.enableUnreadGlow ? 1 : 0}|${pinnedSig}|${sortSig}|${this.isDark}|${this.locale}|${tabMetaFingerprint}`;
+    const sig = `${multiPane}|${isPhone}|${this.state.focusedPaneId}|${this.state.maximizedPaneId ?? ""}|${this.settings.theme}|${this.settings.iconPackStyle}|${this.settings.enableUnreadGlow ? 1 : 0}|${pinnedSig}|${sortSig}|${this.isDark}|${this.locale}|${tabMetaFingerprint}`;
     if (!this.forceRender && sig === this.lastRenderSig) {
       if (this.splitMount && !this.splitMount.container.hidden) this.syncPaneRects();
       return;
@@ -2082,6 +2159,7 @@ export class WorkspaceTabsController {
 
       for (const proj of projects) {
         const matchingSessions = proj.sessionIds
+          .filter((id) => !this.index.isArchived(id))
           .map((id) => this.index.sessions.get(id))
           .filter((s): s is IndexedSession => {
             if (!s) return false;
@@ -2146,14 +2224,73 @@ export class WorkspaceTabsController {
     return box;
   }
 
+  private hasArchivedNotOpenableToast(doc: Document): boolean {
+    const candidates = doc.querySelectorAll<HTMLElement>(
+      '[role="status"], [role="alert"], [data-sonner-toast], [class*="toast"], [class*="Toast"]',
+    );
+    for (const el of candidates) {
+      if (el.closest(".remu-overlay-root, .remu-modal-host")) continue;
+      const txt = el.textContent?.trim() ?? "";
+      if (!txt || txt.length > 260) continue;
+      if (/(?:已归档.*(?:无法|取消归档)|archived.*(?:cannot|unable|unarchive))/i.test(txt)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private pruneArchivedOpenedSubTabs(): boolean {
+    let changed = false;
+    for (const [rootId, subSet] of [...this.openedSubTabs.entries()]) {
+      if (this.index.isArchived(rootId)) {
+        this.openedSubTabs.delete(rootId);
+        changed = true;
+        continue;
+      }
+      for (const sid of [...subSet]) {
+        if (this.index.isArchived(sid)) {
+          subSet.delete(sid);
+          changed = true;
+        }
+      }
+      if (subSet.size === 0) {
+        this.openedSubTabs.delete(rootId);
+        changed = true;
+      }
+    }
+    if (changed) this.saveOpenedSubTabs();
+    return changed;
+  }
+
+  private openNativeThreadGuarded(paneId: string, projectKey: string, threadId: string): void {
+    if (!threadId || this.index.isArchived(threadId)) return;
+    this.lastNativeSyncedId = threadId;
+    this.lastAttemptedNativeOpen = {
+      paneId,
+      projectKey,
+      threadId,
+      at: Date.now(),
+    };
+    this.callbacks.openNativeThread(threadId);
+  }
+
   private navigatePaneToThread(paneId: string, projectKey: string, threadId: string): void {
+    if (!threadId || this.index.isArchived(threadId)) {
+      const pruned = pruneThreadsFromWorkspaceState(this.state, (tid) => this.index.isArchived(tid));
+      if (pruned !== this.state) {
+        this.state = pruned;
+        this.saveState();
+        this.forceRender = true;
+        this.renderCurrent();
+      }
+      return;
+    }
     this.recordOpenedSubTab(threadId);
     this.state = openThreadInPane(this.state, paneId, { projectKey, threadId });
     this.saveState();
     this.forceRender = true;
     if (paneId === this.state.primaryPaneId) {
-      this.lastNativeSyncedId = threadId;
-      this.callbacks.openNativeThread(threadId);
+      this.openNativeThreadGuarded(paneId, projectKey, threadId);
     } else {
       const existing = this.iframes.get(paneId);
       if (existing && existing.ready) {
@@ -2164,16 +2301,28 @@ export class WorkspaceTabsController {
   }
 
   private handleSelectProjectTab(paneId: string, projectKey: string): void {
+    // Prune any newly archived threads first so switching projects NEVER targets an archived thread.
+    const pruned = pruneThreadsFromWorkspaceState(this.state, (tid) => this.index.isArchived(tid));
+    if (pruned !== this.state) {
+      this.state = pruned;
+    }
     const proj = this.index.projects.get(projectKey);
-    this.state = openProjectInPane(this.state, paneId, projectKey, proj?.sessionIds ?? []);
+    const liveSeedIds = (proj?.sessionIds ?? []).filter((id) => !this.index.isArchived(id));
+    this.state = openProjectInPane(this.state, paneId, projectKey, liveSeedIds);
     const leaf = findLeaf(this.state.root, paneId);
-    const activeTid = getActiveThreadOfLeaf(leaf);
+    let activeTid = getActiveThreadOfLeaf(leaf);
+    if (activeTid && this.index.isArchived(activeTid)) {
+      this.state = closeThreadInPane(this.state, paneId, projectKey, activeTid);
+      activeTid = liveSeedIds[0];
+      if (activeTid) {
+        this.state = openThreadInPane(this.state, paneId, { projectKey, threadId: activeTid });
+      }
+    }
     this.saveState();
     this.forceRender = true;
-    if (activeTid) {
+    if (activeTid && !this.index.isArchived(activeTid)) {
       if (paneId === this.state.primaryPaneId) {
-        this.lastNativeSyncedId = activeTid;
-        this.callbacks.openNativeThread(activeTid);
+        this.openNativeThreadGuarded(paneId, projectKey, activeTid);
       } else {
         const entry = this.iframes.get(paneId);
         if (entry?.ready) this.postNavigateToIframe(paneId, entry, activeTid);
@@ -2188,10 +2337,10 @@ export class WorkspaceTabsController {
     const after = getActiveThreadOfLeaf(findLeaf(this.state.root, paneId));
     this.saveState();
     this.forceRender = true;
-    if (after && after !== before) {
+    if (after && after !== before && !this.index.isArchived(after)) {
       if (paneId === this.state.primaryPaneId) {
-        this.lastNativeSyncedId = after;
-        this.callbacks.openNativeThread(after);
+        const activeProj = findLeaf(this.state.root, paneId)?.activeProjectKey ?? projectKey;
+        this.openNativeThreadGuarded(paneId, activeProj, after);
       } else {
         const entry = this.iframes.get(paneId);
         if (entry?.ready) this.postNavigateToIframe(paneId, entry, after);
@@ -2206,10 +2355,10 @@ export class WorkspaceTabsController {
     const after = getActiveThreadOfLeaf(findLeaf(this.state.root, paneId));
     this.saveState();
     this.forceRender = true;
-    if (after && after !== before) {
+    if (after && after !== before && !this.index.isArchived(after)) {
       if (paneId === this.state.primaryPaneId) {
-        this.lastNativeSyncedId = after;
-        this.callbacks.openNativeThread(after);
+        const activeProj = findLeaf(this.state.root, paneId)?.activeProjectKey ?? projectKey;
+        this.openNativeThreadGuarded(paneId, activeProj, after);
       } else {
         const entry = this.iframes.get(paneId);
         if (entry?.ready) this.postNavigateToIframe(paneId, entry, after);
@@ -2263,10 +2412,14 @@ export class WorkspaceTabsController {
     this.saveState();
     this.forceRender = true;
     if (this.state.primaryPaneId !== prevPrimary) {
-      const nextPrimaryThread = getActiveThreadOfLeaf(findLeaf(this.state.root, this.state.primaryPaneId));
-      if (nextPrimaryThread) {
-        this.lastNativeSyncedId = nextPrimaryThread;
-        this.callbacks.openNativeThread(nextPrimaryThread);
+      const primaryLeaf = findLeaf(this.state.root, this.state.primaryPaneId);
+      const nextPrimaryThread = getActiveThreadOfLeaf(primaryLeaf);
+      if (nextPrimaryThread && !this.index.isArchived(nextPrimaryThread)) {
+        this.openNativeThreadGuarded(
+          this.state.primaryPaneId,
+          primaryLeaf?.activeProjectKey ?? UNGROUPED_PROJECT_KEY,
+          nextPrimaryThread,
+        );
       }
     }
     this.renderCurrent();
@@ -2366,6 +2519,7 @@ export class WorkspaceTabsController {
     const sessions =
       projectKey && projectKey !== UNGROUPED_PROJECT_KEY
         ? (this.index.projects.get(projectKey)?.sessionIds ?? [])
+            .filter((id) => !this.index.isArchived(id))
             .map((id) => this.index.sessions.get(id))
             .filter((s): s is IndexedSession => {
               if (!s) return false;
@@ -2378,10 +2532,12 @@ export class WorkspaceTabsController {
               return true;
             })
         : [...this.index.sessions.values()]
-            .filter((s) =>
-              projectKey === UNGROUPED_PROJECT_KEY
-                ? isUnclassifiedProjectKey(s.projectKey, this.index.projects)
-                : true,
+            .filter(
+              (s) =>
+                !this.index.isArchived(s.id) &&
+                (projectKey === UNGROUPED_PROJECT_KEY
+                  ? isUnclassifiedProjectKey(s.projectKey, this.index.projects)
+                  : true),
             )
             .slice(0, 30);
 
@@ -2532,7 +2688,7 @@ export class WorkspaceTabsController {
       if (!id || seen.has(id)) return;
       // Exclude child sub-threads (shown in Row 2's right-click menu under their parent conversation).
       if (this.index.tree.parents[id]) return;
-      if (this.index.tree.nodes[id]?.archived) return;
+      if (this.index.isArchived(id)) return;
       seen.add(id);
       const sess = this.index.sessions.get(id);
       const node = this.index.tree.nodes[id];
@@ -2953,10 +3109,10 @@ export class WorkspaceTabsController {
     this.forceRender = true;
 
     const syncPaneThread = (paneId: string, threadId: string | undefined): void => {
-      if (!threadId) return;
+      if (!threadId || this.index.isArchived(threadId)) return;
       if (paneId === this.state.primaryPaneId) {
-        this.lastNativeSyncedId = threadId;
-        this.callbacks.openNativeThread(threadId);
+        const pk = findLeaf(this.state.root, paneId)?.activeProjectKey ?? UNGROUPED_PROJECT_KEY;
+        this.openNativeThreadGuarded(paneId, pk, threadId);
       } else {
         const entry = this.iframes.get(paneId);
         if (entry?.ready) this.postNavigateToIframe(paneId, entry, threadId);

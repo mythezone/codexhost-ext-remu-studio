@@ -1,14 +1,14 @@
 {
   "manifestVersion": 2,
   "id": "remu-studio",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "name": {
     "en": "reMU Studio UI",
     "zh-CN": "reMU 界面美学工坊"
   },
   "description": {
-    "en": "iCodexHost-inspired visual studio for CodexHost: 9 themes (incl. 5 dark-crafted palettes & fixed Dark Native), 48 icons, circular SVG working rings, Task Packs, 3-tier tabs with VS Code splits, pinnable floating sub-threads, offline EmbedPDF, and inline text editor.",
-    "zh-CN": "源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效工作台：9 套视觉主题（含 5 套护眼夜间配色与深色原生适配）、48 款图标、正圆形 SVG 运行动效、项目任务包、三层联动标签与 VS Code 分屏、可置顶子对话浮窗、离线 EmbedPDF 与文本文件在线编辑保存。"
+    "en": "iCodexHost-inspired visual studio for CodexHost: 9 themes, 48 Nano Banana 3D & vector icons, circular SVG working rings, Task Packs, 3-tier tabs with VS Code splits, pinnable floating sub-threads, offline EmbedPDF, and inline text editor.",
+    "zh-CN": "源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效工作台：9 套视觉主题、48 款 Nano Banana 3D 质感与矢量图标、正圆形 SVG 运行动效、项目任务包、三层联动标签与 VS Code 分屏、可置顶子对话浮窗、离线 EmbedPDF 与文本文件在线编辑保存。"
   },
   "details": {
     "en": "Brings the iCodexHost (reMU) visual craft and multi-tasking ergonomics to CodexHost Web and Desktop Shell.\n\n- **Nine Switchable Themes (Dark Mode First)**: Editorial Studio, Ambient Fluid, Tactical Instrument, CodexHost Native (full Light & Dark parity), plus 5 dark-crafted palettes — Tokyo Midnight, Nordic Aurora, Rosé Velvet, Forest Matcha, and Obsidian Amber.\n- **True Circular Avatars & SVG Working Rings**: 48 curated bundled vector icons across 6 categories, 16 adaptive Light/Dark colors, 4 icon coloring modes, 7 card border styles, 20+ stickers, crisp circular conversation avatars, 8 circular SVG working animations, and a dedicated dual-satellite relay orbit when a parent thread awaits running sub-threads.\n- **Three-Tier Connected Tabs, Task Packs & VS Code Splits**: Connected Project → Conversation → Sub-Thread tab rows with drag-to-reorder, cross-pane moves, arbitrary horizontal/vertical/grid splits, customizable sidebar Task Packs (`任务包`), and compact scrollable/customizable Host tabs.\n- **Smart Sub-Thread Folding & Pinnable Floating Windows**: Folds delegated child threads into right-aligned numeric badges; clicking focuses an open Tab or opens a draggable, always-on-top pinnable / Picture-in-Picture floating window.\n- **Offline EmbedPDF Viewer, Inline Text Editor & Quota Dock**: Replaces default PDF preview with bundled same-origin offline EmbedPDF (PDFium WASM), adds direct text/code/Markdown editing with atomic save & conflict guard, and docks the floating Quota Orb horizontally in the conversation footer.",

@@ -482,7 +482,7 @@ export function openThreadStyleModal(options: {
       });
       const sp = document.createElement("span");
       sp.textContent =
-        locale === "zh-CN" ? "替换默认 Agent 图标为自定义矢量图标" : "Replace default Agent icon with custom vector icon";
+        locale === "zh-CN" ? "替换默认 Agent 图标为自定义 3D / 矢量图标" : "Replace default Agent icon with custom 3D / vector icon";
       toggleIconRow.append(chk, sp);
       body.append(toggleIconRow);
 

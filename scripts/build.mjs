@@ -1,7 +1,7 @@
 import { build, transform } from "esbuild";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 
@@ -141,6 +141,21 @@ try {
   }
 
   await bundleEmbedPdfAssets(stage);
+
+  // Copy bundled Nano Banana 3D studio icon assets (`assets/icons/*.png` + `assets/icons/index.json`)
+  const iconsSrcDir = path.resolve("assets/icons");
+  if (existsSync(iconsSrcDir)) {
+    const iconsDstDir = path.join(stage, "assets", "icons");
+    await mkdir(iconsDstDir, { recursive: true });
+    let iconCount = 0;
+    for (const ent of await readdir(iconsSrcDir, { withFileTypes: true })) {
+      if (!ent.isFile()) continue;
+      if (!ent.name.endsWith(".png") && ent.name !== "index.json") continue;
+      await copyFile(path.join(iconsSrcDir, ent.name), path.join(iconsDstDir, ent.name));
+      iconCount += 1;
+    }
+    console.log(`Copied ${iconCount} 3D studio icon files to dist/assets/icons/`);
+  }
 
   for (const asset of [manifest.icon, ...(manifest.screenshots ?? [])].filter(Boolean)) {
     const target = path.join(stage, asset);

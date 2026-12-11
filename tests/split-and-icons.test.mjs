@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { build } from "esbuild";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -30,6 +30,7 @@ const subthreadsMod = await importTs("src/web/subthreads.ts");
 const contextPillMod = await importTs("src/web/context-length-pill.ts");
 const enterGuardMod = await importTs("src/web/composer-enter-guard.ts");
 const tabSortingMod = await importTs("src/web/tab-sorting.ts");
+const taskPacksMod = await importTs("src/shared/task-packs.ts");
 
 test.after(async () => {
   await rm(tempDir, { recursive: true, force: true });
@@ -571,4 +572,97 @@ test("buildOrderedTabEntries groups tabs into Pinned | Newest Unread | Running |
       "read:read-old",
     ],
   );
+});
+
+test("pruneSessionsFromTaskPacks removes archived conversations and metadata without mutating unchanged packs", () => {
+  const { packs: p1 } = taskPacksMod.createTaskPack([], {
+    projectKey: "proj-a",
+    name: "Sprint",
+    initialSessionId: "s-1",
+    initialSessionMeta: { title: "First chat", harnessId: "codex" },
+    id: "pack-1",
+  });
+  const p2 = taskPacksMod.assignSessionToTaskPack(p1, "proj-a", "s-2", "pack-1", {
+    title: "Archived chat",
+    harnessId: "claude",
+  });
+  const { packs: p3 } = taskPacksMod.createTaskPack(p2, {
+    projectKey: "proj-b",
+    name: "Untouched",
+    initialSessionId: "s-3",
+    id: "pack-2",
+  });
+
+  // No-op returns exact same reference
+  const noop = taskPacksMod.pruneSessionsFromTaskPacks(p3, () => false);
+  assert.equal(noop, p3);
+
+  // Archiving s-2 removes it from pack-1 & cleans its sessionMeta, while pack-2 keeps reference equality
+  const archived = new Set(["s-2"]);
+  const pruned = taskPacksMod.pruneSessionsFromTaskPacks(p3, (id) => archived.has(id));
+  assert.notEqual(pruned, p3);
+  assert.equal(pruned[1], p3[1]);
+  assert.deepEqual(pruned[0].sessionIds, ["s-1"]);
+  assert.deepEqual(Object.keys(pruned[0].sessionMeta ?? {}), ["s-1"]);
+
+  // Archiving the last remaining session empties the pack cleanly without deleting the pack folder
+  const allArchived = new Set(["s-1", "s-2"]);
+  const emptied = taskPacksMod.pruneSessionsFromTaskPacks(p3, (id) => allArchived.has(id));
+  assert.deepEqual(emptied[0].sessionIds, []);
+  assert.equal(emptied[0].sessionMeta, undefined);
+});
+
+test("pruneThreadsFromWorkspaceState evicts archived tabs, repairs active thread, and drops emptied projects", () => {
+  let state = splitMod.createInitialWorkspaceState();
+  state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "proj-a", threadId: "a-1" });
+  state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "proj-a", threadId: "a-2" });
+  state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "proj-b", threadId: "b-1" });
+  state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "proj-a", threadId: "a-2" });
+
+  // No-op returns identical reference
+  assert.equal(splitMod.pruneThreadsFromWorkspaceState(state, () => false), state);
+
+  // Archiving active thread a-2 repairs proj-a to a-1
+  const step1 = splitMod.pruneThreadsFromWorkspaceState(state, (id) => id === "a-2");
+  const leaf1 = splitMod.findLeaf(step1.root, "pane-1");
+  assert.equal(leaf1.activeProjectKey, "proj-a");
+  assert.equal(splitMod.getActiveThreadOfLeaf(leaf1), "a-1");
+  assert.deepEqual(leaf1.projects.find((p) => p.projectKey === "proj-a")?.threadIds, ["a-1"]);
+
+  // Archiving proj-a's last thread a-1 drops proj-a tab and shifts focus cleanly to proj-b / b-1
+  const step2 = splitMod.pruneThreadsFromWorkspaceState(step1, (id) => id === "a-1");
+  const leaf2 = splitMod.findLeaf(step2.root, "pane-1");
+  assert.deepEqual(
+    leaf2.projects.map((p) => p.projectKey),
+    ["proj-b"],
+  );
+  assert.equal(leaf2.activeProjectKey, "proj-b");
+  assert.equal(splitMod.getActiveThreadOfLeaf(leaf2), "b-1");
+
+  // Archiving the very last thread in the pane leaves projects empty rather than stale archived tabs
+  const step3 = splitMod.pruneThreadsFromWorkspaceState(step2, (id) => id === "b-1");
+  const leaf3 = splitMod.findLeaf(step3.root, "pane-1");
+  assert.deepEqual(leaf3.projects, []);
+  assert.equal(leaf3.activeProjectKey, undefined);
+});
+
+test("v0.3.14 iconPackStyle normalizes cleanly and all 48 Nano Banana 3D PNG assets + App manifest exist", async () => {
+  assert.equal(settingsMod.normalizeSettings({}).iconPackStyle, "studio3d");
+  assert.equal(settingsMod.normalizeSettings({ iconPackStyle: "vector" }).iconPackStyle, "vector");
+  assert.equal(settingsMod.normalizeSettings({ iconPackStyle: "invalid" }).iconPackStyle, "studio3d");
+
+  const manifestRaw = await readFile(path.resolve("assets/icons/index.json"), "utf8");
+  const manifest = JSON.parse(manifestRaw);
+  assert.equal(manifest.schema, "remu-studio-3d-icons/v1");
+  assert.equal(manifest.size, 192);
+  assert.equal(manifest.count, 48);
+  assert.equal(manifest.icons.length, 48);
+
+  const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  for (const icon of iconsMod.TASK_ICONS) {
+    const filePath = path.resolve("assets/icons", `${icon.id}.png`);
+    const buf = await readFile(filePath);
+    assert.ok(buf.byteLength > 2048, `${icon.id}.png should be non-trivial PNG`);
+    assert.ok(buf.subarray(0, 8).equals(PNG_MAGIC), `${icon.id}.png must have valid PNG magic`);
+  }
 });

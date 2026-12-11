@@ -18,11 +18,11 @@ import {
   type ThemeId,
   type WorkingAnimationId,
 } from "./palette.js";
-import { isTaskIconPresetId, type CustomIconStyle } from "./icons.js";
+import { isTaskIconPresetId, type CustomIconStyle, type IconPackStyle } from "./icons.js";
 import { isHostTagIconId, type HostTagStyle } from "./host-tags.js";
 import { sanitizeTaskPacks, type TaskPack } from "./task-packs.js";
 
-export type { HostTagStyle, TaskPack };
+export type { HostTagStyle, IconPackStyle, TaskPack };
 
 export interface ThreadDecoration {
   backgroundColor?: ColorTagId;
@@ -33,6 +33,8 @@ export interface ThreadDecoration {
 
 export interface RemuStudioSettings {
   theme: ThemeId;
+  /** Icon rendering pack: Nano Banana 3D spatial models ("studio3d", default) or classic dual-layer SVG ("vector"). */
+  iconPackStyle: IconPackStyle;
   workingAnimation: WorkingAnimationId;
   autoSuggestProjectIcons: boolean;
   enableServerScroll: boolean;
@@ -71,6 +73,7 @@ export interface RemuStudioSettings {
 
 export const DEFAULT_SETTINGS: RemuStudioSettings = {
   theme: "editorial-studio",
+  iconPackStyle: "studio3d",
   workingAnimation: "orbitalSweep",
   autoSuggestProjectIcons: true,
   enableServerScroll: true,
@@ -238,6 +241,10 @@ export function normalizeSettings(raw: unknown): RemuStudioSettings {
       typeof raw.theme === "string" && VALID_THEMES.has(raw.theme)
         ? (raw.theme as ThemeId)
         : DEFAULT_SETTINGS.theme,
+    iconPackStyle:
+      raw.iconPackStyle === "studio3d" || raw.iconPackStyle === "vector"
+        ? raw.iconPackStyle
+        : DEFAULT_SETTINGS.iconPackStyle,
     workingAnimation:
       typeof rawAnim === "string" && VALID_ANIMS.has(rawAnim)
         ? (rawAnim as WorkingAnimationId)

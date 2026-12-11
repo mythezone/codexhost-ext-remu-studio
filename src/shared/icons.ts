@@ -429,11 +429,74 @@ export function suggestProjectIcon(
   };
 }
 
+export type IconPackStyle = "studio3d" | "vector";
+
+let activeIconPackStyle: IconPackStyle = "studio3d";
+const studioIconUrlCache = new Map<TaskIconPresetId, string | null>();
+
+export function setActiveIconPackStyle(style: IconPackStyle): void {
+  activeIconPackStyle = style;
+}
+
+export function getActiveIconPackStyle(): IconPackStyle {
+  return activeIconPackStyle;
+}
+
+/**
+ * Resolve same-origin URL for a bundled Nano Banana 3D studio icon (`assets/icons/<preset>.png`).
+ * Works identically from `web/index.mjs` and `page/index.mjs` under Desktop Shell, Web, LAN, and Relay.
+ */
+export function resolveStudioIconUrl(preset: TaskIconPresetId): string | null {
+  const cached = studioIconUrlCache.get(preset);
+  if (cached !== undefined) return cached;
+  try {
+    const resolved = new URL(`../assets/icons/${preset}.png`, import.meta.url).href;
+    studioIconUrlCache.set(preset, resolved);
+    return resolved;
+  } catch {
+    studioIconUrlCache.set(preset, null);
+    return null;
+  }
+}
+
+function buildVectorGlyphMarkup(
+  meta: TaskIconMeta,
+  glyphPx: number,
+  mode: IconColorMode,
+  primaryHex: string,
+  secondaryHex: string,
+  tertiaryHex: string,
+): string {
+  let primaryStroke = "#FFFFFF";
+  let secondaryStroke = "rgba(255,255,255,0.82)";
+
+  if (mode === "duotone") {
+    primaryStroke = primaryHex;
+    secondaryStroke = secondaryHex;
+  } else if (mode === "multicolor") {
+    primaryStroke = primaryHex;
+    secondaryStroke = tertiaryHex;
+  } else if (mode === "monochrome") {
+    primaryStroke = "#FFFFFF";
+    secondaryStroke = "rgba(255,255,255,0.86)";
+  }
+
+  const secondaryGroup = meta.secondary
+    ? `<g stroke="${secondaryStroke}" color="${secondaryStroke}">${meta.secondary}</g>`
+    : "";
+
+  return (
+    `<svg width="${glyphPx}" height="${glyphPx}" viewBox="0 0 24 24" fill="none" ` +
+    `stroke="${primaryStroke}" color="${primaryStroke}" stroke-width="2" ` +
+    `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<g stroke="${primaryStroke}" color="${primaryStroke}">${meta.primary}</g>${secondaryGroup}</svg>`
+  );
+}
+
 /**
  * Render an iCodexHost Project (rounded-square) or Thread (circular) icon tile as a DOM element.
- * Supports all 4 modes: monochrome, duotone, gradient, multicolor, adapting smoothly to Light/Dark.
- * Uses direct hex stroke/color paints (zero SVG `url(#id)` references) so every icon renders
- * crisply across Chromium/Edge WebView2, `<base href="./">`, subpaths, and axis-aligned `<line>`s.
+ * Supports both Nano Banana 3D Studio Models (`studio3d`, default) and classic dual-layer inline
+ * SVG vectors (`vector`), across all 4 color modes and Light/Dark themes.
  */
 export function createIconTileElement(
   style: CustomIconStyle,
@@ -442,9 +505,11 @@ export function createIconTileElement(
     readonly shape: "squircle" | "circle";
     readonly isDark: boolean;
     readonly className?: string;
+    readonly iconPackStyle?: IconPackStyle;
   },
 ): HTMLSpanElement {
   const { size, shape, isDark, className } = options;
+  const packStyle: IconPackStyle = options.iconPackStyle ?? activeIconPackStyle;
   const meta = TASK_ICON_MAP[style.preset] ?? TASK_ICON_MAP.feature;
   const primaryHex = getColorMeta(style.color).swatch;
   const secondaryId = style.secondaryColor ?? getComplementaryColor(style.color);
@@ -469,51 +534,80 @@ export function createIconTileElement(
     el.style.setProperty("corner-shape", "round");
   }
 
-  if (mode === "monochrome") {
-    el.style.background = `linear-gradient(135deg, ${primaryHex}, ${hexToRgba(primaryHex, isDark ? 0.78 : 0.85)})`;
-    el.style.border = `1px solid rgba(255,255,255,${isDark ? 0.2 : 0.34})`;
-    el.style.boxShadow = `0 1px 3px ${hexToRgba(primaryHex, isDark ? 0.32 : 0.22)}`;
-  } else if (mode === "gradient") {
-    el.style.background = `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`;
-    el.style.border = `1px solid rgba(255,255,255,${isDark ? 0.22 : 0.34})`;
-    el.style.boxShadow = `0 1px 4px ${hexToRgba(primaryHex, isDark ? 0.34 : 0.22)}`;
-  } else if (mode === "multicolor") {
-    el.style.background = isDark
-      ? `linear-gradient(135deg, #1E222D, ${hexToRgba(tertiaryHex, 0.22)})`
-      : `linear-gradient(135deg, #FFFFFF, ${hexToRgba(tertiaryHex, 0.14)})`;
-    el.style.border = `1px solid ${hexToRgba(primaryHex, 0.62)}`;
-    el.style.boxShadow = `0 1px 3px ${hexToRgba(secondaryHex, isDark ? 0.32 : 0.2)}`;
-  } else {
-    // duotone (default iCodexHost signature)
-    el.style.background = `linear-gradient(135deg, ${hexToRgba(primaryHex, isDark ? 0.28 : 0.16)}, ${hexToRgba(secondaryHex, isDark ? 0.22 : 0.13)})`;
-    el.style.border = `1px solid ${hexToRgba(primaryHex, isDark ? 0.52 : 0.44)}`;
-  }
-
   const glyphPx = Math.max(10, Math.round(size * 0.56));
+  const applyVectorVisual = (): void => {
+    el.classList.remove("is-studio3d");
+    el.dataset.remuIconPack = "vector";
+    if (mode === "monochrome") {
+      el.style.background = `linear-gradient(135deg, ${primaryHex}, ${hexToRgba(primaryHex, isDark ? 0.78 : 0.85)})`;
+      el.style.border = `1px solid rgba(255,255,255,${isDark ? 0.2 : 0.34})`;
+      el.style.boxShadow = `0 1px 3px ${hexToRgba(primaryHex, isDark ? 0.32 : 0.22)}`;
+    } else if (mode === "gradient") {
+      el.style.background = `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`;
+      el.style.border = `1px solid rgba(255,255,255,${isDark ? 0.22 : 0.34})`;
+      el.style.boxShadow = `0 1px 4px ${hexToRgba(primaryHex, isDark ? 0.34 : 0.22)}`;
+    } else if (mode === "multicolor") {
+      el.style.background = isDark
+        ? `linear-gradient(135deg, #1E222D, ${hexToRgba(tertiaryHex, 0.22)})`
+        : `linear-gradient(135deg, #FFFFFF, ${hexToRgba(tertiaryHex, 0.14)})`;
+      el.style.border = `1px solid ${hexToRgba(primaryHex, 0.62)}`;
+      el.style.boxShadow = `0 1px 3px ${hexToRgba(secondaryHex, isDark ? 0.32 : 0.2)}`;
+    } else {
+      el.style.background = `linear-gradient(135deg, ${hexToRgba(primaryHex, isDark ? 0.28 : 0.16)}, ${hexToRgba(secondaryHex, isDark ? 0.22 : 0.13)})`;
+      el.style.border = `1px solid ${hexToRgba(primaryHex, isDark ? 0.52 : 0.44)}`;
+      el.style.boxShadow = "";
+    }
+    el.innerHTML = buildVectorGlyphMarkup(meta, glyphPx, mode, primaryHex, secondaryHex, tertiaryHex);
+  };
 
-  let primaryStroke = "#FFFFFF";
-  let secondaryStroke = "rgba(255,255,255,0.82)";
+  const studioUrl = packStyle === "studio3d" ? resolveStudioIconUrl(meta.id) : null;
+  if (packStyle === "studio3d" && studioUrl) {
+    el.classList.add("is-studio3d");
+    el.dataset.remuIconPack = "studio3d";
+    const topSheen = isDark ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.68)";
+    const baseDrop = isDark ? "rgba(0,0,0,0.28)" : "rgba(15,23,42,0.08)";
 
-  if (mode === "duotone") {
-    primaryStroke = primaryHex;
-    secondaryStroke = secondaryHex;
-  } else if (mode === "multicolor") {
-    primaryStroke = primaryHex;
-    secondaryStroke = tertiaryHex;
-  } else if (mode === "monochrome") {
-    primaryStroke = "#FFFFFF";
-    secondaryStroke = "rgba(255,255,255,0.86)";
+    if (mode === "monochrome") {
+      el.style.background = `linear-gradient(145deg, ${hexToRgba(primaryHex, isDark ? 0.38 : 0.22)}, ${hexToRgba(primaryHex, isDark ? 0.2 : 0.11)})`;
+      el.style.border = `1px solid ${hexToRgba(primaryHex, isDark ? 0.54 : 0.38)}`;
+      el.style.boxShadow = `inset 0 1px 0 ${topSheen}, 0 1px 3px ${hexToRgba(primaryHex, isDark ? 0.26 : 0.14)}`;
+    } else if (mode === "gradient") {
+      el.style.background = `linear-gradient(140deg, ${hexToRgba(primaryHex, isDark ? 0.44 : 0.28)}, ${hexToRgba(secondaryHex, isDark ? 0.32 : 0.19)})`;
+      el.style.border = `1px solid ${hexToRgba(primaryHex, isDark ? 0.52 : 0.36)}`;
+      el.style.boxShadow = `inset 0 1px 0 ${topSheen}, 0 1px 4px ${hexToRgba(primaryHex, isDark ? 0.28 : 0.16)}`;
+    } else if (mode === "multicolor") {
+      el.style.background = isDark
+        ? `linear-gradient(145deg, #212636, ${hexToRgba(tertiaryHex, 0.24)})`
+        : `linear-gradient(145deg, #FFFFFF, ${hexToRgba(tertiaryHex, 0.15)})`;
+      el.style.border = `1px solid ${hexToRgba(primaryHex, isDark ? 0.56 : 0.42)}`;
+      el.style.boxShadow = `inset 0 1px 0 ${topSheen}, 0 1px 3px ${baseDrop}`;
+    } else {
+      // duotone: refined translucent studio glass plinth that lets the 3D icon breathe
+      el.style.background = isDark
+        ? `linear-gradient(145deg, ${hexToRgba(primaryHex, 0.24)}, ${hexToRgba(secondaryHex, 0.14)})`
+        : `linear-gradient(145deg, rgba(255,255,255,0.92), ${hexToRgba(primaryHex, 0.14)})`;
+      el.style.border = `1px solid ${hexToRgba(primaryHex, isDark ? 0.42 : 0.28)}`;
+      el.style.boxShadow = `inset 0 1px 0 ${topSheen}, 0 1px 2px ${baseDrop}`;
+    }
+
+    const img = document.createElement("img");
+    img.className = "remu-icon-3d-img";
+    img.src = studioUrl;
+    img.alt = "";
+    img.draggable = false;
+    img.decoding = "async";
+    img.loading = "eager";
+    img.addEventListener(
+      "error",
+      () => {
+        applyVectorVisual();
+      },
+      { once: true },
+    );
+    el.append(img);
+    return el;
   }
 
-  const secondaryGroup = meta.secondary
-    ? `<g stroke="${secondaryStroke}" color="${secondaryStroke}">${meta.secondary}</g>`
-    : "";
-
-  el.innerHTML =
-    `<svg width="${glyphPx}" height="${glyphPx}" viewBox="0 0 24 24" fill="none" ` +
-    `stroke="${primaryStroke}" color="${primaryStroke}" stroke-width="2" ` +
-    `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
-    `<g stroke="${primaryStroke}" color="${primaryStroke}">${meta.primary}</g>${secondaryGroup}</svg>`;
-
+  applyVectorVisual();
   return el;
 }

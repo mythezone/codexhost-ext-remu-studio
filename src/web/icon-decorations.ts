@@ -155,7 +155,15 @@ export class IconDecorationManager {
         projActivity !== "ongoing" &&
         (projActivity === "done" || Boolean(index.projects.get(key)?.hasUnread));
 
-      const sig = JSON.stringify({ iconStyle, colorTag, hostStyle, isProjectUnread, isDark, locale });
+      const sig = JSON.stringify({
+        iconStyle,
+        iconPackStyle: settings.iconPackStyle,
+        colorTag,
+        hostStyle,
+        isProjectUnread,
+        isDark,
+        locale,
+      });
       const hasTrigger = this.triggerMounts.get(row)?.mount.container.isConnected === true;
       if (this.sigs.get(row) === sig && hasTrigger) continue;
       this.sigs.set(row, sig);
@@ -308,7 +316,18 @@ export class IconDecorationManager {
         );
       }
 
-      const sig = JSON.stringify({ iconStyle, deco, runMode, unreadMode, anim, hostStyle, nativeImgBroken, isDark, locale });
+      const sig = JSON.stringify({
+        iconStyle,
+        iconPackStyle: settings.iconPackStyle,
+        deco,
+        runMode,
+        unreadMode,
+        anim,
+        hostStyle,
+        nativeImgBroken,
+        isDark,
+        locale,
+      });
       const hasTrigger = this.triggerMounts.get(row)?.mount.container.isConnected === true;
       if (this.sigs.get(row) === sig && hasTrigger) continue;
       this.sigs.set(row, sig);

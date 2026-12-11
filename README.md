@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.3.13-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.3.14-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -118,6 +118,10 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.3.14**
+  - **全新 48 款 Nano Banana 3D 质感图标系统（支持同步至 iCodexHost App）**：使用 Nano Banana 3 统一生成 6 大分类全套 48 款 Apple macOS / visionOS 空间质感 3D 微缩图标（`192×192` 透明底无白边 RGBA PNG，离线随扩展同源打包，深浅色自动适配），并输出独立清单 `assets/icons/index.json` 便于直接同步到 iPad/iOS App 端；在「reMU 界面工坊」可一键在「Nano Banana 3D 质感模型」与「经典双色矢量图标」之间实时切换。
+  - **归档对话自动从任务包与标签页清除**：监听 `watchTree` 归档状态、原生侧栏归档操作与已展开项目列表变化，并在本地 `meta-cache` 同步剔除——任何已归档对话自动从所属任务包（同步消除幽灵占位行并更新计数）、第二层对话标签、第三层子对话标签、置顶对话与空项目标签中清除；取消归档时自动恢复。
+  - **修复切换标签因已归档对话报错卡住的问题**：切换项目标签、关闭标签或点击「返回对话」前均自动剔除并跳过已归档对话，无缝落到同项目下一个可用对话；即使远程对话在其他端被归档触发宿主「已归档对话暂时无法查看」提示，也会立即拦截并自动清理失效标签、切回可用会话。
 - **v0.3.13**
   - **对话框回车仅换行（`⌘+Enter` / `Ctrl+Enter` 快捷发送）**：禁止在主窗口与分屏对话框中直接按回车发送消息，普通回车始终换行（兼容 Chromium / Electron 与 Safari / WKWebView Lexical 编辑器）；快捷发送在 macOS 上使用 `⌘+Enter`，在 Windows/Linux 上使用 `Ctrl+Enter`，并完整保留中文输入法选词与 `/`、`@` 补全菜单高亮回车确认（可在「reMU 界面工坊」随时开关）。
   - **两层标签栏分段状态排序与对话置顶**：在项目标签行与对话标签行分别新增分段排序按钮；开启后标签不再紧贴左对齐，而是按清晰间隔分为四段——**已固定（Pin） → 最新有完成未读 → 小段间隔 → 正在运行 / 待处理 → 小段间隔 → 已完成并已查看**，对话标签同步支持右键「固定对话标签」与完全一致的四段分组排序。

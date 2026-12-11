@@ -860,3 +860,74 @@ export function reclassifyThreadsInState(
 
   return anyChanged ? { ...state, root: nextRoot } : state;
 }
+
+/**
+ * Remove archived or deleted thread IDs from every pane and project tab in the split tree.
+ * - Repairs each surviving project's `activeThreadId` to the nearest unarchived sibling.
+ * - Drops project tabs whose conversations were all archived, and shifts `activeProjectKey`
+ *   to the nearest surviving project tab so switching tabs never lands on an archived session.
+ * - Returns the exact same state reference when no thread was pruned.
+ */
+export function pruneThreadsFromWorkspaceState(
+  state: WorkspaceSplitState,
+  shouldRemove: (threadId: string) => boolean,
+): WorkspaceSplitState {
+  let anyChanged = false;
+
+  const nextRoot = mapTree(state.root, (node) => {
+    if (node.kind !== "leaf") return node;
+
+    let leafChanged = false;
+    const updatedProjects: PaneProjectTab[] = [];
+
+    for (const proj of node.projects) {
+      const hasArchivedThread = proj.threadIds.some(shouldRemove);
+      const hasArchivedActive = Boolean(proj.activeThreadId && shouldRemove(proj.activeThreadId));
+      if (!hasArchivedThread && !hasArchivedActive) {
+        updatedProjects.push(proj);
+        continue;
+      }
+
+      leafChanged = true;
+      const oldActiveIdx = proj.activeThreadId ? proj.threadIds.indexOf(proj.activeThreadId) : 0;
+      const nextIds = proj.threadIds.filter((id) => !shouldRemove(id));
+      const nextActive =
+        proj.activeThreadId && nextIds.includes(proj.activeThreadId)
+          ? proj.activeThreadId
+          : nextIds[Math.min(Math.max(0, oldActiveIdx), Math.max(0, nextIds.length - 1))];
+
+      updatedProjects.push({
+        ...proj,
+        threadIds: nextIds,
+        activeThreadId: nextActive,
+      });
+    }
+
+    if (!leafChanged) return node;
+    anyChanged = true;
+
+    // Remove project tabs that became empty due to archiving.
+    const finalProjects = updatedProjects.filter((p) => p.threadIds.length > 0);
+    let nextActiveProjectKey = node.activeProjectKey;
+    if (
+      !nextActiveProjectKey ||
+      !finalProjects.some((p) => p.projectKey === nextActiveProjectKey)
+    ) {
+      const prevIdx = node.projects.findIndex((p) => p.projectKey === node.activeProjectKey);
+      const survivingAtOrAfter =
+        prevIdx >= 0
+          ? updatedProjects.slice(prevIdx).find((p) => p.threadIds.length > 0)?.projectKey
+          : undefined;
+      nextActiveProjectKey =
+        survivingAtOrAfter ?? finalProjects[finalProjects.length - 1]?.projectKey;
+    }
+
+    return {
+      ...node,
+      projects: finalProjects,
+      activeProjectKey: nextActiveProjectKey,
+    };
+  });
+
+  return anyChanged ? { ...state, root: nextRoot } : state;
+}

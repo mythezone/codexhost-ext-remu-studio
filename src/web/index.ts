@@ -9,6 +9,7 @@
  *    hard-guarded via `window.self !== window.top` so nested iframes can NEVER recursively spawn splits.
  */
 import { detectLocale, tr, type StudioLocale } from "../shared/i18n.js";
+import { setActiveIconPackStyle } from "../shared/icons.js";
 import { createUiIconSvg } from "../shared/ui-icons.js";
 import { THEMES, WORKING_ANIMATIONS, type ThemeId } from "../shared/palette.js";
 import {
@@ -22,6 +23,7 @@ import {
   createTaskPack,
   deleteTaskPack,
   findPackById,
+  pruneSessionsFromTaskPacks,
   removeSessionFromTaskPacks,
   updateTaskPack,
 } from "../shared/task-packs.js";
@@ -40,6 +42,7 @@ import {
 import { safeMark, safeUnmark, setExclusiveMark, toKebab, type DomBridge } from "./dom-marks.js";
 import {
   SidebarIndex,
+  extractSessionIdFromRowKey,
   type SessionLiveStatus,
   type ThreadTreeData,
   type WebActiveSessionInfo,
@@ -111,6 +114,7 @@ const THEME_MARKS = THEMES.map((t) => `theme-${t.id}`);
 const ANIM_MARKS = WORKING_ANIMATIONS.map((a) => `anim-${toKebab(a.id)}`);
 
 function applyThemeMarks(dom: DomBridge, settings: RemuStudioSettings): void {
+  setActiveIconPackStyle(settings.iconPackStyle);
   setExclusiveMark(dom, document.documentElement, `theme-${settings.theme}`, THEME_MARKS);
   setExclusiveMark(dom, document.documentElement, `anim-${toKebab(settings.workingAnimation)}`, ANIM_MARKS);
   if (settings.compactSidebarCards) {
@@ -809,6 +813,9 @@ export function activate(api: CodexHostWebApi): () => void {
     onChangeTheme: (theme: ThemeId) => {
       persistSettings((cur) => ({ ...cur, theme }));
     },
+    onArchivedSessionDetected: () => {
+      scheduleRefresh();
+    },
   });
 
   const fallbackReturnToChat = (preferredId?: string): void => {
@@ -848,16 +855,20 @@ export function activate(api: CodexHostWebApi): () => void {
 
   const returnToPreviousConversation = (): void => {
     const candidates: string[] = [];
-    if (lastActiveSessionId) candidates.push(lastActiveSessionId);
+    if (lastActiveSessionId && !index.isArchived(lastActiveSessionId)) {
+      candidates.push(lastActiveSessionId);
+    }
     try {
       const stored = window.sessionStorage.getItem(LAST_SESSION_STORAGE_KEY);
-      if (stored) candidates.push(stored);
+      if (stored && !index.isArchived(stored)) candidates.push(stored);
     } catch {
       // Ignore storage failures.
     }
     for (const sid of index.sessions.keys()) {
-      candidates.push(sid);
-      break;
+      if (!index.isArchived(sid)) {
+        candidates.push(sid);
+        break;
+      }
     }
     const targetId = candidates.find((id) => typeof id === "string" && id.trim().length > 0);
     if (targetId && api.navigate) {
@@ -889,8 +900,38 @@ export function activate(api: CodexHostWebApi): () => void {
     enterGuard.setEnabled(settings.enterInsertsNewline);
 
     const activeSession = api.session.getActive();
-    rememberActiveSession(activeSession);
     index.scan(document, activeSession);
+    if (activeSession && !index.isArchived(activeSession.id)) {
+      rememberActiveSession(activeSession);
+    }
+    if (lastActiveSessionId && index.isArchived(lastActiveSessionId)) {
+      lastActiveSessionId = null;
+      lastActiveSessionTitle = "";
+      try {
+        window.sessionStorage.removeItem(LAST_SESSION_STORAGE_KEY);
+      } catch {
+        // Ignore restricted sessionStorage.
+      }
+    }
+
+    // Automatically prune archived conversations from Task Packs & pinned thread tabs!
+    const prunedPacks = pruneSessionsFromTaskPacks(settings.taskPacks, (sid) =>
+      index.isArchived(sid),
+    );
+    const prunedPinnedThreads = settings.pinnedThreads.filter((sid) => !index.isArchived(sid));
+    const packsChanged = prunedPacks !== settings.taskPacks;
+    const pinnedChanged = prunedPinnedThreads.length !== settings.pinnedThreads.length;
+    if (packsChanged || pinnedChanged) {
+      settings = {
+        ...settings,
+        ...(packsChanged ? { taskPacks: prunedPacks } : {}),
+        ...(pinnedChanged ? { pinnedThreads: prunedPinnedThreads } : {}),
+      };
+      void api.storage
+        .set(serializeSettings(settings))
+        .catch((err) => console.error("[remu-studio] failed to persist pruned archived items:", err));
+    }
+
     checkPendingNewPackSession(activeSession);
 
     if (lastActiveSessionId) {
@@ -982,6 +1023,76 @@ export function activate(api: CodexHostWebApi): () => void {
   };
   window.addEventListener("remu-studio:exit-page", onExitExtensionPage);
 
+  // Immediately detect native sidebar Archive actions (inline Archive button or context/⋯ menu item)
+  // so both local and remote conversations vanish immediately from Task Packs and Tabs!
+  let lastMenuSessionTarget: { sid: string; at: number } | null = null;
+  const archiveClickAbort = new AbortController();
+  const isArchiveActionLabel = (text: string): boolean => {
+    const clean = text.trim();
+    if (!clean || clean.length > 48) return false;
+    if (/(?:取消归档|恢复|还原|unarchive|restore)/i.test(clean)) return false;
+    return /^(?:归档|archive)(?:\s|$)/i.test(clean) || /(?:归档对话|archive\s+(?:thread|chat|session|conversation))/i.test(clean);
+  };
+  const recordSessionMenuTarget = (target: HTMLElement | null): void => {
+    const sRow = target?.closest<HTMLElement>(
+      '[data-cx-region="sidebar"] :is([data-row-key^="session:"], [data-row-key^="recent:"], [data-row-key^="linked:"])',
+    );
+    if (!sRow) return;
+    const sid = extractSessionIdFromRowKey(sRow.getAttribute("data-row-key"));
+    if (sid) lastMenuSessionTarget = { sid, at: Date.now() };
+  };
+  document.addEventListener(
+    "contextmenu",
+    (e: MouseEvent) => recordSessionMenuTarget(e.target as HTMLElement | null),
+    { capture: true, signal: archiveClickAbort.signal },
+  );
+  document.addEventListener(
+    "click",
+    (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('[data-cx-region="sidebar"] button[aria-haspopup="menu"]')) {
+        recordSessionMenuTarget(target);
+        return;
+      }
+      // 1. Inline sidebar Archive button inside a session row
+      const inlineBtn = target.closest<HTMLElement>(
+        '[data-cx-region="sidebar"] button:not(.remu-customize-trigger)',
+      );
+      if (inlineBtn) {
+        const label = `${inlineBtn.getAttribute("aria-label") ?? ""} ${inlineBtn.getAttribute("title") ?? ""} ${inlineBtn.textContent ?? ""}`;
+        if (isArchiveActionLabel(label)) {
+          const sRow = inlineBtn.closest<HTMLElement>(
+            ':is([data-row-key^="session:"], [data-row-key^="recent:"], [data-row-key^="linked:"])',
+          );
+          const sid = extractSessionIdFromRowKey(sRow?.getAttribute("data-row-key") ?? null);
+          if (sid && index.markArchived(sid)) {
+            scheduleRefresh();
+          }
+          return;
+        }
+      }
+      // 2. Native portal `[role="menuitem"]` Archive entry after opening a session menu
+      const menuItem = target.closest<HTMLElement>('[role="menuitem"]:not(.remu-native-menu-item)');
+      if (
+        menuItem &&
+        !menuItem.closest(".remu-context-menu") &&
+        lastMenuSessionTarget &&
+        Date.now() - lastMenuSessionTarget.at < 15_000
+      ) {
+        const label = `${menuItem.getAttribute("aria-label") ?? ""} ${menuItem.textContent ?? ""}`;
+        if (isArchiveActionLabel(label)) {
+          const sid = lastMenuSessionTarget.sid;
+          lastMenuSessionTarget = null;
+          if (index.markArchived(sid)) {
+            scheduleRefresh();
+          }
+        }
+      }
+    },
+    { capture: true, signal: archiveClickAbort.signal },
+  );
+
   const stopTree = api.threads?.watchTree((tree) => {
     index.updateTree(tree);
     scheduleRefresh();
@@ -1047,6 +1158,7 @@ export function activate(api: CodexHostWebApi): () => void {
     if (refreshTimer !== null) window.clearTimeout(refreshTimer);
     window.clearInterval(periodicTimer);
     domObserver.disconnect();
+    archiveClickAbort.abort();
     window.removeEventListener("remu-studio:exit-page", onExitExtensionPage);
     stopStorage();
     stopSession();

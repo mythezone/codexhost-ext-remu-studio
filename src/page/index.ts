@@ -4,7 +4,12 @@
  * Includes full theme & animation galleries, module toggles, Connected Host Tag editor (1:1 iPad parity),
  * and iCodexHost-compatible JSON Export / Import.
  */
-import { createIconTileElement } from "../shared/icons.js";
+import {
+  createIconTileElement,
+  setActiveIconPackStyle,
+  type IconPackStyle,
+  type TaskIconPresetId,
+} from "../shared/icons.js";
 import { createUiIconSvg } from "../shared/ui-icons.js";
 import { buildWorkingRingElement } from "../shared/working-rings.js";
 import {
@@ -68,6 +73,7 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
   };
 
   const render = (): void => {
+    setActiveIconPackStyle(settings.iconPackStyle);
     root.replaceChildren();
 
     const shell = document.createElement("div");
@@ -221,6 +227,69 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
     }
     themeSec.append(themeGrid);
     shell.append(themeSec);
+
+    // 1b. Icon Pack Visual Style (Nano Banana 3D Models vs Classic Vector)
+    const iconPackSec = makeSection(tr(locale, "iconPackLabel"));
+    const iconPackGrid = document.createElement("div");
+    iconPackGrid.className = "rmp-iconpack-grid";
+    const samplePresets: ReadonlyArray<{ preset: TaskIconPresetId; color: ColorTagId }> = [
+      { preset: "terminal", color: "sage" },
+      { preset: "aiBrain", color: "lavender" },
+      { preset: "rocket", color: "coral" },
+      { preset: "palette", color: "blossom" },
+      { preset: "council", color: "indigo" },
+      { preset: "compass", color: "sky" },
+    ];
+    const packOptions: ReadonlyArray<{
+      id: IconPackStyle;
+      title: string;
+      desc: string;
+    }> = [
+      {
+        id: "studio3d",
+        title: tr(locale, "iconPackStudio3d"),
+        desc: tr(locale, "iconPackStudio3dDesc"),
+      },
+      {
+        id: "vector",
+        title: tr(locale, "iconPackVector"),
+        desc: tr(locale, "iconPackVectorDesc"),
+      },
+    ];
+    for (const opt of packOptions) {
+      const active = settings.iconPackStyle === opt.id;
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `rmp-iconpack-card ${active ? "is-active" : ""}`;
+      card.dataset.iconPack = opt.id;
+
+      const strip = document.createElement("div");
+      strip.className = "rmp-iconpack-strip";
+      for (const s of samplePresets) {
+        strip.append(
+          createIconTileElement(
+            { preset: s.preset, color: s.color, colorMode: "duotone" },
+            { size: 32, shape: "squircle", isDark, iconPackStyle: opt.id },
+          ),
+        );
+      }
+
+      const meta = document.createElement("div");
+      meta.className = "rmp-iconpack-meta";
+      const title = document.createElement("strong");
+      title.textContent = opt.title;
+      const desc = document.createElement("span");
+      desc.textContent = opt.desc;
+      meta.append(title, desc);
+
+      card.append(strip, meta);
+      card.addEventListener("click", () =>
+        update((cur) => ({ ...cur, iconPackStyle: opt.id })),
+      );
+      iconPackGrid.append(card);
+    }
+    iconPackSec.append(iconPackGrid);
+    shell.append(iconPackSec);
 
     // 2. Working Avatar Animation Gallery (true circular avatars + real circular SVG rings)
     const activeThemeMeta = THEMES.find((t) => t.id === settings.theme) ?? THEMES[0];

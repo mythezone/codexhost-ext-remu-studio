@@ -315,3 +315,48 @@ export function removeSessionFromTaskPacks(
     };
   });
 }
+
+/**
+ * Remove archived or deleted conversations from all Task Packs across every project.
+ * Returns the original array reference untouched when no pack contains a matching session.
+ */
+export function pruneSessionsFromTaskPacks(
+  packs: readonly TaskPack[],
+  shouldRemove: (sessionId: string) => boolean,
+): TaskPack[] {
+  let changed = false;
+  const next = packs.map((pack) => {
+    let packDirty = false;
+    for (const sid of pack.sessionIds) {
+      if (shouldRemove(sid)) {
+        packDirty = true;
+        break;
+      }
+    }
+    if (!packDirty && pack.sessionMeta) {
+      for (const sid of Object.keys(pack.sessionMeta)) {
+        if (shouldRemove(sid)) {
+          packDirty = true;
+          break;
+        }
+      }
+    }
+    if (!packDirty) return pack;
+
+    changed = true;
+    const nextIds = pack.sessionIds.filter((id) => !shouldRemove(id));
+    if (!pack.sessionMeta) return { ...pack, sessionIds: nextIds };
+    const restMeta: Record<string, TaskPackSessionMeta> = {};
+    for (const [sid, meta] of Object.entries(pack.sessionMeta)) {
+      if (!shouldRemove(sid) && nextIds.includes(sid)) {
+        restMeta[sid] = meta;
+      }
+    }
+    return {
+      ...pack,
+      sessionIds: nextIds,
+      ...(Object.keys(restMeta).length > 0 ? { sessionMeta: restMeta } : { sessionMeta: undefined }),
+    };
+  });
+  return changed ? next : (packs as TaskPack[]);
+}

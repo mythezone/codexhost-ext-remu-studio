@@ -577,11 +577,83 @@
   line-height: 0;
 }
 
+.remu-icon-tile.is-studio3d {
+  overflow: hidden;
+}
+
+.remu-icon-3d-img {
+  width: 88%;
+  height: 88%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2));
+}
+
 .remu-icon-tile[data-remu-shape="circle"] {
   border-radius: 50% !important;
   corner-shape: round !important;
   clip-path: circle(50%);
   overflow: hidden;
+}
+
+.remu-icon-tile[data-remu-shape="circle"] .remu-icon-3d-img {
+  width: 84%;
+  height: 84%;
+}
+
+.rmp-iconpack-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.rmp-iconpack-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1.5px solid var(--cx-page-border);
+  background: var(--cx-page-surface, rgba(127, 127, 127, 0.04));
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+
+.rmp-iconpack-card:hover {
+  border-color: var(--cx-page-accent, #2d6e5e);
+}
+
+.rmp-iconpack-card.is-active {
+  border-color: var(--cx-page-accent, #2d6e5e);
+  box-shadow: 0 0 0 1px var(--cx-page-accent, #2d6e5e);
+}
+
+.rmp-iconpack-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rmp-iconpack-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rmp-iconpack-meta strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rmp-iconpack-meta span {
+  font-size: 11.5px;
+  opacity: 0.72;
+  line-height: 1.4;
 }
 
 .rmp-host-card {

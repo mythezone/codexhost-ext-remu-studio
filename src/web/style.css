@@ -1311,6 +1311,28 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   transition: transform 140ms ease, box-shadow 140ms ease;
 }
 
+.remu-icon-tile.is-studio3d {
+  overflow: hidden;
+  padding: 0;
+}
+
+.remu-icon-3d-img {
+  width: 88%;
+  height: 88%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  filter: drop-shadow(0 1px 1.6px rgba(0, 0, 0, 0.2));
+  transition: transform 140ms ease;
+}
+
+.remu-icon-tile[data-remu-shape="circle"] .remu-icon-3d-img {
+  width: 84%;
+  height: 84%;
+}
+
 .remu-icon-tile[data-remu-shape="circle"] {
   border-radius: 50% !important;
   corner-shape: round !important;

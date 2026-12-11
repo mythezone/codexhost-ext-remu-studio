@@ -315,12 +315,17 @@ function readSelectedHostTabName(sidebar: HTMLElement): string | undefined {
   return orig;
 }
 
+const MANUAL_ARCHIVE_GRACE_MS = 2500;
+
 export class SidebarIndex {
   readonly projects = new Map<string, IndexedProject>();
   readonly sessions = new Map<string, IndexedSession>();
   tree: ThreadTreeData = { parents: {}, handoffs: {}, nodes: {} };
   private rawTree: ThreadTreeData = { parents: {}, handoffs: {}, nodes: {} };
   private readonly domParents = new Map<string, string>();
+  private readonly manualArchivedAt = new Map<string, number>();
+  private readonly lastLiveProjectSessions = new Map<string, Set<string>>();
+  private lastHostTabKey = "";
   private cache: PersistedMetaCache = { projects: {}, sessions: {} };
   private saveTimer: number | null = null;
 
@@ -365,6 +370,41 @@ export class SidebarIndex {
     }, 600);
   }
 
+  isArchived(sessionId: string | undefined | null): boolean {
+    if (!sessionId) return false;
+    const node = this.rawTree.nodes[sessionId];
+    if (node?.archived === true) return true;
+    if (node?.archived === false) return false;
+    return this.manualArchivedAt.has(sessionId);
+  }
+
+  /**
+   * Immediately mark a session as archived (e.g. after clicking native Archive, observing an
+   * expanded-project disappearance, or catching CodexHost's archived-thread error toast).
+   * Evicts the session from live maps and localStorage cache so it never resurfaces in tabs/packs.
+   */
+  markArchived(sessionId: string): boolean {
+    if (!sessionId) return false;
+    const wasArchived = this.isArchived(sessionId);
+    this.manualArchivedAt.set(sessionId, Date.now());
+    this.sessions.delete(sessionId);
+    let cacheDirty = false;
+    if (Object.hasOwn(this.cache.sessions, sessionId)) {
+      delete this.cache.sessions[sessionId];
+      cacheDirty = true;
+    }
+    for (const proj of this.projects.values()) {
+      if (proj.sessionIds.includes(sessionId)) {
+        proj.sessionIds = proj.sessionIds.filter((id) => id !== sessionId);
+      }
+    }
+    for (const liveSet of this.lastLiveProjectSessions.values()) {
+      liveSet.delete(sessionId);
+    }
+    if (cacheDirty) this.scheduleSaveCache();
+    return !wasArchived;
+  }
+
   updateTree(snapshot: ThreadTreeData | null | undefined): void {
     if (!snapshot) return;
     this.rawTree = {
@@ -372,6 +412,19 @@ export class SidebarIndex {
       handoffs: snapshot.handoffs && typeof snapshot.handoffs === "object" ? snapshot.handoffs : {},
       nodes: snapshot.nodes && typeof snapshot.nodes === "object" ? snapshot.nodes : {},
     };
+    let cacheDirty = false;
+    for (const [sid, node] of Object.entries(this.rawTree.nodes)) {
+      if (node.archived === true) {
+        if (Object.hasOwn(this.cache.sessions, sid)) {
+          delete this.cache.sessions[sid];
+          cacheDirty = true;
+        }
+      } else if (node.archived === false && this.manualArchivedAt.has(sid)) {
+        // Thread was explicitly unarchived -> restore immediately!
+        this.manualArchivedAt.delete(sid);
+      }
+    }
+    if (cacheDirty) this.scheduleSaveCache();
     this.rebuildMergedTree();
   }
 
@@ -414,7 +467,14 @@ export class SidebarIndex {
       });
     }
 
+    let cacheDirty = false;
+
     for (const [id, meta] of Object.entries(this.cache.sessions)) {
+      if (this.isArchived(id)) {
+        delete this.cache.sessions[id];
+        cacheDirty = true;
+        continue;
+      }
       const prevLive = this.sessions.get(id);
       nextSessions.set(id, {
         id,
@@ -428,8 +488,6 @@ export class SidebarIndex {
       });
     }
 
-    let cacheDirty = false;
-
     const pickBestProjectKey = (...candidates: Array<string | undefined>): string => {
       let firstFallback: string | undefined;
       for (const cand of candidates) {
@@ -441,7 +499,31 @@ export class SidebarIndex {
     };
 
     if (sidebar) {
+      const now = Date.now();
       const selectedRemoteTabName = readSelectedHostTabName(sidebar);
+      const activeHostTabEl = sidebar.querySelector<HTMLElement>(
+        '[role="tablist"] [role="tab"][aria-selected="true"]',
+      );
+      const hostTabKey =
+        activeHostTabEl?.dataset.remuHostOrigName?.trim() ||
+        activeHostTabEl?.textContent?.trim() ||
+        "__all__";
+      const hostFilterChanged = this.lastHostTabKey !== "" && this.lastHostTabKey !== hostTabKey;
+      this.lastHostTabKey = hostTabKey;
+      if (hostFilterChanged) {
+        this.lastLiveProjectSessions.clear();
+      }
+      const searchInput = sidebar.querySelector<HTMLInputElement>(
+        'input[type="search"], input[class*="search"], input[aria-label*="搜索"], input[aria-label*="Search"]',
+      );
+      const hasSearchFilter = Boolean(searchInput?.value?.trim());
+
+      const liveSidebarSessionIds = new Set<string>();
+      const expandedProjectSnapshots: Array<{
+        key: string;
+        currentTopIds: Set<string>;
+        hasShowMore: boolean;
+      }> = [];
 
       // 1. Scan all project (workspace) rows and their nested session groups.
       //    Process real projects BEFORE remote fallback ("未归类") buckets so real projects always win!
@@ -529,6 +611,7 @@ export class SidebarIndex {
         const section = findProjectSection(row);
         const groupSessions = findProjectGroupSessions(section);
         if (groupSessions) {
+          const currentTopIds = new Set<string>();
           const childRows = groupSessions.querySelectorAll<HTMLElement>(
             ':is([data-row-key^="session:"], [data-row-key^="linked:"])',
           );
@@ -538,6 +621,18 @@ export class SidebarIndex {
             if (owningSection && section && owningSection !== section) continue;
             const sid = extractSessionIdFromRowKey(sRow.getAttribute("data-row-key"), key);
             if (!sid) continue;
+            // Respect explicit archive mark during React unmount grace window or authoritative tree.
+            const manualAt = this.manualArchivedAt.get(sid);
+            if (this.rawTree.nodes[sid]?.archived === true) continue;
+            if (manualAt !== undefined) {
+              if (now - manualAt < MANUAL_ARCHIVE_GRACE_MS) continue;
+              // Session genuinely reappeared in sidebar (e.g. unarchived) -> clear manual archive!
+              this.manualArchivedAt.delete(sid);
+            }
+            liveSidebarSessionIds.add(sid);
+            if (!sRow.closest('[data-thread-branch] > [role="group"]')) {
+              currentTopIds.add(sid);
+            }
             const existing = nextSessions.get(sid);
             // Never let a remote fallback ("未归类") bucket hijack or duplicate a session already in a real project!
             if (
@@ -551,6 +646,17 @@ export class SidebarIndex {
             const parsed = this.parseSessionRow(sRow, sid, key, existing);
             nextSessions.set(sid, parsed);
             if (this.syncSessionCache(parsed)) cacheDirty = true;
+          }
+
+          if (expanded && !isRemoteFallback) {
+            const hasShowMore = Array.from(groupSessions.querySelectorAll<HTMLButtonElement>("button")).some(
+              (b) => {
+                if (b.closest(".remu-pack-list")) return false;
+                const txt = (b.textContent ?? "").trim();
+                return /^(?:显示更多|展开更多|加载更多|show\s+more|more|load\s+more)/i.test(txt);
+              },
+            );
+            expandedProjectSnapshots.push({ key, currentTopIds, hasShowMore });
           }
         }
       }
@@ -580,6 +686,13 @@ export class SidebarIndex {
         const owningGroupKey = owningSection?.getAttribute("data-sidebar-group") || "";
         const sid = extractSessionIdFromRowKey(sRow.getAttribute("data-row-key"), owningGroupKey || undefined);
         if (!sid) continue;
+        const manualAt = this.manualArchivedAt.get(sid);
+        if (this.rawTree.nodes[sid]?.archived === true) continue;
+        if (manualAt !== undefined) {
+          if (now - manualAt < MANUAL_ARCHIVE_GRACE_MS) continue;
+          this.manualArchivedAt.delete(sid);
+        }
+        liveSidebarSessionIds.add(sid);
         const existing = nextSessions.get(sid);
         const cachedKey = this.cache.sessions[sid]?.projectKey;
         const validOwningKey =
@@ -588,6 +701,43 @@ export class SidebarIndex {
         const parsed = this.parseSessionRow(sRow, sid, inferredProject, existing);
         nextSessions.set(sid, parsed);
         if (this.syncSessionCache(parsed)) cacheDirty = true;
+      }
+
+      // 2a. Detect sessions archived/deleted from an expanded, unfiltered project (vital for remote
+      //     threads that do not emit local `threadTree` updates).
+      if (!hostFilterChanged && !hasSearchFilter) {
+        for (const snap of expandedProjectSnapshots) {
+          const prevLive = this.lastLiveProjectSessions.get(snap.key);
+          if (prevLive && prevLive.size > 0) {
+            const vanished: string[] = [];
+            for (const oldSid of prevLive) {
+              if (!snap.currentTopIds.has(oldSid) && !liveSidebarSessionIds.has(oldSid)) {
+                vanished.push(oldSid);
+              }
+            }
+            const addedCount = [...snap.currentTopIds].filter((id) => !prevLive.has(id)).length;
+            // Safe archiving inference:
+            // - Without "Show more", every vanished top-level session was archived/deleted.
+            // - With "Show more", only infer when a single session vanished without a new top session pushing it off.
+            const safeToPrune =
+              vanished.length > 0 &&
+              (!snap.hasShowMore || (vanished.length === 1 && addedCount === 0));
+            if (safeToPrune) {
+              for (const vid of vanished) {
+                if (activeSession?.id === vid && this.rawTree.nodes[vid]?.archived !== true) {
+                  continue;
+                }
+                this.manualArchivedAt.set(vid, now);
+                nextSessions.delete(vid);
+                if (Object.hasOwn(this.cache.sessions, vid)) {
+                  delete this.cache.sessions[vid];
+                  cacheDirty = true;
+                }
+              }
+            }
+          }
+          this.lastLiveProjectSessions.set(snap.key, snap.currentTopIds);
+        }
       }
 
       // 2b. Capture parent -> child edges from native `[data-thread-branch] > [role="group"]`
@@ -646,7 +796,10 @@ export class SidebarIndex {
     // 3. Merge ThreadTree metadata for sessions not currently rendered in sidebar,
     //    AND upgrade any existing UNGROUPED / fallback session via its parent chain.
     for (const [sid, node] of Object.entries(this.tree.nodes)) {
-      if (node.archived) continue;
+      if (node.archived || this.isArchived(sid)) {
+        nextSessions.delete(sid);
+        continue;
+      }
       const existing = nextSessions.get(sid);
       const status: SessionLiveStatus =
         node.status === "waiting" ? "waiting" : node.status === "running" ? "running" : "";
@@ -692,7 +845,7 @@ export class SidebarIndex {
     }
 
     // 4. Enrich from active session API snapshot (authoritative workspaceId & cwd!).
-    if (activeSession && activeSession.id) {
+    if (activeSession && activeSession.id && !this.isArchived(activeSession.id)) {
       const existing = nextSessions.get(activeSession.id);
       let projectKey = existing?.projectKey || UNGROUPED_PROJECT_KEY;
 
@@ -827,10 +980,14 @@ export class SidebarIndex {
       }
     }
 
-    // Ensure every session is linked back to its resolved project's sessionIds list,
+    // Ensure every non-archived session is linked back to its resolved project's sessionIds list,
     // and strictly deduplicate classified sessions out of all unclassified / fallback ("未归类") buckets!
     const classifiedSessionIds = new Set<string>();
-    for (const session of nextSessions.values()) {
+    for (const [sid, session] of [...nextSessions.entries()]) {
+      if (this.isArchived(sid)) {
+        nextSessions.delete(sid);
+        continue;
+      }
       if (!isUnclassifiedProjectKey(session.projectKey, nextProjects)) {
         classifiedSessionIds.add(session.id);
       }
@@ -842,6 +999,7 @@ export class SidebarIndex {
       }
     }
     for (const proj of nextProjects.values()) {
+      proj.sessionIds = proj.sessionIds.filter((sid) => !this.isArchived(sid));
       if (isUnclassifiedProjectKey(proj.key, nextProjects)) {
         proj.sessionIds = proj.sessionIds.filter((sid) => !classifiedSessionIds.has(sid));
       }

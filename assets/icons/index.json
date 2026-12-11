@@ -1,0 +1,537 @@
+{
+  "schema": "remu-studio-3d-icons/v1",
+  "generator": "nano-banana-3",
+  "format": "png-rgba",
+  "size": 192,
+  "count": 48,
+  "icons": [
+    {
+      "id": "terminal",
+      "category": "engineering",
+      "name": {
+        "en": "Terminal",
+        "zh-CN": "脚本运维"
+      },
+      "recommendedColor": "sage",
+      "file": "terminal.png",
+      "bytes": 41461
+    },
+    {
+      "id": "code",
+      "category": "engineering",
+      "name": {
+        "en": "Code Repo",
+        "zh-CN": "代码仓库"
+      },
+      "recommendedColor": "sage",
+      "file": "code.png",
+      "bytes": 24632
+    },
+    {
+      "id": "branch",
+      "category": "engineering",
+      "name": {
+        "en": "Git Branch",
+        "zh-CN": "分支合并"
+      },
+      "recommendedColor": "aurora",
+      "file": "branch.png",
+      "bytes": 20294
+    },
+    {
+      "id": "bugfix",
+      "category": "engineering",
+      "name": {
+        "en": "Bug Fix",
+        "zh-CN": "修 Bug"
+      },
+      "recommendedColor": "rose",
+      "file": "bugfix.png",
+      "bytes": 37900
+    },
+    {
+      "id": "hotfix",
+      "category": "engineering",
+      "name": {
+        "en": "Hotfix",
+        "zh-CN": "紧急热修"
+      },
+      "recommendedColor": "rose",
+      "file": "hotfix.png",
+      "bytes": 26373
+    },
+    {
+      "id": "refactor",
+      "category": "engineering",
+      "name": {
+        "en": "Refactor",
+        "zh-CN": "重构优化"
+      },
+      "recommendedColor": "sand",
+      "file": "refactor.png",
+      "bytes": 36644
+    },
+    {
+      "id": "build",
+      "category": "engineering",
+      "name": {
+        "en": "Build",
+        "zh-CN": "编译构建"
+      },
+      "recommendedColor": "sand",
+      "file": "build.png",
+      "bytes": 24157
+    },
+    {
+      "id": "testing",
+      "category": "engineering",
+      "name": {
+        "en": "Testing",
+        "zh-CN": "测试回归"
+      },
+      "recommendedColor": "sage",
+      "file": "testing.png",
+      "bytes": 34022
+    },
+    {
+      "id": "network",
+      "category": "opsInfra",
+      "name": {
+        "en": "Network",
+        "zh-CN": "网络同步"
+      },
+      "recommendedColor": "sky",
+      "file": "network.png",
+      "bytes": 25485
+    },
+    {
+      "id": "cloud",
+      "category": "opsInfra",
+      "name": {
+        "en": "Cloud",
+        "zh-CN": "云端服务"
+      },
+      "recommendedColor": "sky",
+      "file": "cloud.png",
+      "bytes": 25553
+    },
+    {
+      "id": "server",
+      "category": "opsInfra",
+      "name": {
+        "en": "Server",
+        "zh-CN": "主机集群"
+      },
+      "recommendedColor": "sage",
+      "file": "server.png",
+      "bytes": 33726
+    },
+    {
+      "id": "database",
+      "category": "opsInfra",
+      "name": {
+        "en": "Database",
+        "zh-CN": "数据存储"
+      },
+      "recommendedColor": "sage",
+      "file": "database.png",
+      "bytes": 39159
+    },
+    {
+      "id": "security",
+      "category": "opsInfra",
+      "name": {
+        "en": "Security",
+        "zh-CN": "安全审计"
+      },
+      "recommendedColor": "terracotta",
+      "file": "security.png",
+      "bytes": 36960
+    },
+    {
+      "id": "auth",
+      "category": "opsInfra",
+      "name": {
+        "en": "Auth & Keys",
+        "zh-CN": "认证权限"
+      },
+      "recommendedColor": "terracotta",
+      "file": "auth.png",
+      "bytes": 28063
+    },
+    {
+      "id": "release",
+      "category": "opsInfra",
+      "name": {
+        "en": "Release",
+        "zh-CN": "发版部署"
+      },
+      "recommendedColor": "sky",
+      "file": "release.png",
+      "bytes": 36748
+    },
+    {
+      "id": "config",
+      "category": "opsInfra",
+      "name": {
+        "en": "Config",
+        "zh-CN": "配置集成"
+      },
+      "recommendedColor": "sand",
+      "file": "config.png",
+      "bytes": 43158
+    },
+    {
+      "id": "aiBrain",
+      "category": "aiData",
+      "name": {
+        "en": "AI Agent",
+        "zh-CN": "智能体"
+      },
+      "recommendedColor": "lavender",
+      "file": "aiBrain.png",
+      "bytes": 41967
+    },
+    {
+      "id": "performance",
+      "category": "aiData",
+      "name": {
+        "en": "Performance",
+        "zh-CN": "性能调优"
+      },
+      "recommendedColor": "mint",
+      "file": "performance.png",
+      "bytes": 41656
+    },
+    {
+      "id": "analytics",
+      "category": "aiData",
+      "name": {
+        "en": "Analytics",
+        "zh-CN": "数据分析"
+      },
+      "recommendedColor": "sky",
+      "file": "analytics.png",
+      "bytes": 29389
+    },
+    {
+      "id": "chartLine",
+      "category": "aiData",
+      "name": {
+        "en": "Metrics",
+        "zh-CN": "指标监控"
+      },
+      "recommendedColor": "emerald",
+      "file": "chartLine.png",
+      "bytes": 26660
+    },
+    {
+      "id": "voice",
+      "category": "aiData",
+      "name": {
+        "en": "Voice & Audio",
+        "zh-CN": "语音多模态"
+      },
+      "recommendedColor": "mint",
+      "file": "voice.png",
+      "bytes": 25157
+    },
+    {
+      "id": "vision",
+      "category": "aiData",
+      "name": {
+        "en": "Vision",
+        "zh-CN": "视觉理解"
+      },
+      "recommendedColor": "blossom",
+      "file": "vision.png",
+      "bytes": 48080
+    },
+    {
+      "id": "experiment",
+      "category": "aiData",
+      "name": {
+        "en": "Lab / Model",
+        "zh-CN": "实验模型"
+      },
+      "recommendedColor": "aurora",
+      "file": "experiment.png",
+      "bytes": 28928
+    },
+    {
+      "id": "automation",
+      "category": "aiData",
+      "name": {
+        "en": "Automation",
+        "zh-CN": "自动化流"
+      },
+      "recommendedColor": "lavender",
+      "file": "automation.png",
+      "bytes": 25646
+    },
+    {
+      "id": "uiDesign",
+      "category": "designApps",
+      "name": {
+        "en": "UI Design",
+        "zh-CN": "界面设计"
+      },
+      "recommendedColor": "lavender",
+      "file": "uiDesign.png",
+      "bytes": 20839
+    },
+    {
+      "id": "palette",
+      "category": "designApps",
+      "name": {
+        "en": "Palette",
+        "zh-CN": "视觉配色"
+      },
+      "recommendedColor": "lavender",
+      "file": "palette.png",
+      "bytes": 35708
+    },
+    {
+      "id": "mobile",
+      "category": "designApps",
+      "name": {
+        "en": "Mobile App",
+        "zh-CN": "移动适配"
+      },
+      "recommendedColor": "mint",
+      "file": "mobile.png",
+      "bytes": 28810
+    },
+    {
+      "id": "watch",
+      "category": "designApps",
+      "name": {
+        "en": "Watch App",
+        "zh-CN": "手表应用"
+      },
+      "recommendedColor": "ocean",
+      "file": "watch.png",
+      "bytes": 25411
+    },
+    {
+      "id": "desktop",
+      "category": "designApps",
+      "name": {
+        "en": "Multi-Device",
+        "zh-CN": "多端协同"
+      },
+      "recommendedColor": "sky",
+      "file": "desktop.png",
+      "bytes": 35662
+    },
+    {
+      "id": "webGlobe",
+      "category": "designApps",
+      "name": {
+        "en": "Web App",
+        "zh-CN": "Web 应用"
+      },
+      "recommendedColor": "sky",
+      "file": "webGlobe.png",
+      "bytes": 44470
+    },
+    {
+      "id": "game",
+      "category": "designApps",
+      "name": {
+        "en": "Interactive",
+        "zh-CN": "互动体验"
+      },
+      "recommendedColor": "rose",
+      "file": "game.png",
+      "bytes": 35059
+    },
+    {
+      "id": "media",
+      "category": "designApps",
+      "name": {
+        "en": "Media",
+        "zh-CN": "影音媒体"
+      },
+      "recommendedColor": "coral",
+      "file": "media.png",
+      "bytes": 34620
+    },
+    {
+      "id": "docs",
+      "category": "productDocs",
+      "name": {
+        "en": "Docs & Spec",
+        "zh-CN": "文档方案"
+      },
+      "recommendedColor": "mint",
+      "file": "docs.png",
+      "bytes": 26688
+    },
+    {
+      "id": "notebook",
+      "category": "productDocs",
+      "name": {
+        "en": "Knowledge",
+        "zh-CN": "知识典册"
+      },
+      "recommendedColor": "indigo",
+      "file": "notebook.png",
+      "bytes": 28689
+    },
+    {
+      "id": "council",
+      "category": "productDocs",
+      "name": {
+        "en": "Council",
+        "zh-CN": "议事评审"
+      },
+      "recommendedColor": "lavender",
+      "file": "council.png",
+      "bytes": 33492
+    },
+    {
+      "id": "planning",
+      "category": "productDocs",
+      "name": {
+        "en": "Planning",
+        "zh-CN": "需求规划"
+      },
+      "recommendedColor": "amber",
+      "file": "planning.png",
+      "bytes": 25177
+    },
+    {
+      "id": "research",
+      "category": "productDocs",
+      "name": {
+        "en": "Research",
+        "zh-CN": "调研排查"
+      },
+      "recommendedColor": "mint",
+      "file": "research.png",
+      "bytes": 31097
+    },
+    {
+      "id": "roadmap",
+      "category": "productDocs",
+      "name": {
+        "en": "Roadmap",
+        "zh-CN": "路线规划"
+      },
+      "recommendedColor": "emerald",
+      "file": "roadmap.png",
+      "bytes": 39495
+    },
+    {
+      "id": "chat",
+      "category": "productDocs",
+      "name": {
+        "en": "Discussion",
+        "zh-CN": "讨论沟通"
+      },
+      "recommendedColor": "ocean",
+      "file": "chat.png",
+      "bytes": 28144
+    },
+    {
+      "id": "team",
+      "category": "productDocs",
+      "name": {
+        "en": "Team",
+        "zh-CN": "团队协作"
+      },
+      "recommendedColor": "indigo",
+      "file": "team.png",
+      "bytes": 29938
+    },
+    {
+      "id": "feature",
+      "category": "workflowLife",
+      "name": {
+        "en": "Feature",
+        "zh-CN": "新功能"
+      },
+      "recommendedColor": "amber",
+      "file": "feature.png",
+      "bytes": 30922
+    },
+    {
+      "id": "rocket",
+      "category": "workflowLife",
+      "name": {
+        "en": "Launch",
+        "zh-CN": "冲刺发布"
+      },
+      "recommendedColor": "coral",
+      "file": "rocket.png",
+      "bytes": 32367
+    },
+    {
+      "id": "flame",
+      "category": "workflowLife",
+      "name": {
+        "en": "Hot Topic",
+        "zh-CN": "重点热项"
+      },
+      "recommendedColor": "rose",
+      "file": "flame.png",
+      "bytes": 30477
+    },
+    {
+      "id": "star",
+      "category": "workflowLife",
+      "name": {
+        "en": "Starred",
+        "zh-CN": "星标精选"
+      },
+      "recommendedColor": "amber",
+      "file": "star.png",
+      "bytes": 30785
+    },
+    {
+      "id": "bookmark",
+      "category": "workflowLife",
+      "name": {
+        "en": "Bookmark",
+        "zh-CN": "长期收藏"
+      },
+      "recommendedColor": "terracotta",
+      "file": "bookmark.png",
+      "bytes": 23388
+    },
+    {
+      "id": "trophy",
+      "category": "workflowLife",
+      "name": {
+        "en": "Milestone",
+        "zh-CN": "里程碑"
+      },
+      "recommendedColor": "amber",
+      "file": "trophy.png",
+      "bytes": 32322
+    },
+    {
+      "id": "calendar",
+      "category": "workflowLife",
+      "name": {
+        "en": "Schedule",
+        "zh-CN": "排期日程"
+      },
+      "recommendedColor": "sand",
+      "file": "calendar.png",
+      "bytes": 34805
+    },
+    {
+      "id": "compass",
+      "category": "workflowLife",
+      "name": {
+        "en": "Explore",
+        "zh-CN": "探索方向"
+      },
+      "recommendedColor": "sky",
+      "file": "compass.png",
+      "bytes": 43374
+    }
+  ]
+}
