@@ -56,6 +56,7 @@ import { DocumentPreviewEnhancer } from "./document-enhancer.js";
 import { QuotaOrbDockManager } from "./quota-orb-dock.js";
 import { ContextLengthPillManager } from "./context-length-pill.js";
 import { ComposerEnterGuard } from "./composer-enter-guard.js";
+import { AgentBrowserManager } from "./agent-browser.js";
 
 interface CodexHostWebApi {
   readonly id: string;
@@ -142,6 +143,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
   const contextLenPill = new ContextLengthPillManager(api.dom);
   const enterGuard = new ComposerEnterGuard(document);
   enterGuard.setEnabled(settings.enterInsertsNewline);
+  const paneBrowser = new AgentBrowserManager({ dom: api.dom, backend: api.backend });
   let docTimer: number | null = null;
   const syncDocPreview = (): void => {
     docTimer = null;
@@ -155,6 +157,8 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
       locale: curLocale,
     });
     docEnhancer.sync(document);
+    paneBrowser.setConfig(settings, curLocale);
+    paneBrowser.sync(document);
     contextLenPill.sync(document, api.session.getActive(), curLocale);
   };
   const scheduleDocSync = (): void => {
@@ -183,7 +187,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
       const target = m.target as Element;
       if (
         target instanceof HTMLElement &&
-        target.closest(".remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-quota-dock-mount, .remu-context-len-mount")
+        target.closest(".remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-quota-dock-mount, .remu-context-len-mount, .remu-browser-mount, .remu-browser-shell, .remu-browser-quick-overlay")
       ) {
         continue;
       }
@@ -205,6 +209,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
       "data-textpreview-url",
       "data-document-preview",
       "data-textpreview-state",
+      "data-sidebar-browser-frame",
     ],
   });
   scheduleDocSync();
@@ -261,6 +266,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
     if (docTimer !== null) window.clearTimeout(docTimer);
     paneDocObserver.disconnect();
     enterGuard.dispose();
+    paneBrowser.dispose();
     contextLenPill.dispose();
     docEnhancer.dispose();
     stopStorage();
@@ -756,6 +762,13 @@ export function activate(api: CodexHostWebApi): () => void {
   const contextLenPill = new ContextLengthPillManager(api.dom);
   const enterGuard = new ComposerEnterGuard(document);
   enterGuard.setEnabled(settings.enterInsertsNewline);
+  const agentBrowser = new AgentBrowserManager({
+    dom: api.dom,
+    backend: api.backend,
+    onUpdateSettings: (patch) => {
+      persistSettings((cur) => ({ ...cur, ...patch }));
+    },
+  });
 
   workspaceTabs = new WorkspaceTabsController(api.dom, {
     resolveProjectIcon: (projectKey) => decorations.resolveProjectIcon(projectKey, settings, index),
@@ -812,6 +825,9 @@ export function activate(api: CodexHostWebApi): () => void {
     },
     onChangeTheme: (theme: ThemeId) => {
       persistSettings((cur) => ({ ...cur, theme }));
+    },
+    onToggleAgentBrowser: () => {
+      agentBrowser.toggleQuickDrawer();
     },
     onArchivedSessionDetected: () => {
       scheduleRefresh();
@@ -984,6 +1000,9 @@ export function activate(api: CodexHostWebApi): () => void {
     });
     docEnhancer.sync(document);
 
+    agentBrowser.setConfig(settings, locale);
+    agentBrowser.sync(document);
+
     quotaOrbDock.setConfig(settings.dockQuotaOrbInFooter, locale);
     quotaOrbDock.sync(document);
     contextLenPill.sync(document, activeSession, locale);
@@ -1100,7 +1119,7 @@ export function activate(api: CodexHostWebApi): () => void {
 
   // Watch DOM changes in sidebar, theme attributes, live status dots, and panel transitions.
   const OWN_CONTAINERS =
-    ".remu-single-chrome, .remu-iframe-layer, .remu-split-shell, .remu-overlay-root, .remu-modal-host, .remu-float-layer, .remu-subcount-mount, .remu-work-ring-mount, .remu-icon-slot-mount, .remu-sticker-mount, .remu-customize-trigger-mount, .remu-host-tab-icon, .remu-host-tab-alias, .remu-host-meta-chip, .remu-host-visibility-section, .remu-panel-back-bar, .remu-new-session-fold-slot, .remu-server-scroll-slot, .remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-pack-list, .remu-native-menu-ext, .remu-new-in-pack-pill, .remu-quota-dock-mount, .remu-context-len-mount";
+    ".remu-single-chrome, .remu-iframe-layer, .remu-split-shell, .remu-overlay-root, .remu-modal-host, .remu-float-layer, .remu-subcount-mount, .remu-work-ring-mount, .remu-icon-slot-mount, .remu-sticker-mount, .remu-customize-trigger-mount, .remu-host-tab-icon, .remu-host-tab-alias, .remu-host-meta-chip, .remu-host-visibility-section, .remu-panel-back-bar, .remu-new-session-fold-slot, .remu-server-scroll-slot, .remu-doc-tools-mount, .remu-embedpdf-overlay, .remu-editor-overlay, .remu-doc-toast, .remu-pack-list, .remu-native-menu-ext, .remu-new-in-pack-pill, .remu-quota-dock-mount, .remu-context-len-mount, .remu-browser-mount, .remu-browser-shell, .remu-browser-quick-overlay";
 
   const domObserver = new MutationObserver((records) => {
     for (const m of records) {
@@ -1144,6 +1163,7 @@ export function activate(api: CodexHostWebApi): () => void {
       "data-textpreview-url",
       "data-document-preview",
       "data-textpreview-state",
+      "data-sidebar-browser-frame",
     ],
   });
 
@@ -1166,6 +1186,7 @@ export function activate(api: CodexHostWebApi): () => void {
     clearPendingNewPack();
     activeModalClose?.();
     enterGuard.dispose();
+    agentBrowser.dispose();
     quotaOrbDock.dispose();
     contextLenPill.dispose();
     docEnhancer.dispose();

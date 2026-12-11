@@ -55,6 +55,18 @@ export interface RemuStudioSettings {
   sortProjectTabsByStatus: boolean;
   /** Group Row 2 Conversation tabs into spaced status segments (Pinned -> Newest Unread -> Running -> Read). */
   sortThreadTabsByStatus: boolean;
+  /** Replace CodexHost's built-in sidebar browser with the shared persistent Agent Browser (Chrome CDP + MCP). */
+  enableAgentBrowser: boolean;
+  /** Default download directory for Agent Browser (empty string => system ~/Downloads). */
+  browserDownloadDir: string;
+  /** Show an explicit Save / Cancel confirmation bar before completing browser downloads. */
+  browserConfirmDownloads: boolean;
+  /** Active persistent browser profile ID shared across all projects & Agents. */
+  browserProfile: string;
+  /** Loopback Chrome DevTools Protocol port exposed for external Agent MCP / Playwright attach. */
+  browserCdpPort: number;
+  /** Optional custom Chrome / Edge / Brave executable path (empty => auto-detect). */
+  browserExecutablePath: string;
   workspaceIcons: Record<string, CustomIconStyle>;
   workspaceColors: Record<string, ColorTagId>;
   threadIcons: Record<string, CustomIconStyle>;
@@ -91,6 +103,12 @@ export const DEFAULT_SETTINGS: RemuStudioSettings = {
   enterInsertsNewline: true,
   sortProjectTabsByStatus: false,
   sortThreadTabsByStatus: false,
+  enableAgentBrowser: true,
+  browserDownloadDir: "",
+  browserConfirmDownloads: false,
+  browserProfile: "default",
+  browserCdpPort: 9333,
+  browserExecutablePath: "",
   workspaceIcons: {},
   workspaceColors: {},
   threadIcons: {},
@@ -231,6 +249,30 @@ function sanitizePinnedThreads(raw: unknown): string[] {
   return sanitizeStringList(raw, 128);
 }
 
+function sanitizeBrowserProfile(raw: unknown): string {
+  if (typeof raw !== "string") return DEFAULT_SETTINGS.browserProfile;
+  const clean = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/gu, "-")
+    .replace(/^-+|-+$/gu, "")
+    .slice(0, 48);
+  return clean || DEFAULT_SETTINGS.browserProfile;
+}
+
+function sanitizeBrowserPort(raw: unknown): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_SETTINGS.browserCdpPort;
+  const rounded = Math.round(n);
+  if (rounded < 1024 || rounded > 65530) return DEFAULT_SETTINGS.browserCdpPort;
+  return rounded;
+}
+
+function sanitizeBrowserPath(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw.trim().slice(0, 512);
+}
+
 export function normalizeSettings(raw: unknown): RemuStudioSettings {
   if (!isRecord(raw)) return { ...DEFAULT_SETTINGS };
   // Support both `remu-studio` settings and imported iCodexHost `LocalDisplayCustomization` snapshots!
@@ -313,6 +355,18 @@ export function normalizeSettings(raw: unknown): RemuStudioSettings {
       typeof raw.sortThreadTabsByStatus === "boolean"
         ? raw.sortThreadTabsByStatus
         : DEFAULT_SETTINGS.sortThreadTabsByStatus,
+    enableAgentBrowser:
+      typeof raw.enableAgentBrowser === "boolean"
+        ? raw.enableAgentBrowser
+        : DEFAULT_SETTINGS.enableAgentBrowser,
+    browserDownloadDir: sanitizeBrowserPath(raw.browserDownloadDir),
+    browserConfirmDownloads:
+      typeof raw.browserConfirmDownloads === "boolean"
+        ? raw.browserConfirmDownloads
+        : DEFAULT_SETTINGS.browserConfirmDownloads,
+    browserProfile: sanitizeBrowserProfile(raw.browserProfile),
+    browserCdpPort: sanitizeBrowserPort(raw.browserCdpPort),
+    browserExecutablePath: sanitizeBrowserPath(raw.browserExecutablePath),
     workspaceIcons: sanitizeIconRecord(raw.workspaceIcons),
     workspaceColors: sanitizeColorRecord(raw.workspaceColors),
     threadIcons: sanitizeIconRecord(raw.threadIcons),

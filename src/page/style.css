@@ -788,3 +788,135 @@
   border-color: var(--cx-page-accent);
   color: #ffffff;
 }
+
+
+/* ============================================================================
+ * Agent Interactive Browser Settings Card (reMU Studio Page)
+ * ============================================================================ */
+
+.rmp-browser-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: var(--cx-page-radius, 12px);
+  border: 1px solid var(--cx-page-border);
+  background: var(--cx-page-surface);
+}
+
+.rmp-browser-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--cx-page-text-muted);
+}
+
+.rmp-browser-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rmp-browser-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--cx-page-text-muted) 15%, transparent);
+  color: var(--cx-page-text-muted);
+}
+
+.rmp-browser-pill.is-live {
+  background: rgba(16, 185, 129, 0.16);
+  color: #10b981;
+}
+
+.rmp-browser-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.rmp-browser-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rmp-browser-field label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cx-page-text-muted);
+}
+
+.rmp-browser-form-footer {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.rmp-browser-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.rmp-browser-mcp-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cx-page-border);
+}
+
+.rmp-browser-subhead {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cx-page-text);
+}
+
+.rmp-browser-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rmp-browser-ep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rmp-browser-ep-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cx-page-border);
+  background: color-mix(in srgb, var(--cx-page-text) 3%, transparent);
+}
+
+.rmp-browser-ep-row > span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cx-page-text-muted);
+}
+
+.rmp-browser-ep-row > code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

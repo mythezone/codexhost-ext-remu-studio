@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.3.14-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.4.0-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -70,6 +70,17 @@
 - **悬浮配额球水平停靠**：将新版 CodexHost 右侧边缘的悬浮用量球水平收纳至对话底部状态栏（与 GitLab 仓库等插件同行排列），点击依然完整弹出各 Harness 用量详情。
 - **便捷导航**：`reMU 界面工坊` 设置页左上角新增「← 返回对话」按钮，无需手动点选侧栏对话即可一键回到上次会话。
 
+### 6. 跨项目共享 Agent 交互浏览器（持久化 Chrome + 内置 MCP / CDP / CLI）
+- **全面接管侧栏浏览器（支持一键切回原生）**：自动接管 CodexHost 桌面端（Tauri WKWebView/WebView2）与 Web 端内置侧栏浏览器，同时在顶部标签栏提供一键快捷展开入口；底层驱动本机 Chrome / Edge / Brave 持久化 Profile（`~/.codexhost/remu-browser/profiles/<name>`），跨项目、跨对话共享登录态与 Cookie，彻底免去每次让 Agent 重新登录的烦恼。
+- **人机协同实时画面与内置标准 MCP Server + CDP 端点**：
+  - 本地通过零依赖回环 WebSocket 推流 30–60fps 高清画面与键鼠/中文输入法/粘贴交互（远程 LAN / iPad 自动降级至宿主鉴权 RPC 轮询）。
+  - 内置标准 **Streamable HTTP MCP Server**（`http://127.0.0.1:9334/mcp`，18 项语义化 `@eN` 浏览器交互工具）、自动生成 **Stdio MCP 桥接**（`~/.codexhost/remu-browser/remu-browser-mcp.mjs`）与低 Token **独立 CLI**（`remu-browser-cli.mjs`），并同时暴露标准 **CDP 端点**（`http://127.0.0.1:9333`）供 `@playwright/mcp` / `chrome-devtools-mcp` 直接附着复用登录态。
+  - 在浏览器 `Agent / MCP` 抽屉或「reMU 界面工坊」设置页，一键点击即可自动写入 **Codex (`~/.codex/config.toml`)**、**Claude Code (`~/.claude.json`)**、**Copilot (`~/.copilot/mcp-config.json`)** 的 MCP 配置（自动留存 `.remu-bak` 备份）。
+- **可视化 Cookie 与多 Profile 管理**：支持按域名搜索、查看/新增/删除/清空 Cookie、创建并切换多套持久化 Profile、以及一键导出 / 导入 Playwright 兼容的 `storageState.json` 与 Cookie JSON；亦支持一键「弹出真 Chrome 窗口」以完成扫码或 Passkey 验证。
+- **完整弹窗、文件上传与 `~/Downloads` 下载管理**：
+  - 完整捕获并可视化交互 JS `alert` / `confirm` / `prompt` / `beforeunload` 弹窗（不再被静默取消），完整保留真实 `window.open` OAuth 弹窗并在关闭后自动切回原标签，支持系统原生文件选择器响应网页上传。
+  - 默认自动下载至系统 **`~/Downloads`**（可自定义路径，并可选开启「下载前弹出确认条」改名或取消），底部下载栏实时显示进度与保存路径，提供 **在文件夹显示**、**直接打开** 与 **一键插入路径到对话输入框**。
+
 ---
 
 ## 安装方式 / Installation
@@ -118,6 +129,13 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.4.0**
+  - **跨项目共享 Agent 交互浏览器（全面接管 CodexHost 默认侧栏浏览器）**：
+    - 零新增运行时依赖实现 RFC 6455 WebSocket 引擎、Chrome CDP 持久化浏览器管理器与标准 Streamable HTTP MCP Server（18 项工具：`browser_status` / `browser_tabs` / `browser_navigate` / `browser_snapshot` / `browser_click` / `browser_fill` / `browser_type` / `browser_press_key` / `browser_hover` / `browser_scroll` / `browser_screenshot` / `browser_evaluate` / `browser_wait_for` / `browser_handle_dialog` / `browser_console` / `browser_network` / `browser_cookies` / `browser_downloads`）。
+    - 自动生成 `~/.codexhost/remu-browser/remu-browser-mcp.mjs`（Stdio MCP 桥接）、`remu-browser-cli.mjs`（Agent CLI）与 `runtime.json`，暴露标准回环 CDP 端口（默认 `http://127.0.0.1:9333`），并支持一键写入 Codex / Claude Code / Copilot MCP 配置。
+    - 接管桌面壳 Tauri 原生子 WebView 与 Web 侧栏浏览器（自动收起原生槽位防遮挡，右上角保留「原生」一键回退按钮），并在顶部项目标签栏右侧提供 🌐 一键快捷浏览器抽屉入口；支持实时青色光环显示 Agent 正在操作的标签与点击位置。
+    - 新增可视化 **Cookie 与多 Profile 管理器**（域名筛选、增删清空、Playwright `storageState.json` 导出导入、多 Profile 切换、一键弹出真 Chrome 窗口），完整支持 JS 弹窗（`alert`/`confirm`/`prompt`/`beforeunload`）、OAuth 弹窗与原生文件上传选择器。
+    - 完整支持 **下载管理**（默认保存至系统 `~/Downloads`，可自定义路径及「下载前确认/重命名」开关），底部下载栏支持 **在文件夹显示**、**直接打开** 与 **一键发路径到当前对话输入框**。
 - **v0.3.14**
   - **全新 48 款 Nano Banana 3D 质感图标系统（支持同步至 iCodexHost App）**：使用 Nano Banana 3 统一生成 6 大分类全套 48 款 Apple macOS / visionOS 空间质感 3D 微缩图标（`192×192` 透明底无白边 RGBA PNG，离线随扩展同源打包，深浅色自动适配），并输出独立清单 `assets/icons/index.json` 便于直接同步到 iPad/iOS App 端；在「reMU 界面工坊」可一键在「Nano Banana 3D 质感模型」与「经典双色矢量图标」之间实时切换。
   - **归档对话自动从任务包与标签页清除**：监听 `watchTree` 归档状态、原生侧栏归档操作与已展开项目列表变化，并在本地 `meta-cache` 同步剔除——任何已归档对话自动从所属任务包（同步消除幽灵占位行并更新计数）、第二层对话标签、第三层子对话标签、置顶对话与空项目标签中清除；取消归档时自动恢复。

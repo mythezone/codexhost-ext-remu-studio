@@ -11,6 +11,16 @@ export type UiIconId =
   | "palette"
   | "sparkles"
   | "arrowLeft"
+  | "arrowRight"
+  | "reload"
+  | "cookie"
+  | "download"
+  | "bot"
+  | "externalLink"
+  | "copy"
+  | "trash"
+  | "folderOpen"
+  | "terminal"
   | "return"
   | "branch"
   | "chevronRight"
@@ -46,6 +56,26 @@ const UI_ICON_PATHS: Readonly<Record<UiIconId, string>> = {
     '<path d="M12 3l1.7 4.7L18.5 9.5l-4.8 1.8L12 16l-1.7-4.7L5.5 9.5l4.8-1.8L12 3Z"/><path d="M19 15l.7 1.8L21.5 17.5l-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7L19 15Z"/>',
   arrowLeft:
     '<path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/>',
+  arrowRight:
+    '<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/>',
+  reload:
+    '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
+  cookie:
+    '<path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5Z"/><circle cx="8.5" cy="9.5" r="1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="14.5" r="1" fill="currentColor" stroke="none"/><circle cx="9.5" cy="15.5" r="1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="11.5" r="1" fill="currentColor" stroke="none"/>',
+  download:
+    '<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/>',
+  bot:
+    '<rect x="3" y="8" width="18" height="11" rx="3"/><path d="M12 3v5"/><circle cx="12" cy="3" r="1" fill="currentColor" stroke="none"/><circle cx="9" cy="13.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="13.5" r="1.2" fill="currentColor" stroke="none"/>',
+  externalLink:
+    '<path d="M14 4h6v6"/><path d="M10 14L20 4"/><path d="M20 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/>',
+  copy:
+    '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  trash:
+    '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14a1.5 1.5 0 0 0 1.5 1.4h7A1.5 1.5 0 0 0 17 20l1-14"/>',
+  folderOpen:
+    '<path d="M3 7a1.5 1.5 0 0 1 1.5-1.5h4.2l1.8 2h8A1.5 1.5 0 0 1 20 9v1H4.5L3 18.5V7Z"/><path d="M3 18.5L5.2 10H21l-2.2 8.5a1.5 1.5 0 0 1-1.45 1.1H4.5A1.5 1.5 0 0 1 3 18.5Z"/>',
+  terminal:
+    '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 9.5L11 12l-3.5 2.5M12.5 14.5H16.5"/>',
   return:
     '<path d="M9 7L4 12l5 5"/><path d="M4 12h11a5 5 0 0 1 0 10h-2"/>',
   branch:

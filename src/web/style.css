@@ -5935,3 +5935,966 @@ body[data-ds-dark-theme] .remu-subcount-pill.is-unread {
     animation: none !important;
   }
 }
+
+
+/* ============================================================================
+ * Agent Interactive Browser (Persistent Chrome CDP + MCP + Cookies + Downloads)
+ * ============================================================================ */
+
+/* Suppress native CodexHost sidebar browser (including Tauri native child WKWebView/WebView2)
+ * cleanly when replaced: collapsing [data-sidebar-browser-frame] to 0x0 triggers
+ * TauriWebViewPresentation's ResizeObserver -> visible: false immediately! */
+[data-cx-ext-remu-studio-browser-replaced] {
+  position: relative !important;
+  display: flex !important;
+  flex-direction: column !important;
+  min-height: 0 !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+}
+
+[data-cx-ext-remu-studio-browser-replaced] > :not(.remu-browser-mount) {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.remu-browser-mount {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.remu-browser-mount.is-restore-only {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: auto;
+  height: auto;
+  flex: none;
+  z-index: 30;
+  pointer-events: auto;
+}
+
+.remu-ab-restore-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.28));
+  background: var(--remu-accent, #2563eb);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+/* Quick-open docked drawer (from Row 1 globe button) */
+.remu-browser-quick-overlay {
+  position: fixed;
+  top: 40px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2147483050;
+  display: flex;
+  flex-direction: row;
+  min-width: 360px;
+  max-width: calc(100vw - 120px);
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.28));
+  background: var(--remu-surface, #ffffff);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.26);
+}
+
+.remu-browser-quick-sash {
+  width: 6px;
+  flex: none;
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.remu-browser-quick-sash:hover {
+  background: color-mix(in srgb, var(--remu-accent, #2563eb) 45%, transparent);
+}
+
+.remu-browser-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--remu-canvas, #f8fafc);
+  color: var(--remu-ink, #1e293b);
+  font-family: inherit;
+  font-size: 12px;
+  overflow: hidden;
+}
+
+[data-ds-dark-theme] .remu-browser-shell {
+  background: var(--remu-canvas, #12151c);
+  color: var(--remu-ink, #e5e7eb);
+}
+
+/* Row 1: Chrome Tab Strip */
+.remu-ab-tabbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 6px;
+  flex: none;
+  background: var(--remu-sidebar, rgba(128, 128, 128, 0.08));
+  border-bottom: 1px solid var(--remu-border, rgba(128, 128, 128, 0.2));
+  user-select: none;
+}
+
+.remu-ab-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.remu-ab-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.remu-ab-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 170px;
+  min-width: 56px;
+  padding: 0 7px;
+  border-radius: 7px;
+  cursor: pointer;
+  color: var(--remu-ink-muted, #64748b);
+  background: transparent;
+  border: 1px solid transparent;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  flex: 0 1 auto;
+}
+
+.remu-ab-tab:hover {
+  background: color-mix(in srgb, var(--remu-ink, #000) 6%, transparent);
+  color: var(--remu-ink, #111);
+}
+
+.remu-ab-tab.is-active {
+  background: var(--remu-surface, #ffffff);
+  color: var(--remu-ink, #0f172a);
+  border-color: var(--remu-border, rgba(128, 128, 128, 0.24));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+[data-ds-dark-theme] .remu-ab-tab.is-active {
+  background: var(--remu-surface, #1d222c);
+  color: var(--remu-ink, #f8fafc);
+}
+
+.remu-ab-tab.is-agent-active {
+  border-color: #06b6d4;
+  box-shadow: 0 0 0 1px rgba(6, 182, 212, 0.32);
+}
+
+.remu-ab-tab-icon {
+  display: inline-flex;
+  flex: none;
+  opacity: 0.85;
+}
+
+.remu-ab-tab.is-agent-active .remu-ab-tab-icon {
+  color: #06b6d4;
+}
+
+.remu-ab-tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.remu-ab-tab-popup {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.18);
+  color: #d97706;
+  flex: none;
+}
+
+.remu-ab-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.55;
+  cursor: pointer;
+  flex: none;
+}
+
+.remu-ab-tab-close:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--remu-ink, #000) 12%, transparent);
+}
+
+.remu-ab-tabbar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.remu-ab-profile-chip,
+.remu-ab-pill-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.24));
+  background: var(--remu-surface, rgba(128, 128, 128, 0.08));
+  color: var(--remu-ink-muted, #64748b);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.remu-ab-profile-chip:hover,
+.remu-ab-pill-btn:hover {
+  color: var(--remu-ink, #111);
+  border-color: var(--remu-accent, #2563eb);
+}
+
+/* Row 2: Navigation & Tool Bar */
+.remu-ab-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 6px;
+  flex: none;
+  background: var(--remu-surface, #ffffff);
+  border-bottom: 1px solid var(--remu-border, rgba(128, 128, 128, 0.2));
+}
+
+[data-ds-dark-theme] .remu-ab-toolbar {
+  background: var(--remu-surface, #191e27);
+}
+
+.remu-ab-icon-btn,
+.remu-ab-tool-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--remu-ink-muted, #64748b);
+  cursor: pointer;
+  flex: none;
+}
+
+.remu-ab-icon-btn:hover,
+.remu-ab-tool-btn:hover {
+  color: var(--remu-ink, #0f172a);
+  background: color-mix(in srgb, var(--remu-ink, #000) 7%, transparent);
+}
+
+.remu-ab-tool-btn.is-active {
+  color: var(--remu-accent, #2563eb);
+  background: color-mix(in srgb, var(--remu-accent, #2563eb) 14%, transparent);
+  border-color: color-mix(in srgb, var(--remu-accent, #2563eb) 32%, transparent);
+}
+
+.remu-ab-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--remu-accent, #2563eb);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+}
+
+.remu-ab-live-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.remu-ab-live-dot.is-live {
+  background: #10b981;
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.7);
+}
+
+.remu-ab-url-form {
+  display: flex;
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.remu-ab-url-input {
+  width: 100%;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.25));
+  background: var(--remu-canvas, rgba(128, 128, 128, 0.08));
+  color: var(--remu-ink, inherit);
+  font-size: 12px;
+  outline: none;
+}
+
+.remu-ab-url-input:focus {
+  border-color: var(--remu-accent, #2563eb);
+  background: var(--remu-surface, #ffffff);
+}
+
+[data-ds-dark-theme] .remu-ab-url-input:focus {
+  background: #10141c;
+}
+
+.remu-ab-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+/* Live Agent Activity Banner */
+.remu-ab-agent-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #0e7490;
+  background: rgba(6, 182, 212, 0.12);
+  border-bottom: 1px solid rgba(6, 182, 212, 0.28);
+  flex: none;
+}
+
+[data-ds-dark-theme] .remu-ab-agent-banner {
+  color: #67e8f9;
+  background: rgba(6, 182, 212, 0.16);
+}
+
+.remu-ab-agent-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #06b6d4;
+  animation: remuAbPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes remuAbPulse {
+  0%, 100% {
+    transform: scale(0.9);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 1;
+  }
+}
+
+/* Viewport Stage & Interactive Canvas */
+.remu-ab-stage {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+[data-ds-dark-theme] .remu-ab-stage {
+  background: #0d1017;
+}
+
+.remu-ab-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  outline: none;
+  cursor: default;
+}
+
+/* Standby / Launching Overlay */
+.remu-ab-standby {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--remu-canvas, #f8fafc);
+  z-index: 4;
+}
+
+[data-ds-dark-theme] .remu-ab-standby {
+  background: var(--remu-canvas, #12151c);
+}
+
+.remu-ab-standby[hidden] {
+  display: none;
+}
+
+.remu-ab-standby-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  max-width: 340px;
+  padding: 22px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.24));
+  background: var(--remu-surface, #ffffff);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.08);
+}
+
+[data-ds-dark-theme] .remu-ab-standby-card {
+  background: var(--remu-surface, #1a1f29);
+}
+
+.remu-ab-standby-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  color: var(--remu-accent, #2563eb);
+  background: color-mix(in srgb, var(--remu-accent, #2563eb) 14%, transparent);
+}
+
+.remu-ab-standby-card h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.remu-ab-standby-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--remu-ink-muted, #64748b);
+}
+
+.remu-ab-error-box {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+  font-size: 11.5px;
+  word-break: break-word;
+}
+
+[data-ds-dark-theme] .remu-ab-error-box {
+  color: #fca5a5;
+}
+
+/* Modal Layer (JS Dialogs & File Chooser) */
+.remu-ab-modal-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(3px);
+  z-index: 12;
+}
+
+.remu-ab-modal-layer[hidden] {
+  display: none;
+}
+
+.remu-ab-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(380px, 100%);
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.28));
+  background: var(--remu-surface, #ffffff);
+  color: var(--remu-ink, #0f172a);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+}
+
+[data-ds-dark-theme] .remu-ab-modal {
+  background: var(--remu-surface, #1d222d);
+  color: var(--remu-ink, #f8fafc);
+}
+
+.remu-ab-modal-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.remu-ab-modal-body {
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.remu-ab-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* Slide-Over Drawers (Cookies, Downloads, MCP/CDP) */
+.remu-ab-drawer-layer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(400px, 92%);
+  z-index: 10;
+  display: flex;
+  pointer-events: auto;
+}
+
+.remu-ab-drawer-layer[hidden] {
+  display: none;
+}
+
+.remu-ab-drawer {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--remu-surface, #ffffff);
+  color: var(--remu-ink, #0f172a);
+  border-left: 1px solid var(--remu-border, rgba(128, 128, 128, 0.26));
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.16);
+}
+
+[data-ds-dark-theme] .remu-ab-drawer {
+  background: var(--remu-surface, #181d26);
+  color: var(--remu-ink, #f1f5f9);
+}
+
+.remu-ab-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--remu-border, rgba(128, 128, 128, 0.2));
+  font-size: 13px;
+}
+
+.remu-ab-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.remu-ab-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.remu-ab-section.remu-ab-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.remu-ab-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--remu-ink-muted, #64748b);
+}
+
+.remu-ab-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.remu-ab-row-wrap {
+  flex-wrap: wrap;
+}
+
+.remu-ab-input,
+.remu-ab-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.28));
+  background: var(--remu-canvas, rgba(128, 128, 128, 0.08));
+  color: var(--remu-ink, inherit);
+  font-size: 12px;
+  outline: none;
+}
+
+.remu-ab-input-sm {
+  height: 26px;
+  font-size: 11.5px;
+}
+
+.remu-ab-input-xs {
+  height: 24px;
+  font-size: 11px;
+  padding: 0 7px;
+}
+
+.remu-ab-btn,
+.remu-ab-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.28));
+  background: var(--remu-canvas, rgba(128, 128, 128, 0.08));
+  color: var(--remu-ink, inherit);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.remu-ab-btn:hover {
+  border-color: var(--remu-accent, #2563eb);
+}
+
+.remu-ab-primary-btn {
+  background: var(--remu-accent, #2563eb);
+  border-color: var(--remu-accent, #2563eb);
+  color: #ffffff;
+}
+
+.remu-ab-primary-btn:hover {
+  filter: brightness(1.06);
+}
+
+.remu-ab-btn-sm {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.remu-ab-btn-xs {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  border-radius: 5px;
+}
+
+.remu-ab-btn-danger {
+  color: #dc2626;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+[data-ds-dark-theme] .remu-ab-btn-danger {
+  color: #f87171;
+}
+
+.remu-ab-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.remu-ab-details {
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.22));
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+}
+
+.remu-ab-details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.remu-ab-add-cookie {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.remu-ab-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.remu-ab-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.2));
+  background: var(--remu-canvas, rgba(128, 128, 128, 0.04));
+}
+
+.remu-ab-list-info {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.remu-ab-list-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remu-ab-list-sub {
+  font-size: 10.5px;
+  color: var(--remu-ink-muted, #64748b);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
+.remu-ab-empty,
+.remu-ab-muted {
+  font-size: 11px;
+  color: var(--remu-ink-muted, #64748b);
+}
+
+.remu-ab-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--remu-ink-muted, #64748b);
+}
+
+.remu-ab-status-pill.is-live {
+  background: rgba(16, 185, 129, 0.16);
+  color: #059669;
+}
+
+[data-ds-dark-theme] .remu-ab-status-pill.is-live {
+  color: #34d399;
+}
+
+.remu-ab-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.2));
+  background: var(--remu-canvas, rgba(128, 128, 128, 0.05));
+}
+
+.remu-ab-copy-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.remu-ab-copy-lbl {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--remu-ink-muted, #64748b);
+}
+
+.remu-ab-copy-meta code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remu-ab-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 170px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 7px;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.2));
+  background: var(--remu-canvas, rgba(128, 128, 128, 0.05));
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+}
+
+.remu-ab-log-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--remu-ink-muted, #64748b);
+}
+
+.remu-ab-log-line.is-error {
+  color: #dc2626;
+}
+
+[data-ds-dark-theme] .remu-ab-log-line.is-error {
+  color: #f87171;
+}
+
+/* Bottom Download Shelf */
+.remu-ab-shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  flex: none;
+  background: var(--remu-surface, #ffffff);
+  border-top: 1px solid var(--remu-border, rgba(128, 128, 128, 0.24));
+}
+
+[data-ds-dark-theme] .remu-ab-shelf {
+  background: var(--remu-surface, #191e27);
+}
+
+.remu-ab-shelf[hidden] {
+  display: none;
+}
+
+.remu-ab-dl-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.22));
+  background: var(--remu-canvas, rgba(128, 128, 128, 0.05));
+}
+
+.remu-ab-dl-chip.is-pending_confirm {
+  flex-direction: column;
+  align-items: stretch;
+  border-color: var(--remu-accent, #2563eb);
+  background: color-mix(in srgb, var(--remu-accent, #2563eb) 8%, var(--remu-canvas, transparent));
+}
+
+.remu-ab-dl-confirm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.remu-ab-dl-confirm-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.remu-ab-dl-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 0%;
+}
+
+.remu-ab-dl-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remu-ab-dl-meta {
+  font-size: 10.5px;
+  color: var(--remu-ink-muted, #64748b);
+}
+
+.remu-ab-dl-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.remu-ab-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.26);
+  pointer-events: none;
+  max-width: 90%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

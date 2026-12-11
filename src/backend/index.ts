@@ -10,7 +10,10 @@
 import { randomBytes } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import os from "node:os";
 import path from "node:path";
+import type { BrowserInputEvent } from "../shared/browser-types.js";
+import { CdpBrowserManager } from "./cdp-browser.js";
 import {
   FileOpError,
   MAX_RPC_TEXT_BYTES,
@@ -20,6 +23,7 @@ import {
   writeLocalTextFile,
   type TextFileEncoding,
 } from "./file-ops.js";
+import { AgentBrowserBridgeServer, installHarnessMcpConfig } from "./mcp-bridge.js";
 
 interface BackendContext {
   readonly extensionId: string;
@@ -235,6 +239,14 @@ class LocalFileHttpServer {
 
 export async function activate(ctx: BackendContext): Promise<() => Promise<void>> {
   const httpServer = new LocalFileHttpServer();
+  const browserBaseDir = path.join(os.homedir(), ".codexhost", "remu-browser");
+  const browserManager = new CdpBrowserManager({ baseDir: browserBaseDir });
+  const browserBridge = new AgentBrowserBridgeServer(browserManager, browserBaseDir);
+  // Start the lightweight MCP/HTTP/WS bridge eagerly so Agents can connect on-demand at any time
+  // without spawning Chrome until the user or an Agent actually triggers a browser action!
+  void browserBridge.ensureStarted().catch((err) => {
+    console.error("[remu-studio] failed to start Agent Browser MCP bridge:", err);
+  });
 
   ctx.handle("file.readText", async (params) => {
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
@@ -300,7 +312,274 @@ export async function activate(ctx: BackendContext): Promise<() => Promise<void>
     return await httpServer.ensureStarted();
   });
 
+  // ── Shared Cross-Project Agent Browser RPC Handlers ──
+
+  ctx.handle("browser.status", async () => {
+    await browserBridge.ensureStarted();
+    return await browserManager.getStatus();
+  });
+
+  ctx.handle("browser.ensure", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    await browserBridge.ensureStarted();
+    if (
+      typeof p.downloadDir === "string" ||
+      typeof p.confirmDownloads === "boolean" ||
+      typeof p.cdpPort === "number" ||
+      typeof p.executablePath === "string"
+    ) {
+      await browserManager.updateConfig({
+        downloadDir: typeof p.downloadDir === "string" ? p.downloadDir : undefined,
+        confirmDownloads: typeof p.confirmDownloads === "boolean" ? p.confirmDownloads : undefined,
+        cdpPort: typeof p.cdpPort === "number" ? p.cdpPort : undefined,
+        executablePath: typeof p.executablePath === "string" ? p.executablePath : undefined,
+      });
+    }
+    if (typeof p.profile === "string" && p.profile.trim()) {
+      await browserManager.switchProfile(p.profile);
+    }
+    return await browserManager.ensureRunning({
+      initialUrl: typeof p.initialUrl === "string" ? p.initialUrl : undefined,
+      headed: p.headed === true,
+    });
+  });
+
+  ctx.handle("browser.updateConfig", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    await browserBridge.ensureStarted();
+    let res = await browserManager.updateConfig({
+      downloadDir: typeof p.downloadDir === "string" ? p.downloadDir : undefined,
+      confirmDownloads: typeof p.confirmDownloads === "boolean" ? p.confirmDownloads : undefined,
+      cdpPort: typeof p.cdpPort === "number" ? p.cdpPort : undefined,
+      executablePath: typeof p.executablePath === "string" ? p.executablePath : undefined,
+    });
+    if (typeof p.profileId === "string" && p.profileId.trim() && p.profileId.trim() !== res.activeProfile) {
+      res = await browserManager.switchProfile(p.profileId);
+    }
+    await browserBridge.writeRuntimeMetadata();
+    return res;
+  });
+
+  ctx.handle("browser.openTab", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    await browserBridge.ensureStarted();
+    return await browserManager.openTab(typeof p.url === "string" ? p.url : "about:blank");
+  });
+
+  ctx.handle("browser.selectTab", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await browserManager.selectTab(String(p.tabId ?? ""));
+  });
+
+  ctx.handle("browser.closeTab", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await browserManager.closeTab(String(p.tabId ?? ""));
+  });
+
+  ctx.handle("browser.navigate", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    await browserBridge.ensureStarted();
+    return await browserManager.navigate(
+      typeof p.tabId === "string" ? p.tabId : undefined,
+      String(p.url ?? ""),
+    );
+  });
+
+  ctx.handle("browser.history", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    const action = p.action === "back" || p.action === "forward" ? p.action : "reload";
+    await browserManager.historyAction(typeof p.tabId === "string" ? p.tabId : undefined, action);
+    return await browserManager.getStatus();
+  });
+
+  ctx.handle("browser.viewport", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    await browserManager.setViewport(
+      typeof p.tabId === "string" ? p.tabId : undefined,
+      Number(p.width ?? 1000),
+      Number(p.height ?? 720),
+      Number(p.dpr ?? 2),
+    );
+    return { ok: true };
+  });
+
+  ctx.handle("browser.input", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    if (p.event && typeof p.event === "object") {
+      await browserManager.dispatchInput(
+        typeof p.tabId === "string" ? p.tabId : undefined,
+        p.event as BrowserInputEvent,
+      );
+    }
+    return { ok: true };
+  });
+
+  ctx.handle("browser.pollFrame", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await browserManager.pollFrame(
+      typeof p.tabId === "string" ? p.tabId : undefined,
+      typeof p.afterSeq === "number" ? p.afterSeq : 0,
+    );
+  });
+
+  ctx.handle("browser.handleDialog", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    await browserManager.handleDialog(
+      typeof p.tabId === "string" ? p.tabId : undefined,
+      p.accept !== false,
+      typeof p.promptText === "string" ? p.promptText : undefined,
+    );
+    return await browserManager.getStatus();
+  });
+
+  ctx.handle("browser.chooseFiles", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    const files = Array.isArray(p.files)
+      ? p.files.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      : [];
+    await browserManager.chooseFiles(typeof p.tabId === "string" ? p.tabId : undefined, files);
+    return await browserManager.getStatus();
+  });
+
+  ctx.handle("browser.pickLocalFiles", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    const files = await browserManager.pickLocalFilesNative(p.multiple === true);
+    if (p.applyToTab === true) {
+      await browserManager.chooseFiles(typeof p.tabId === "string" ? p.tabId : undefined, files);
+    }
+    return { files };
+  });
+
+  ctx.handle("browser.getCookies", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await browserManager.getCookies(typeof p.domain === "string" ? p.domain : undefined);
+  });
+
+  ctx.handle("browser.setCookie", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    await browserManager.setCookie({
+      name: String(p.name ?? ""),
+      value: String(p.value ?? ""),
+      domain: typeof p.domain === "string" ? p.domain : undefined,
+      url: typeof p.url === "string" ? p.url : undefined,
+      path: typeof p.path === "string" ? p.path : "/",
+      expires: typeof p.expires === "number" ? p.expires : undefined,
+      httpOnly: typeof p.httpOnly === "boolean" ? p.httpOnly : undefined,
+      secure: typeof p.secure === "boolean" ? p.secure : undefined,
+      sameSite:
+        p.sameSite === "Strict" || p.sameSite === "Lax" || p.sameSite === "None"
+          ? p.sameSite
+          : undefined,
+    });
+    return { ok: true };
+  });
+
+  ctx.handle("browser.deleteCookies", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    const deleted = await browserManager.deleteCookies({
+      name: typeof p.name === "string" ? p.name : undefined,
+      domain: typeof p.domain === "string" ? p.domain : undefined,
+      path: typeof p.path === "string" ? p.path : undefined,
+      clearAll: p.clearAll === true,
+    });
+    return { deleted };
+  });
+
+  ctx.handle("browser.exportStorageState", async () => {
+    return await browserManager.exportStorageState(true);
+  });
+
+  ctx.handle("browser.importStorageState", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await browserManager.importStorageState(p.state ?? p);
+  });
+
+  ctx.handle("browser.confirmDownload", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await browserManager.confirmDownload(
+      String(p.guid ?? ""),
+      typeof p.filename === "string" ? p.filename : undefined,
+    );
+  });
+
+  ctx.handle("browser.cancelDownload", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    await browserManager.cancelDownload(String(p.guid ?? ""));
+    return await browserManager.getStatus();
+  });
+
+  ctx.handle("browser.revealDownload", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    await browserManager.revealDownload(String(p.guid ?? ""));
+    return { ok: true };
+  });
+
+  ctx.handle("browser.openDownload", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    await browserManager.openDownload(String(p.guid ?? ""));
+    return { ok: true };
+  });
+
+  ctx.handle("browser.profiles", async () => {
+    return await browserManager.listProfiles();
+  });
+
+  ctx.handle("browser.createProfile", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return await browserManager.createProfile(String(p.name ?? ""));
+  });
+
+  ctx.handle("browser.switchProfile", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    const st = await browserManager.switchProfile(String(p.profileId ?? "default"));
+    await browserBridge.writeRuntimeMetadata();
+    return st;
+  });
+
+  ctx.handle("browser.logs", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    const tabId = typeof p.tabId === "string" ? p.tabId : undefined;
+    return {
+      console: browserManager.getConsoleLogs(tabId, 80),
+      network: browserManager.getNetworkLogs(tabId, 80),
+    };
+  });
+
+  ctx.handle("browser.mcpConfigs", async () => {
+    await browserBridge.ensureStarted();
+    return browserBridge.getSnippets();
+  });
+
+  ctx.handle("browser.installMcp", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    const target = p.target === "claude" || p.target === "copilot" ? p.target : "codex";
+    await browserBridge.ensureStarted();
+    return await installHarnessMcpConfig(
+      target,
+      browserBridge.getStdioScriptPath(),
+      browserBridge.getMcpUrl() || "http://127.0.0.1:9334/mcp",
+    );
+  });
+
+  ctx.handle("browser.popoutChrome", async () => {
+    await browserBridge.ensureStarted();
+    return await browserManager.popoutVisibleChrome();
+  });
+
+  ctx.handle("browser.stop", async () => {
+    await browserManager.stopBrowser();
+    return await browserManager.getStatus();
+  });
+
+  ctx.handle("browser.restart", async () => {
+    await browserBridge.ensureStarted();
+    await browserManager.stopBrowser();
+    return await browserManager.ensureRunning();
+  });
+
   return async () => {
+    await browserBridge.stop();
+    await browserManager.dispose();
     await httpServer.stop();
   };
 }

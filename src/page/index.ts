@@ -28,6 +28,10 @@ import {
   type RemuStudioSettings,
 } from "../shared/settings.js";
 import { loadDiscoveredHosts } from "../web/server-scroll.js";
+import type {
+  BrowserMcpConfigSnippets,
+  BrowserStatusSnapshot,
+} from "../shared/browser-types.js";
 
 interface HostExtensionPageApi {
   readonly id: string;
@@ -37,6 +41,9 @@ interface HostExtensionPageApi {
   readonly colorScheme: "light" | "dark";
   onColorSchemeChange(cb: (scheme: "light" | "dark") => void): () => void;
   readonly signal: AbortSignal;
+  backend?: {
+    invoke(method: string, params?: unknown): Promise<unknown>;
+  };
   storage: {
     get(): Promise<Record<string, unknown>>;
     set(values: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -51,6 +58,23 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
   let statusMessage = "";
   let statusTimer: number | null = null;
   let editingHostKey: string | null = null;
+  let browserStatus: BrowserStatusSnapshot | null = null;
+  let browserMcp: BrowserMcpConfigSnippets | null = null;
+
+  const refreshBrowserInfo = async (): Promise<void> => {
+    if (!api.backend) return;
+    try {
+      const [st, mcp] = await Promise.all([
+        api.backend.invoke("browser.status").catch(() => null),
+        api.backend.invoke("browser.mcpConfigs").catch(() => null),
+      ]);
+      if (st) browserStatus = st as BrowserStatusSnapshot;
+      if (mcp) browserMcp = mcp as BrowserMcpConfigSnippets;
+      render();
+    } catch {
+      // Ignore if backend is starting up.
+    }
+  };
 
   const flashStatus = (msg: string): void => {
     statusMessage = msg;
@@ -452,6 +476,7 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
         | "compactSidebarCards"
         | "enableEmbedPdf"
         | "enableTextEditor"
+        | "enableAgentBrowser"
         | "dockQuotaOrbInFooter"
         | "enableUnreadGlow"
         | "collapseNewSessionRow"
@@ -459,6 +484,7 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
       label: string;
       desc?: string;
     }> = [
+      { key: "enableAgentBrowser", label: tr(locale, "toggleAgentBrowser"), desc: tr(locale, "toggleAgentBrowserDesc") },
       { key: "enterInsertsNewline", label: tr(locale, "toggleEnterNewline"), desc: tr(locale, "toggleEnterNewlineDesc") },
       { key: "autoSuggestProjectIcons", label: tr(locale, "toggleAutoIcons"), desc: tr(locale, "toggleAutoIconsDesc") },
       { key: "enableUnreadGlow", label: tr(locale, "toggleUnreadGlow"), desc: tr(locale, "toggleUnreadGlowDesc") },
@@ -501,6 +527,204 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
     }
     toggleSec.append(toggleList);
     shell.append(toggleSec);
+
+    // 4b. Agent Interactive Browser Control & MCP / CDP Bridge
+    const browserSec = makeSection(tr(locale, "browserCardSectionTitle"));
+    const browserCard = document.createElement("div");
+    browserCard.className = "rmp-browser-card";
+
+    const bDesc = document.createElement("p");
+    bDesc.className = "rmp-browser-desc";
+    bDesc.textContent = tr(locale, "browserCardDesc");
+
+    const bStatusBar = document.createElement("div");
+    bStatusBar.className = "rmp-browser-status-bar";
+    const statusPill = document.createElement("span");
+    statusPill.className = `rmp-browser-pill${browserStatus?.running ? " is-live" : ""}`;
+    statusPill.textContent = browserStatus?.running
+      ? `${tr(locale, "browserMcpStatusRunning")} · Profile: ${browserStatus.activeProfile} · CDP :${browserStatus.cdpPort}`
+      : tr(locale, "browserMcpStatusStandby");
+
+    const launchBtn = document.createElement("button");
+    launchBtn.type = "button";
+    launchBtn.className = "rmp-btn rmp-btn-primary";
+    launchBtn.textContent = browserStatus?.running
+      ? tr(locale, "browserPopoutChrome")
+      : tr(locale, "browserStartBtn");
+    launchBtn.addEventListener("click", () => {
+      if (!api.backend) return;
+      const method = browserStatus?.running ? "browser.popoutChrome" : "browser.ensure";
+      void api.backend.invoke(method).then(() => {
+        void refreshBrowserInfo();
+        flashStatus(tr(locale, "savedToast"));
+      });
+    });
+
+    const restartBtn = document.createElement("button");
+    restartBtn.type = "button";
+    restartBtn.className = "rmp-btn";
+    restartBtn.textContent = tr(locale, "browserRestartBtn");
+    restartBtn.addEventListener("click", () => {
+      if (!api.backend) return;
+      void api.backend.invoke("browser.restart").then(() => refreshBrowserInfo());
+    });
+    bStatusBar.append(statusPill, launchBtn, restartBtn);
+
+    // Settings form (Download Dir, Confirm Downloads, CDP Port, Executable Path)
+    const bForm = document.createElement("div");
+    bForm.className = "rmp-browser-form";
+
+    const dlDirInput = document.createElement("input");
+    dlDirInput.type = "text";
+    dlDirInput.className = "rmp-text-input";
+    dlDirInput.value = settings.browserDownloadDir || browserStatus?.downloadDir || "";
+    dlDirInput.placeholder = tr(locale, "browserDownloadDirPlaceholder");
+
+    const portInput = document.createElement("input");
+    portInput.type = "number";
+    portInput.className = "rmp-text-input";
+    portInput.value = String(settings.browserCdpPort);
+    portInput.min = "1024";
+    portInput.max = "65530";
+
+    const execInput = document.createElement("input");
+    execInput.type = "text";
+    execInput.className = "rmp-text-input";
+    execInput.value = settings.browserExecutablePath;
+    execInput.placeholder = browserStatus?.executablePath || "/Applications/Google Chrome.app/...";
+
+    const confirmLabel = document.createElement("label");
+    confirmLabel.className = "rmp-browser-check";
+    const confirmCb = document.createElement("input");
+    confirmCb.type = "checkbox";
+    confirmCb.checked = settings.browserConfirmDownloads;
+    confirmCb.addEventListener("change", () => {
+      const checked = confirmCb.checked;
+      update((cur) => ({ ...cur, browserConfirmDownloads: checked }));
+      void api.backend?.invoke("browser.updateConfig", { confirmDownloads: checked });
+    });
+    const confirmTxt = document.createElement("span");
+    confirmTxt.textContent = tr(locale, "browserDownloadConfirmToggle");
+    confirmLabel.append(confirmCb, confirmTxt);
+
+    const saveCfgBtn = document.createElement("button");
+    saveCfgBtn.type = "button";
+    saveCfgBtn.className = "rmp-btn rmp-btn-primary";
+    saveCfgBtn.textContent = tr(locale, "save");
+    saveCfgBtn.addEventListener("click", () => {
+      const nextDir = dlDirInput.value.trim();
+      const nextPort = Number(portInput.value) || 9333;
+      const nextExec = execInput.value.trim();
+      update((cur) => ({
+        ...cur,
+        browserDownloadDir: nextDir,
+        browserCdpPort: nextPort,
+        browserExecutablePath: nextExec,
+      }));
+      void api.backend
+        ?.invoke("browser.updateConfig", {
+          downloadDir: nextDir,
+          cdpPort: nextPort,
+          executablePath: nextExec,
+        })
+        .then(() => refreshBrowserInfo());
+    });
+
+    const addField = (label: string, control: HTMLElement): void => {
+      const wrap = document.createElement("div");
+      wrap.className = "rmp-browser-field";
+      const lbl = document.createElement("label");
+      lbl.textContent = label;
+      wrap.append(lbl, control);
+      bForm.append(wrap);
+    };
+    addField(tr(locale, "browserDownloadDirLabel"), dlDirInput);
+    addField(tr(locale, "browserCdpPortLabel"), portInput);
+    addField(tr(locale, "browserExecPathLabel"), execInput);
+    const formFooter = document.createElement("div");
+    formFooter.className = "rmp-browser-form-footer";
+    formFooter.append(confirmLabel, saveCfgBtn);
+    bForm.append(formFooter);
+
+    // 1-Click MCP Install buttons
+    const mcpBar = document.createElement("div");
+    mcpBar.className = "rmp-browser-mcp-bar";
+    const mcpTitle = document.createElement("div");
+    mcpTitle.className = "rmp-browser-subhead";
+    mcpTitle.textContent = tr(locale, "browserMcpOneClickTitle");
+    const mcpBtns = document.createElement("div");
+    mcpBtns.className = "rmp-browser-btn-row";
+    for (const h of [
+      { id: "codex" as const, label: tr(locale, "browserMcpInstallCodex") },
+      { id: "claude" as const, label: tr(locale, "browserMcpInstallClaude") },
+      { id: "copilot" as const, label: tr(locale, "browserMcpInstallCopilot") },
+    ]) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "rmp-btn";
+      btn.textContent = h.label;
+      btn.addEventListener("click", () => {
+        void api.backend
+          ?.invoke("browser.installMcp", { target: h.id })
+          .then((res) => {
+            const p = (res as { configPath?: string } | null)?.configPath;
+            if (p) flashStatus(tr(locale, "browserMcpInstalledToast", { path: p }));
+          })
+          .catch((err) => flashStatus(String(err)));
+      });
+      mcpBtns.append(btn);
+    }
+    mcpBar.append(mcpTitle, mcpBtns);
+
+    // Copyable Endpoints table
+    const epList = document.createElement("div");
+    epList.className = "rmp-browser-ep-list";
+    const endpoints: ReadonlyArray<{ label: string; value: string }> = [
+      {
+        label: "CDP Endpoint",
+        value: browserMcp?.cdpUrl ?? browserStatus?.cdpUrl ?? `http://127.0.0.1:${settings.browserCdpPort}`,
+      },
+      {
+        label: "MCP HTTP (Streamable)",
+        value: browserMcp?.mcpHttpUrl ?? browserStatus?.mcpUrl ?? "http://127.0.0.1:9334/mcp",
+      },
+      {
+        label: "Agent CLI",
+        value: browserMcp?.cliScript ? `node "${browserMcp.cliScript}" snapshot` : "",
+      },
+      {
+        label: "@playwright/mcp",
+        value: browserMcp?.playwrightMcpJson ?? "",
+      },
+      {
+        label: "chrome-devtools-mcp",
+        value: browserMcp?.chromeDevtoolsMcpJson ?? "",
+      },
+    ].filter((e) => Boolean(e.value));
+
+    for (const ep of endpoints) {
+      const row = document.createElement("div");
+      row.className = "rmp-browser-ep-row";
+      const lbl = document.createElement("span");
+      lbl.textContent = ep.label;
+      const code = document.createElement("code");
+      code.textContent = ep.value;
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "rmp-btn";
+      copyBtn.textContent = tr(locale, "browserMcpCopy");
+      copyBtn.addEventListener("click", () => {
+        void navigator.clipboard?.writeText(ep.value).then(() => {
+          flashStatus(tr(locale, "browserMcpCopied"));
+        });
+      });
+      row.append(lbl, code, copyBtn);
+      epList.append(row);
+    }
+
+    browserCard.append(bDesc, bStatusBar, bForm, mcpBar, epList);
+    browserSec.append(browserCard);
+    shell.append(browserSec);
 
     // 5. Customized Projects & Conversations Inventory
     const invSec = makeSection(tr(locale, "customizedItems"));
@@ -607,6 +831,7 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
   });
 
   render();
+  void refreshBrowserInfo();
 
   return () => {
     if (statusTimer !== null) window.clearTimeout(statusTimer);

@@ -114,6 +114,7 @@ export interface WorkspaceTabsCallbacks {
   onToggleSortProjects(): void;
   onToggleSortThreads(): void;
   onChangeTheme(theme: ThemeId): void;
+  onToggleAgentBrowser?(): void;
   onArchivedSessionDetected?(sessionId: string): void;
 }
 
@@ -1487,6 +1488,15 @@ export class WorkspaceTabsController {
     );
 
     if (opts.isGlobalBar) {
+      if (this.callbacks.onToggleAgentBrowser && this.settings.enableAgentBrowser) {
+        const browserBtn = this.makeActionBtn(
+          tr(this.locale, "browserQuickBtn"),
+          '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>',
+          () => this.callbacks.onToggleAgentBrowser?.(),
+        );
+        browserBtn.classList.add("remu-browser-quick-btn");
+        actions.append(browserBtn);
+      }
       const presetBtn = this.makeActionBtn(
         tr(this.locale, "splitLayout"),
         '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="1.5" y="2" width="5.2" height="5.2" rx="1"/><rect x="9.3" y="2" width="5.2" height="5.2" rx="1"/><rect x="1.5" y="8.8" width="5.2" height="5.2" rx="1"/><rect x="9.3" y="8.8" width="5.2" height="5.2" rx="1"/></svg>',
