@@ -125,14 +125,28 @@ test("settings normalize enableWorkspaceIde & projectExtraDirs cleanly", () => {
   );
 });
 
-test("validateLocalDir verifies existing folders and rejects files or missing paths", async () => {
+test("validateLocalDir & listLocalSubdirectories verify folders, list subdirs, and reject files or missing paths", async () => {
   const dir = await mkdtemp(path.join(tempDir, "valid-dir-"));
+  const subA = path.join(dir, "alpha-folder");
+  const subB = path.join(dir, "beta-folder");
   const filePath = path.join(dir, "sample.txt");
+  await fsMod.createWorkspaceDir(dir, "alpha-folder");
+  await fsMod.createWorkspaceDir(dir, "beta-folder");
   await writeFile(filePath, "hello");
 
   const ok = await fsMod.validateLocalDir(dir);
   assert.equal(ok.absolutePath, await realpath(dir));
   assert.equal(ok.name, path.basename(dir));
+
+  const listed = await fsMod.listLocalSubdirectories(dir);
+  assert.equal(listed.ok, true);
+  assert.equal(listed.currentDir, await realpath(dir));
+  assert.deepEqual(
+    listed.dirs.map((d) => d.name),
+    ["alpha-folder", "beta-folder"],
+  );
+  assert.equal(listed.dirs[0].path, await realpath(subA));
+  assert.equal(listed.dirs[1].path, await realpath(subB));
 
   await assert.rejects(
     () => fsMod.validateLocalDir(filePath),

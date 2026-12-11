@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.5.0-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.5.1-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -133,6 +133,12 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.5.1**
+  - **彻底修复添加本地文件夹触发 `Extension backend could not complete the call` 的问题**：
+    - 根因：CodexHost 扩展后端强制执行 10 秒单次 RPC 超时，超过 10 秒会直接 `SIGKILL` 整个扩展后端进程；此前在系统文件夹选择器弹窗期间同步阻塞等待导致超时杀进程，且后端抛出校验异常时会被宿主屏蔽为通用报错。
+    - 将系统文件夹选择全面改为**非阻塞异步任务（`fs.pickLocalDirStart` / `Poll` / `Cancel`，单次调用 `< 20ms`）**，并在 macOS 上主动置顶弹窗且默认定位至当前项目上级目录，即使浏览选择超过数分钟也永不超时。
+    - 新增**弹窗内即时本机文件夹浏览器（`fs.listLocalDirs`）**，支持零权限直接逐级浏览、快速过滤与一键 `+` 添加任意本地目录；并将 `fs.validateDir` 改为结构化返回清晰的中英文错误提示（目录不存在 / 路径不是文件夹）。
+    - 同步加固 `quota.copilot` 的并行 Token 发现与 6 秒硬截止保护，防止弱网环境下触发宿主 10 秒超时。
 - **v0.5.0**
   - **项目支持添加多个本地目录（补齐原版 Codex 多目录体验）**：
     - 在侧栏项目右键/`⋯` 菜单、顶部项目标签右键菜单与工作区 IDE 顶栏新增 **「添加 / 管理本地目录…」**（支持 macOS / Windows / Linux 系统原生目录选择弹窗、手动路径校验与 `~/` 展开），可将多个本地代码仓库或文档目录挂接到同一个 CodexHost 项目并持久化保存，支持一键将全部目录路径插入当前对话输入框。

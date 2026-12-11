@@ -24,11 +24,12 @@ import {
   type TextFileEncoding,
 } from "./file-ops.js";
 import {
+  LocalDirPickerManager,
   createWorkspaceDir,
   createWorkspaceTextFile,
   deleteWorkspaceEntry,
+  listLocalSubdirectories,
   listWorkspaceDir,
-  pickLocalDirNative,
   readWorkspaceImagePreview,
   renameWorkspaceEntry,
   revealWorkspacePath,
@@ -253,6 +254,7 @@ class LocalFileHttpServer {
 
 export async function activate(ctx: BackendContext): Promise<() => Promise<void>> {
   const httpServer = new LocalFileHttpServer();
+  const dirPicker = new LocalDirPickerManager();
   const browserBaseDir = path.join(os.homedir(), ".codexhost", "remu-browser");
   const browserManager = new CdpBrowserManager({ baseDir: browserBaseDir });
   const browserBridge = new AgentBrowserBridgeServer(browserManager, browserBaseDir);
@@ -407,15 +409,51 @@ export async function activate(ctx: BackendContext): Promise<() => Promise<void>
 
   ctx.handle("fs.validateDir", async (params) => {
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
-    return await validateLocalDir(String(p.path ?? ""));
+    try {
+      const validated = await validateLocalDir(String(p.path ?? ""));
+      return { ok: true, ...validated };
+    } catch (err) {
+      return {
+        ok: false,
+        code: err instanceof FileOpError ? err.code : "INVALID_DIR",
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
   });
 
-  ctx.handle("fs.pickLocalDir", async (params) => {
+  ctx.handle("fs.listLocalDirs", async (params) => {
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
-    const chosen = await pickLocalDirNative(typeof p.prompt === "string" ? p.prompt : undefined);
-    if (!chosen) return { path: null };
-    const validated = await validateLocalDir(chosen);
-    return { path: validated.absolutePath, name: validated.name };
+    try {
+      return await listLocalSubdirectories(
+        typeof p.dir === "string" ? p.dir : undefined,
+        p.includeHidden === true,
+      );
+    } catch (err) {
+      return {
+        ok: false,
+        code: err instanceof FileOpError ? err.code : "LIST_ERROR",
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  ctx.handle("fs.pickLocalDirStart", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return dirPicker.start(
+      typeof p.prompt === "string" ? p.prompt : undefined,
+      typeof p.defaultPath === "string" ? p.defaultPath : undefined,
+    );
+  });
+
+  ctx.handle("fs.pickLocalDirPoll", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return dirPicker.poll(String(p.jobId ?? ""));
+  });
+
+  ctx.handle("fs.pickLocalDirCancel", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    dirPicker.cancel(String(p.jobId ?? ""));
+    return { ok: true };
   });
 
   // ── Live GitHub Copilot Quota RPC Handler ──
@@ -692,6 +730,7 @@ export async function activate(ctx: BackendContext): Promise<() => Promise<void>
   });
 
   return async () => {
+    dirPicker.dispose();
     await browserBridge.stop();
     await browserManager.dispose();
     await httpServer.stop();

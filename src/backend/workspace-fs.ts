@@ -4,7 +4,8 @@
  * to prevent path traversal, and text file creation uses exclusive `wx` writes
  * so existing files are never silently overwritten.
  */
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   lstat,
@@ -17,6 +18,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
@@ -434,50 +436,262 @@ export async function validateLocalDir(
   };
 }
 
-export async function pickLocalDirNative(prompt = "Select a local folder to add to this project"): Promise<string | null> {
-  if (process.platform === "darwin") {
-    const safePrompt = prompt.replace(/["\\]/gu, " ");
-    try {
-      const { stdout } = await execFileAsync(
-        "osascript",
-        ["-e", `POSIX path of (choose folder with prompt "${safePrompt}")`],
-        { timeout: 120_000 },
+export interface LocalSubdirListResult {
+  readonly ok: true;
+  readonly currentDir: string;
+  readonly parentDir: string | null;
+  readonly homeDir: string;
+  readonly dirs: readonly { readonly name: string; readonly path: string }[];
+}
+
+export async function listLocalSubdirectories(
+  rawDir?: string,
+  includeHidden = false,
+): Promise<LocalSubdirListResult> {
+  const homeDir = os.homedir();
+  const target = rawDir && rawDir.trim() ? resolveLocalFilePath(rawDir) : homeDir;
+  let resolved: string;
+  try {
+    resolved = await realpath(target);
+  } catch {
+    throw new FileOpError("NOT_FOUND", `Directory not found: ${target}`);
+  }
+  const info = await stat(resolved).catch(() => null);
+  if (!info?.isDirectory()) {
+    throw new FileOpError("NOT_DIRECTORY", `Not a directory: ${resolved}`);
+  }
+
+  const dirents = await readdir(resolved, { withFileTypes: true });
+  const dirs: Array<{ name: string; path: string }> = [];
+  for (const d of dirents) {
+    if (!includeHidden && d.name.startsWith(".")) continue;
+    const full = path.join(resolved, d.name);
+    let isDir = d.isDirectory();
+    if (!isDir && d.isSymbolicLink()) {
+      const targetStat = await stat(full).catch(() => null);
+      isDir = Boolean(targetStat?.isDirectory());
+    }
+    if (!isDir) continue;
+    dirs.push({ name: d.name, path: full });
+  }
+  dirs.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const parent = path.dirname(resolved);
+  return {
+    ok: true,
+    currentDir: resolved,
+    parentDir: parent && parent !== resolved ? parent : null,
+    homeDir,
+    dirs: dirs.slice(0, 400),
+  };
+}
+
+export type LocalDirPickerJobState =
+  | { readonly status: "pending" }
+  | { readonly status: "done"; readonly path: string; readonly name: string }
+  | { readonly status: "cancelled" }
+  | { readonly status: "error"; readonly error: string };
+
+interface ActivePickerJob {
+  readonly id: string;
+  state: LocalDirPickerJobState;
+  child: ChildProcess | null;
+  timeoutTimer: ReturnType<typeof setTimeout> | null;
+  cleanupTimer: ReturnType<typeof setTimeout> | null;
+}
+
+/**
+ * Non-blocking OS folder picker job manager.
+ *
+ * CodexHost's extension backend enforces a strict 10-second RPC timeout and SIGKILLs
+ * the entire backend worker if any handler exceeds 10s. Running `osascript` /
+ * `FolderBrowserDialog` synchronously inside an RPC handler would SIGKILL the backend
+ * whenever the user spends >10s choosing a folder. Instead, `start()` spawns the picker
+ * and returns a `jobId` in <20ms while the UI polls `poll(jobId)` until resolved.
+ */
+export class LocalDirPickerManager {
+  private readonly jobs = new Map<string, ActivePickerJob>();
+
+  start(prompt = "Select a local folder to add to this project", defaultPath?: string): {
+    readonly ok: true;
+    readonly jobId: string;
+  } {
+    // Cancel any stale pending picker so multiple dialogs never stack on screen.
+    for (const job of this.jobs.values()) {
+      if (job.state.status === "pending") {
+        this.finishJob(job, { status: "cancelled" });
+      }
+    }
+
+    const id = randomUUID();
+    const job: ActivePickerJob = {
+      id,
+      state: { status: "pending" },
+      child: null,
+      timeoutTimer: null,
+      cleanupTimer: null,
+    };
+    this.jobs.set(id, job);
+
+    let safeDefault: string | undefined;
+    if (defaultPath && defaultPath.trim()) {
+      const candidate = resolveLocalFilePath(defaultPath);
+      if (existsSync(candidate)) safeDefault = candidate;
+    }
+
+    const runSpawn = (cmd: string, args: string[], fallback?: () => void): void => {
+      let stdout = "";
+      let stderr = "";
+      let child: ChildProcess;
+      try {
+        child = spawn(cmd, args, {
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        });
+      } catch (err) {
+        if (fallback) {
+          fallback();
+          return;
+        }
+        this.finishJob(job, {
+          status: "error",
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
+      job.child = child;
+      child.stdout?.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+      });
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+      child.once("error", (err: NodeJS.ErrnoException) => {
+        if (err?.code === "ENOENT" && fallback) {
+          fallback();
+          return;
+        }
+        this.finishJob(job, {
+          status: "error",
+          error: err?.message || `Failed to launch ${cmd}`,
+        });
+      });
+      child.once("close", async (code) => {
+        if (job.state.status !== "pending") return;
+        const rawOut = stdout.trim().replace(/[/\\]+$/u, "");
+        if (code === 0 && rawOut) {
+          try {
+            const validated = await validateLocalDir(rawOut);
+            this.finishJob(job, {
+              status: "done",
+              path: validated.absolutePath,
+              name: validated.name,
+            });
+          } catch (err) {
+            this.finishJob(job, {
+              status: "error",
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          return;
+        }
+        const errText = stderr.trim();
+        if (
+          code === 0 ||
+          /-128\b/u.test(errText) ||
+          /user cancel/iu.test(errText) ||
+          !errText
+        ) {
+          this.finishJob(job, { status: "cancelled" });
+        } else {
+          this.finishJob(job, { status: "error", error: errText });
+        }
+      });
+    };
+
+    const safePrompt = prompt.replace(/["\\]/gu, " ").trim() || "Select folder";
+    if (process.platform === "darwin") {
+      const locClause = safeDefault
+        ? ` default location POSIX file "${safeDefault.replace(/["\\]/gu, "")}"`
+        : "";
+      runSpawn("osascript", [
+        "-e",
+        "activate",
+        "-e",
+        `POSIX path of (choose folder with prompt "${safePrompt}"${locClause})`,
+      ]);
+    } else if (process.platform === "win32") {
+      const escapedDefault = safeDefault ? safeDefault.replace(/'/gu, "''") : "";
+      const script = [
+        "Add-Type -AssemblyName System.Windows.Forms;",
+        "$f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; $f.TopLevel = $true;",
+        "$d = New-Object System.Windows.Forms.FolderBrowserDialog;",
+        "$d.ShowNewFolderButton = $true;",
+        ...(escapedDefault ? [`$d.SelectedPath = '${escapedDefault}';`] : []),
+        "if ($d.ShowDialog($f) -eq 'OK') { Write-Output $d.SelectedPath }",
+      ].join(" ");
+      runSpawn("powershell.exe", ["-NoProfile", "-STA", "-Command", script]);
+    } else {
+      runSpawn(
+        "zenity",
+        ["--file-selection", "--directory", `--title=${safePrompt}`],
+        () => {
+          runSpawn("kdialog", ["--getexistingdirectory", safeDefault || os.homedir()]);
+        },
       );
-      const chosen = stdout.trim().replace(/\/+$/u, "");
-      return chosen || null;
-    } catch {
-      return null;
+    }
+
+    // Safety cap: reap abandoned picker processes after 5 minutes.
+    job.timeoutTimer = setTimeout(() => {
+      if (job.state.status === "pending") {
+        this.finishJob(job, { status: "cancelled" });
+      }
+    }, 5 * 60_000);
+    job.timeoutTimer.unref();
+
+    return { ok: true, jobId: id };
+  }
+
+  poll(jobId: string): LocalDirPickerJobState {
+    const job = this.jobs.get(jobId);
+    if (!job) return { status: "cancelled" };
+    return job.state;
+  }
+
+  cancel(jobId: string): void {
+    const job = this.jobs.get(jobId);
+    if (!job) return;
+    this.finishJob(job, { status: "cancelled" });
+  }
+
+  dispose(): void {
+    for (const job of this.jobs.values()) {
+      this.finishJob(job, { status: "cancelled" });
+      if (job.cleanupTimer) clearTimeout(job.cleanupTimer);
+    }
+    this.jobs.clear();
+  }
+
+  private finishJob(job: ActivePickerJob, nextState: LocalDirPickerJobState): void {
+    if (job.timeoutTimer) {
+      clearTimeout(job.timeoutTimer);
+      job.timeoutTimer = null;
+    }
+    if (job.child && job.child.exitCode === null && !job.child.killed) {
+      try {
+        job.child.kill("SIGTERM");
+      } catch {
+        // Ignore kill failures.
+      }
+    }
+    job.child = null;
+    if (job.state.status === "pending") {
+      job.state = nextState;
+    }
+    if (!job.cleanupTimer) {
+      job.cleanupTimer = setTimeout(() => {
+        this.jobs.delete(job.id);
+      }, 60_000);
+      job.cleanupTimer.unref();
     }
   }
-  if (process.platform === "win32") {
-    const script = [
-      "Add-Type -AssemblyName System.Windows.Forms;",
-      "$d = New-Object System.Windows.Forms.FolderBrowserDialog;",
-      "$d.ShowNewFolderButton = $true;",
-      "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }",
-    ].join(" ");
-    try {
-      const { stdout } = await execFileAsync(
-        "powershell.exe",
-        ["-NoProfile", "-STA", "-Command", script],
-        { timeout: 120_000 },
-      );
-      return stdout.trim() || null;
-    } catch {
-      return null;
-    }
-  }
-  for (const [cmd, args] of [
-    ["zenity", ["--file-selection", "--directory", `--title=${prompt}`]],
-    ["kdialog", ["--getexistingdirectory", process.cwd()]],
-  ] as const) {
-    try {
-      const { stdout } = await execFileAsync(cmd, [...args], { timeout: 120_000 });
-      const chosen = stdout.trim();
-      if (chosen) return chosen;
-    } catch {
-      // Try next picker.
-    }
-  }
-  return null;
 }

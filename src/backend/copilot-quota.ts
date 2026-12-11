@@ -47,9 +47,11 @@ export interface CopilotQuotaSnapshot {
 }
 
 const CACHE_TTL_MS = 3 * 60_000;
-const FETCH_TIMEOUT_MS = 8_000;
+const FETCH_TIMEOUT_MS = 4_000;
+const RPC_DEADLINE_MS = 6_000;
 
 let cachedSnapshot: CopilotQuotaSnapshot | null = null;
+let cachedWorkingToken: string | null = null;
 let inflightPromise: Promise<CopilotQuotaSnapshot> | null = null;
 
 export function toneForRemainingPercent(percent: number): QuotaTone {
@@ -234,41 +236,14 @@ async function discoverGitHubTokens(): Promise<string[]> {
     }
   };
 
-  // 1. Environment variables
+  if (cachedWorkingToken) push(cachedWorkingToken);
+
+  // 1. Environment variables (instant)
   push(process.env.COPILOT_GITHUB_TOKEN);
   push(process.env.GH_TOKEN);
   push(process.env.GITHUB_TOKEN);
 
-  // 2. GitHub CLI (`gh auth token`)
-  try {
-    const { stdout } = await execFileAsync("gh", ["auth", "token"], { timeout: 3000 });
-    push(stdout);
-  } catch {
-    // `gh` not installed or not authenticated.
-  }
-
-  // 3. macOS Keychain (`copilot-cli` / `gh:github.com`)
-  if (process.platform === "darwin") {
-    for (const service of ["copilot-cli", "gh:github.com"]) {
-      try {
-        const { stdout } = await execFileAsync(
-          "security",
-          ["find-generic-password", "-s", service, "-w"],
-          { timeout: 2500 },
-        );
-        const raw = stdout.trim();
-        if (raw.startsWith("go-keyring-base64:")) {
-          push(Buffer.from(raw.slice("go-keyring-base64:".length), "base64").toString("utf8"));
-        } else {
-          push(raw);
-        }
-      } catch {
-        // Keychain entry missing or locked.
-      }
-    }
-  }
-
-  // 4. Local Copilot config files (VS Code / Copilot CLI)
+  // 2. Local Copilot config files (fast disk reads)
   const home = os.homedir();
   const configDirs = [
     path.join(home, ".config", "github-copilot"),
@@ -277,6 +252,33 @@ async function discoverGitHubTokens(): Promise<string[]> {
   for (const dir of configDirs) {
     push(await readOauthTokenFromJsonFile(path.join(dir, "apps.json")));
     push(await readOauthTokenFromJsonFile(path.join(dir, "hosts.json")));
+  }
+
+  // 3. Parallel CLI / Keychain lookups (strict 1.5s cap so total never threatens CodexHost's 10s IPC timeout)
+  if (tokens.length === 0) {
+    const tasks: Promise<string | null>[] = [
+      execFileAsync("gh", ["auth", "token"], { timeout: 1_500 })
+        .then((r) => r.stdout)
+        .catch(() => null),
+    ];
+    if (process.platform === "darwin") {
+      for (const service of ["copilot-cli", "gh:github.com"]) {
+        tasks.push(
+          execFileAsync("security", ["find-generic-password", "-s", service, "-w"], {
+            timeout: 1_500,
+          })
+            .then((r) => {
+              const raw = r.stdout.trim();
+              return raw.startsWith("go-keyring-base64:")
+                ? Buffer.from(raw.slice("go-keyring-base64:".length), "base64").toString("utf8")
+                : raw;
+            })
+            .catch(() => null),
+        );
+      }
+    }
+    const found = await Promise.all(tasks);
+    for (const item of found) push(item);
   }
 
   return tokens;
@@ -316,7 +318,10 @@ async function fetchCopilotQuotaFresh(): Promise<CopilotQuotaSnapshot> {
       }
       const data = await resp.json();
       const parsed = parseCopilotInternalUserQuota(data, Date.now());
-      if (parsed.available) return parsed;
+      if (parsed.available) {
+        cachedWorkingToken = token;
+        return parsed;
+      }
       lastError = parsed.error || lastError;
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
@@ -338,17 +343,51 @@ export async function getCopilotQuota(refresh = false): Promise<CopilotQuotaSnap
   if (!refresh && cachedSnapshot && Date.now() - cachedSnapshot.fetchedAt < CACHE_TTL_MS) {
     return cachedSnapshot;
   }
-  if (!refresh && inflightPromise) {
-    return inflightPromise;
+  let run = !refresh && inflightPromise ? inflightPromise : null;
+  if (!run) {
+    const next = fetchCopilotQuotaFresh()
+      .then((snap) => {
+        cachedSnapshot = snap;
+        return snap;
+      })
+      .finally(() => {
+        if (inflightPromise === next) inflightPromise = null;
+      });
+    inflightPromise = next;
+    run = next;
   }
-  const run = fetchCopilotQuotaFresh()
-    .then((snap) => {
-      cachedSnapshot = snap;
-      return snap;
-    })
-    .finally(() => {
-      if (inflightPromise === run) inflightPromise = null;
-    });
-  inflightPromise = run;
-  return run;
+
+  // Never exceed CodexHost's 10-second extension backend RPC SIGKILL timeout!
+  return await new Promise<CopilotQuotaSnapshot>((resolve) => {
+    const timer = setTimeout(() => {
+      resolve(
+        cachedSnapshot ?? {
+          available: false,
+          tone: "normal",
+          windows: [],
+          fetchedAt: Date.now(),
+          error: "Copilot quota lookup timed out.",
+        },
+      );
+    }, RPC_DEADLINE_MS);
+    timer.unref();
+    run.then(
+      (snap) => {
+        clearTimeout(timer);
+        resolve(snap);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(
+          cachedSnapshot ?? {
+            available: false,
+            tone: "normal",
+            windows: [],
+            fetchedAt: Date.now(),
+            error: "Copilot quota lookup failed.",
+          },
+        );
+      },
+    );
+  });
 }

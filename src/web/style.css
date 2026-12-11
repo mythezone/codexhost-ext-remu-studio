@@ -8058,12 +8058,102 @@ body[data-ds-dark-theme] .remu-subcount-pill.is-unread {
   background: color-mix(in srgb, var(--remu-surface, #fff) 60%, var(--remu-canvas, #f8fafc));
 }
 
+.remu-pdirs-btn-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .remu-pdirs-pick-btn {
   align-self: flex-start;
   height: 30px;
   padding: 0 12px;
   font-size: 12px;
   font-weight: 600;
+}
+
+.remu-pdirs-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--remu-border, rgba(128, 128, 128, 0.24));
+  background: var(--remu-surface, #ffffff);
+}
+
+.remu-pdirs-browser-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.remu-pdirs-browser-cwd {
+  flex: 1 1 0%;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: var(--remu-ink-2, #64748b);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remu-pdirs-browser-filter {
+  height: 26px !important;
+  font-size: 11.5px !important;
+}
+
+.remu-pdirs-browser-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+.remu-pdirs-browser-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.remu-pdirs-browser-open {
+  flex: 1 1 0%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--remu-ink, #0f172a);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.remu-pdirs-browser-open:hover {
+  background: color-mix(in srgb, var(--remu-accent, #2563eb) 12%, transparent);
+  color: var(--remu-accent, #2563eb);
+}
+
+.remu-pdirs-browser-open > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remu-pdirs-browser-add {
+  flex: none;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  justify-content: center;
+  font-weight: 700;
 }
 
 .remu-pdirs-manual-row {
