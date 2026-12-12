@@ -416,7 +416,7 @@ export function activate(api: CodexHostWebApi): () => void {
   };
 
   const index = new SidebarIndex();
-  const tabActivity = new TabActivity(window.localStorage);
+  const tabActivity = new TabActivity();
   const modalHost = api.dom.mount(document.body, "append");
   if (modalHost) modalHost.container.className = "remu-modal-host";
 

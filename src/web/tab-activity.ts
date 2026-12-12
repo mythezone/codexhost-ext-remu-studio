@@ -14,7 +14,7 @@ export class TabActivity {
   private completions = new Map<string, TabActivitySnapshot["completions"][number]>();
   private seen = new Map<string, string>();
 
-  constructor(private readonly storage: Storage) {}
+  constructor(private readonly storage?: Storage) {}
 
   update(snapshot: TabActivitySnapshot): void {
     if (this.epoch !== snapshot.epoch || snapshot.revision < this.revision) this.completions.clear();
@@ -22,7 +22,7 @@ export class TabActivity {
       this.epoch = snapshot.epoch;
       this.seen.clear();
       try {
-        const saved = JSON.parse(this.storage.getItem(READ_KEY) ?? "null");
+        const saved = JSON.parse((this.storage ?? window.localStorage).getItem(READ_KEY) ?? "null");
         if (saved?.epoch === this.epoch && Array.isArray(saved.seen)) {
           this.seen = new Map(saved.seen);
         }
@@ -61,7 +61,7 @@ export class TabActivity {
     this.seen.set(id, this.completions.get(id)!.key);
     while (this.seen.size > 256) this.seen.delete(this.seen.keys().next().value!);
     try {
-      this.storage.setItem(READ_KEY, JSON.stringify({ epoch: this.epoch, seen: [...this.seen] }));
+      (this.storage ?? window.localStorage).setItem(READ_KEY, JSON.stringify({ epoch: this.epoch, seen: [...this.seen] }));
     } catch {
       // Keep the read marker for this window.
     }
