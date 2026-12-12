@@ -88,6 +88,25 @@ test("workspace-fs creates text docs & folders safely, blocks path escape, renam
   const img = await fsMod.readWorkspaceImagePreview(ws, "logo.png");
   assert.equal(img.mime, "image/png");
   assert.ok(img.dataUrl.startsWith("data:image/png;base64,"));
+
+  // A larger data URL would exceed the Host message limit before the browser sees it.
+  await writeFile(path.join(ws, "large.png"), Buffer.concat([tinyPng, Buffer.alloc(1_600_000)]));
+  const large = await fsMod.readWorkspaceImagePreview(ws, "large.png");
+  assert.ok(JSON.stringify(large).length < 2 * 1024 * 1024);
+  assert.equal(large.absolutePath, path.join(await realpath(ws), "large.png"));
+  assert.equal(large.mime, "image/png");
+});
+
+test("Markdown file links resolve relative to their document and stay inside its workspace", async () => {
+  const ws = await mkdtemp(path.join(tempDir, "links-"));
+  await fsMod.createWorkspaceTextFile(ws, "docs/readme.md", "preview");
+  await writeFile(path.join(ws, "中文 Test.PDF"), "%PDF-1.4");
+  const target = await fsMod.resolveWorkspaceLink(ws, "docs/readme.md", "../中文%20Test.PDF");
+  assert.equal(target.absolutePath, path.join(await realpath(ws), "中文 Test.PDF"));
+  assert.equal(target.relativePath, "中文 Test.PDF");
+  for (const href of ["../../other.txt", "%2e%2e/%2e%2e/out", "https://example.com", "/tmp/file", "file:///tmp/file"]) {
+    await assert.rejects(fsMod.resolveWorkspaceLink(ws, "docs/readme.md", href));
+  }
 });
 
 test("settings normalize enableWorkspaceIde & projectExtraDirs cleanly", () => {

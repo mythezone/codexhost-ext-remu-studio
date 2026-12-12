@@ -8,7 +8,7 @@
  *  - Workspace-wide full-text search with click-to-jump line navigation
  *  - Multi-tab offline CodeMirror 6 editor (15+ languages, code folding, multi-cursor,
  *    Find & Replace, Light/Dark theme sync, atomic ⌘/Ctrl+S save & conflict guard)
- *  - Inline Markdown preview & image viewer
+ *  - Inline Markdown, image and PDF previews
  */
 import type {
   IdeCursorPosition,
@@ -17,6 +17,7 @@ import type {
 } from "../ide/codemirror-runtime.js";
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import { createUiIconSvg } from "../shared/ui-icons.js";
+import { readPreviewBytes, readPreviewText, type DocumentPreviewEnhancer } from "./document-enhancer.js";
 import { safeMark, safeUnmark, type DomBridge } from "./dom-marks.js";
 
 export interface IdeBackendApi {
@@ -26,6 +27,7 @@ export interface IdeBackendApi {
 export interface WorkspaceIdeManagerOptions {
   readonly dom: DomBridge;
   readonly backend?: IdeBackendApi;
+  readonly pdfViewer?: Pick<DocumentPreviewEnhancer, "createPdfViewer">;
   readonly getExtraDirs?: (primaryRoot: string) => string[];
   readonly onOpenProjectDirs?: (primaryRoot: string) => void;
   readonly onRemoveExtraDir?: (primaryRoot: string, dirPath: string) => void;
@@ -68,7 +70,7 @@ interface CodeMirrorModule {
 }
 
 interface OpenIdeTab {
-  readonly kind: "text" | "image";
+  readonly kind: "text" | "image" | "pdf";
   ownerRoot: string;
   relativePath: string;
   absolutePath: string;
@@ -86,6 +88,7 @@ interface OpenIdeTab {
   mdPreview: boolean;
   imageDataUrl?: string;
   imageSize?: number;
+  previewFile?: File;
   cursor: IdeCursorPosition;
 }
 
@@ -255,7 +258,11 @@ function insertFilePathToChat(doc: Document, filePath: string): boolean {
 /**
  * Lightweight, safe (zero raw HTML injection) Markdown renderer for the IDE's Markdown Preview toggle.
  */
-function renderSafeMarkdownPreview(container: HTMLElement, md: string): void {
+function renderSafeMarkdownPreview(
+  container: HTMLElement,
+  md: string,
+  openLink: (href: string) => void,
+): void {
   container.replaceChildren();
   const lines = md.split(/\r?\n/u);
   let inCode = false;
@@ -267,10 +274,20 @@ function renderSafeMarkdownPreview(container: HTMLElement, md: string): void {
   };
 
   const appendInline = (parent: HTMLElement, text: string): void => {
-    const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/gu);
+    const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|!?\[[^\]]+\]\([^)]+\))/gu);
     for (const part of parts) {
       if (!part) continue;
-      if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+      const link = /^\[([^\]]+)\]\((.+)\)$/u.exec(part);
+      const href = link?.[2].trim().replace(/^<(.+)>$/u, "$1");
+      if (link && href && !/^(?:[~#/\\?]|[a-z][\w+.-]*:)/iu.test(href)) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "remu-ide-file-link";
+        button.textContent = link[1];
+        button.title = href;
+        button.addEventListener("click", () => openLink(href));
+        parent.append(button);
+      } else if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
         const code = document.createElement("code");
         code.textContent = part.slice(1, -1);
         parent.append(code);
@@ -386,6 +403,8 @@ class WorkspaceIdeView {
   private readonly editorStageEl: HTMLDivElement;
   private readonly cmHostEl: HTMLDivElement;
   private readonly previewHostEl: HTMLDivElement;
+  private previewingPdf?: File;
+  private imageUrl?: string;
   private readonly welcomeHostEl: HTMLDivElement;
   private readonly statusBarEl: HTMLDivElement;
   private readonly toastEl: HTMLDivElement;
@@ -399,6 +418,7 @@ class WorkspaceIdeView {
     isDark: boolean,
     locale: StudioLocale,
     private readonly onSwitchToNative: () => void,
+    private readonly pdfViewer: WorkspaceIdeManagerOptions["pdfViewer"],
     private readonly onOpenProjectDirs?: (primaryRoot: string) => void,
     private readonly onRemoveExtraDir?: (primaryRoot: string, dirPath: string) => void,
   ) {
@@ -1020,14 +1040,32 @@ class WorkspaceIdeView {
     const name = entry.name || baseName(entry.relativePath);
     const ext = getExt(name);
 
-    if (IMAGE_EXTS.has(ext)) {
+    if (!this.backend) {
+      this.flashToast(tr(this.locale, "editorBackendUnavailable"));
+      return;
+    }
+    if (ext === "pdf" || IMAGE_EXTS.has(ext)) {
       try {
-        const img = await this.invoke<{ dataUrl: string; size: number }>("fs.readImage", {
-          root: entry.ownerRoot,
-          relativePath: entry.relativePath,
-        });
+        const image = ext === "pdf" ? undefined : await this.invoke<
+          | { dataUrl: string; size: number }
+          | { absolutePath: string; size: number; mtimeMs: number; mime: string }
+        >("fs.readImage", { root: entry.ownerRoot, relativePath: entry.relativePath });
+        let previewFile: File | undefined;
+        if (!image || !("dataUrl" in image)) {
+          const bytes = await readPreviewBytes(
+            this.backend,
+            image?.absolutePath ?? entry.absolutePath,
+            this.abort.signal,
+            image,
+          );
+          previewFile = new File([bytes], name, { type: image?.mime ?? "application/pdf" });
+        }
+        if (this.abort.signal.aborted) return;
         this.tabs.push({
-          kind: "image",
+          kind: image ? "image" : "pdf",
+          previewFile,
+          imageDataUrl: image && "dataUrl" in image ? image.dataUrl : undefined,
+          imageSize: image?.size,
           ownerRoot: entry.ownerRoot,
           relativePath: entry.relativePath,
           absolutePath: entry.absolutePath,
@@ -1041,8 +1079,6 @@ class WorkspaceIdeView {
           saving: false,
           conflict: false,
           mdPreview: false,
-          imageDataUrl: img.dataUrl,
-          imageSize: img.size,
           cursor: { line: 1, col: 1, selChars: 0, totalLines: 1 },
         });
         this.activeAbsPath = entry.absolutePath;
@@ -1054,10 +1090,7 @@ class WorkspaceIdeView {
     }
 
     try {
-      const read = await this.invoke<ReadTextPayload>("file.readText", {
-        path: entry.absolutePath,
-        cwd: entry.ownerRoot,
-      });
+      const read = await readPreviewText(this.backend, entry.absolutePath, entry.ownerRoot, this.abort.signal);
       const tab: OpenIdeTab = {
         kind: "text",
         ownerRoot: entry.ownerRoot,
@@ -1157,10 +1190,8 @@ class WorkspaceIdeView {
     const tab = this.getActiveTab();
     if (!tab || tab.kind !== "text") return;
     try {
-      const read = await this.invoke<ReadTextPayload>("file.readText", {
-        path: tab.absolutePath,
-        cwd: tab.ownerRoot,
-      });
+      if (!this.backend) throw new Error(tr(this.locale, "editorBackendUnavailable"));
+      const read = await readPreviewText(this.backend, tab.absolutePath, tab.ownerRoot, this.abort.signal);
       tab.content = read.content;
       tab.savedContent = read.content;
       tab.sha256 = read.sha256;
@@ -1950,8 +1981,38 @@ class WorkspaceIdeView {
     this.welcomeHostEl.append(card);
   }
 
+  private async renderPdf(file: File): Promise<void> {
+    const viewer = await this.pdfViewer?.createPdfViewer(file).catch(() => null);
+    if (this.abort.signal.aborted || this.previewingPdf !== file) return;
+    if (viewer) {
+      this.previewHostEl.replaceChildren(viewer);
+      return;
+    }
+    // When the engine is disabled or unavailable, keep the file accessible without editing it.
+    const download = document.createElement("button");
+    download.type = "button";
+    download.className = "remu-ide-btn";
+    download.textContent = tr(this.locale, "editorDownloadBtn");
+    download.addEventListener("click", () => {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(file);
+      link.download = file.name;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    });
+    this.previewHostEl.replaceChildren(download);
+  }
+
   private renderEditorSurface(): void {
     const tab = this.getActiveTab();
+    if (this.imageUrl) {
+      URL.revokeObjectURL(this.imageUrl);
+      this.imageUrl = undefined;
+    }
+    if (this.previewingPdf && this.previewingPdf !== tab?.previewFile) {
+      this.previewingPdf = undefined;
+      this.previewHostEl.replaceChildren();
+    }
     if (!tab) {
       this.cmHostEl.hidden = true;
       this.previewHostEl.hidden = true;
@@ -1962,13 +2023,25 @@ class WorkspaceIdeView {
 
     this.welcomeHostEl.hidden = true;
 
+    if (tab.kind === "pdf" && tab.previewFile) {
+      if (this.previewingPdf === tab.previewFile) return;
+      this.previewingPdf = tab.previewFile;
+      this.cmHostEl.hidden = true;
+      this.previewHostEl.hidden = false;
+      this.previewHostEl.className = "remu-ide-preview-host";
+      this.previewHostEl.textContent = tr(this.locale, "pdfLoadingEmbed");
+      void this.renderPdf(tab.previewFile);
+      return;
+    }
+
     if (tab.kind === "image") {
       this.cmHostEl.hidden = true;
       this.previewHostEl.hidden = false;
       this.previewHostEl.className = "remu-ide-preview-host is-image";
       this.previewHostEl.replaceChildren();
       const img = document.createElement("img");
-      img.src = tab.imageDataUrl ?? "";
+      if (tab.previewFile) this.imageUrl = URL.createObjectURL(tab.previewFile);
+      img.src = this.imageUrl ?? tab.imageDataUrl ?? "";
       img.alt = tab.name;
       this.previewHostEl.append(img);
       return;
@@ -1978,7 +2051,18 @@ class WorkspaceIdeView {
       this.cmHostEl.hidden = true;
       this.previewHostEl.hidden = false;
       this.previewHostEl.className = "remu-ide-preview-host is-markdown";
-      renderSafeMarkdownPreview(this.previewHostEl, tab.content);
+      renderSafeMarkdownPreview(this.previewHostEl, tab.content, async (href) => {
+        try {
+          const target = await this.invoke<{ absolutePath: string; relativePath: string }>("fs.resolveLink", {
+            root: tab.ownerRoot, documentPath: tab.relativePath, href,
+          });
+          if (!this.abort.signal.aborted && this.getActiveTab() === tab) {
+            await this.openFile({ ownerRoot: tab.ownerRoot, ...target });
+          }
+        } catch {
+          this.flashToast(tr(this.locale, "ideLinkFailed", { path: href }));
+        }
+      });
       return;
     }
 
@@ -2074,9 +2158,9 @@ class WorkspaceIdeView {
           ? `${this.rootPath} (+${this.extraDirs.length})`
           : this.rootPath;
       right.textContent = "CodeMirror 6 IDE";
-    } else if (tab.kind === "image") {
+    } else if (tab.kind !== "text") {
       left.textContent = tab.relativePath;
-      right.textContent = `${Math.round((tab.imageSize ?? 0) / 1024)} KB`;
+      right.textContent = `${Math.round((tab.previewFile?.size ?? tab.imageSize ?? 0) / 1024)} KB`;
     } else {
       const lang = this.cmModule ? this.cmModule.detectLanguageLabel(tab.name) : getExt(tab.name).toUpperCase() || "Text";
       const selStr = tab.cursor.selChars > 0 ? ` (${tab.cursor.selChars} ${tr(this.locale, "editorSelectedChars")})` : "";
@@ -2092,6 +2176,7 @@ class WorkspaceIdeView {
 
   dispose(): void {
     this.abort.abort();
+    if (this.imageUrl) URL.revokeObjectURL(this.imageUrl);
     this.closeContextMenu();
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     this.editorHandle?.dispose();
@@ -2189,6 +2274,7 @@ export class WorkspaceIdeManager {
           this.preferNative.add(el);
           this.sync(doc);
         },
+        this.opts.pdfViewer,
         this.opts.onOpenProjectDirs,
         this.opts.onRemoveExtraDir,
       );

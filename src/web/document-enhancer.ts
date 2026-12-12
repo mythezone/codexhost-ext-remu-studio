@@ -344,6 +344,50 @@ function decodeBase64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
+/** Loopback points to the browser's own machine on LAN and Relay connections. */
+export async function readPreviewBytes(
+  backend: DocumentBackendApi,
+  path: string,
+  signal?: AbortSignal,
+  expected?: { size: number; mtimeMs: number },
+): Promise<ArrayBuffer> {
+  let out: Uint8Array<ArrayBuffer> | undefined;
+  let offset = 0;
+  do {
+    signal?.throwIfAborted();
+    const chunk = (await backend.invoke("file.readBinary", { path, offset })) as {
+      size: number;
+      mtimeMs: number;
+      base64: string;
+    };
+    expected ??= chunk;
+    if (chunk.size !== expected.size || chunk.mtimeMs !== expected.mtimeMs) {
+      throw new Error("File changed during the read.");
+    }
+    out ??= new Uint8Array(chunk.size);
+    const bytes = decodeBase64ToBytes(chunk.base64);
+    if (!bytes.length && offset < out.length) throw new Error("Incomplete file read.");
+    out.set(bytes, offset);
+    offset += bytes.length;
+  } while (offset < out.length);
+  return out.buffer;
+}
+
+export async function readPreviewText(
+  backend: DocumentBackendApi,
+  path: string,
+  cwd?: string,
+  signal?: AbortSignal,
+): Promise<ReadTextPayload> {
+  const response = (await backend.invoke("file.readText", { path, ...(cwd ? { cwd } : {}) })) as
+    | ReadTextPayload
+    | (Omit<ReadTextPayload, "content"> & { chunked: true });
+  if ("content" in response) return response;
+  const bytes = await readPreviewBytes(backend, response.absolutePath, signal, response);
+  const content = new TextDecoder(response.encoding ?? "utf-8").decode(bytes);
+  return { ...response, content };
+}
+
 async function gunzipBase64(b64: string): Promise<Uint8Array> {
   const gzBytes = decodeBase64ToBytes(b64);
   if (typeof DecompressionStream === "undefined") {
@@ -637,6 +681,7 @@ export class DocumentPreviewEnhancer {
       }
 
       const wasmBytes = await gunzipBase64(wasmPayload.wasmGzBase64);
+      this.abort.signal.throwIfAborted();
       const workerBlobUrl = URL.createObjectURL(
         new Blob([workerText], { type: "text/javascript; charset=utf-8" }),
       );
@@ -683,32 +728,30 @@ export class DocumentPreviewEnhancer {
     if (!this.opts.backend) {
       throw new Error("Unsupported file resource address (backend unavailable).");
     }
-    const res = (await this.opts.backend.invoke("file.readBinary", {
-      path: overridePath ?? addr.path,
-    })) as
-      | { base64: string; size: number }
-      | { useHttp: true; httpOrigin: string; token: string; absolutePath: string; size: number };
+    return await readPreviewBytes(this.opts.backend, overridePath ?? addr.path, signal);
+  }
 
-    if ("useHttp" in res && res.useHttp) {
-      const httpRes = await fetch(`${res.httpOrigin}/api/file/read-binary`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-remu-token": res.token,
-        },
-        body: JSON.stringify({ path: res.absolutePath }),
-        signal,
-      });
-      if (!httpRes.ok) {
-        throw new WorkspaceFetchError(httpRes.status, `HTTP ${httpRes.status} reading local file`);
-      }
-      return await httpRes.arrayBuffer();
-    }
-    if (!("base64" in res) || typeof res.base64 !== "string") {
-      throw new Error("Invalid binary payload from backend");
-    }
-    const bytes = decodeBase64ToBytes(res.base64);
-    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  async createPdfViewer(pdfFile: File): Promise<EmbedPdfViewerElement | null> {
+    if (!this.enableEmbedPdf) return null;
+    const runtime = await this.ensureEmbedPdfRuntime();
+    if (this.abort.signal.aborted || !this.enableEmbedPdf) return null;
+    return this.buildPdfViewer(pdfFile, runtime);
+  }
+
+  private buildPdfViewer(pdfFile: File, runtime: EmbedPdfRuntime): EmbedPdfViewerElement {
+    const viewer = document.createElement("embedpdf-viewer") as EmbedPdfViewerElement;
+    viewer.className = "remu-embedpdf-element";
+    viewer.config = {
+      src: pdfFile,
+      theme: this.isDark ? "dark" : "light",
+      locale: this.locale,
+      engine: {
+        wasmBinary: runtime.wasmBytes.slice(0),
+        worker: runtime.workerBlobUrl,
+        encoderWorker: runtime.encoderWorkerBlobUrl,
+      },
+    };
+    return viewer;
   }
 
   private async mountEmbedPdf(
@@ -749,7 +792,6 @@ export class DocumentPreviewEnhancer {
     rec.pdfSession = session;
 
     try {
-      // Load local EmbedPDF runtime and PDF file bytes in parallel!
       const [runtime, buffer] = await Promise.all([
         this.ensureEmbedPdfRuntime(),
         this.fetchWorkspaceBytes(addr, ac.signal),
@@ -757,10 +799,7 @@ export class DocumentPreviewEnhancer {
       if (ac.signal.aborted || rec.pdfSession !== session || !rec.el.isConnected || rec.url !== mountUrl) {
         return;
       }
-
-      const pdfFile = new File([buffer], fileName, { type: "application/pdf" });
-      const viewerEl = document.createElement("embedpdf-viewer") as EmbedPdfViewerElement;
-      viewerEl.className = "remu-embedpdf-element";
+      const viewerEl = this.buildPdfViewer(new File([buffer], fileName, { type: "application/pdf" }), runtime);
       viewerEl.addEventListener("epdf:ready", () => {
         if (session.failsafeTimer !== null) {
           window.clearTimeout(session.failsafeTimer);
@@ -768,17 +807,6 @@ export class DocumentPreviewEnhancer {
         }
         veil.hidden = true;
       });
-      viewerEl.config = {
-        src: pdfFile,
-        theme: this.isDark ? "dark" : "light",
-        locale: this.locale,
-        engine: {
-          wasmBinary: runtime.wasmBytes.slice(0),
-          worker: runtime.workerBlobUrl,
-          encoderWorker: runtime.encoderWorkerBlobUrl,
-        },
-      };
-
       session.viewerEl = viewerEl;
       overlay.insertBefore(viewerEl, veil);
       // Failsafe reveal in case epdf:ready fired before listener attachment or silently.
@@ -955,37 +983,15 @@ export class DocumentPreviewEnhancer {
     for (const candidate of target.candidatePaths) {
       const candidateCwd = isAbsoluteFilePath(candidate) ? undefined : target.cwd;
       try {
-        const res = (await this.opts.backend.invoke("file.readText", {
-          path: candidate,
-          ...(candidateCwd ? { cwd: candidateCwd } : {}),
-        })) as
-          | ReadTextPayload
-          | { useHttp: true; httpOrigin: string; token: string; absolutePath: string; size: number };
-
-        if ("useHttp" in res && res.useHttp) {
-          const httpRes = await fetch(`${res.httpOrigin}/api/file/read`, {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              "x-remu-token": res.token,
-            },
-            body: JSON.stringify({ path: res.absolutePath }),
-          });
-          const json = (await httpRes.json()) as ReadTextPayload & { error?: string };
-          if (!httpRes.ok || json.error) {
-            throw new Error(json.error || `HTTP ${httpRes.status}`);
-          }
-          return { payload: json, readonlyMode: "none" };
-        }
-
-        return { payload: res as ReadTextPayload, readonlyMode: "none" };
+        const payload = await readPreviewText(this.opts.backend, candidate, candidateCwd, this.abort.signal);
+        return { payload, readonlyMode: "none" };
       } catch (err) {
         lastErr = err;
       }
     }
 
     // Fallback: if local path resolution failed (e.g., different worktree cwd, remote peer without prefix,
-    // or LAN browser blocked from 127.0.0.1 large-file HTTP helper), fall back to CodexHost's own workspace stream!
+    // or inaccessible folder), fall back to CodexHost's own workspace stream!
     if (target.addr?.scope === "session") {
       try {
         return await this.readFromWorkspaceDownload(

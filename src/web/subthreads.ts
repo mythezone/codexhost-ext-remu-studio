@@ -8,7 +8,7 @@
  */
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import { uiIconMarkup } from "../shared/ui-icons.js";
-import { safeMark, safeUnmark, setExclusiveMark, type DomBridge } from "./dom-marks.js";
+import { safeMark, safeUnmark, type DomBridge } from "./dom-marks.js";
 import {
   extractSessionIdFromRowKey,
   type SessionLiveStatus,
@@ -17,7 +17,17 @@ import {
 } from "./sidebar-index.js";
 
 const FOLD_STATE_KEY = "remu-studio:subthread-folds:v1";
-const DEPTH_MARKS = ["child-depth-1", "child-depth-2", "child-depth-3"] as const;
+const SESSION_ROW = ':is([data-row-key^="session:"], [data-row-key^="recent:"], [data-row-key^="linked:"])';
+
+function rowSessionId(row: HTMLElement): string | null {
+  const groupKey = row.closest("[data-sidebar-group]")?.getAttribute("data-sidebar-group") ?? undefined;
+  return extractSessionIdFromRowKey(row.getAttribute("data-row-key"), groupKey);
+}
+
+function badgeHost(item: HTMLElement): HTMLElement {
+  const row = item.matches(SESSION_ROW) ? item : item.querySelector<HTMLElement>(SESSION_ROW);
+  return row?.querySelector<HTMLElement>('[class*="sessionMain"]') ?? row ?? item;
+}
 
 export interface SquadMemberItem {
   readonly id: string;
@@ -196,8 +206,8 @@ function parseCountFromSummary(summaryBtn: HTMLElement | null): number {
 export class SubthreadFoldManager {
   private expandedFlat = new Set<string>();
   private expandedHandoffs = new Set<string>();
-  private readonly badgeMounts = new Map<HTMLElement, { container: HTMLElement; dispose(): void }>();
-  private readonly markedEls = new Set<HTMLElement>();
+  private readonly badgeMounts = new Map<HTMLElement, { container: HTMLElement; dispose(): void; onClick(): void }>();
+  private marks = new Map<HTMLElement, Set<string>>();
   private readonly knownChildIds = new Set<string>();
   private readonly abort = new AbortController();
   private enabled = true;
@@ -227,9 +237,9 @@ export class SubthreadFoldManager {
         ) {
           return;
         }
-        const row = target.closest<HTMLElement>(':is([data-row-key^="session:"], [data-row-key^="recent:"])');
+        const row = target.closest<HTMLElement>(SESSION_ROW);
         if (!row) return;
-        const sid = extractSessionIdFromRowKey(row.getAttribute("data-row-key"));
+        const sid = rowSessionId(row);
         if (!sid) return;
 
         const isNestedNativeChild =
@@ -300,24 +310,24 @@ export class SubthreadFoldManager {
     }
 
     const sidebar = doc.querySelector<HTMLElement>('[data-cx-region="sidebar"]');
-    if (!sidebar) return;
+    if (!sidebar) {
+      this.clearAll();
+      return;
+    }
 
     const activeAncestry = new Set<string>(
       activeThreadId ? [activeThreadId, ...rel.ancestorsOf(activeThreadId)] : [],
     );
 
     const activeBadgeHosts = new Set<HTMLElement>();
-    const activeMarked = new Set<HTMLElement>();
+    const nextMarks = new Map<HTMLElement, Set<string>>();
+    const mark = (el: HTMLElement, name: string): void => {
+      const names = nextMarks.get(el) ?? new Set<string>();
+      names.add(name);
+      nextMarks.set(el, names);
+    };
 
-    // 1. Hide ALL bulky native bottom `[data-thread-summary]` rows; we replace them with crisp inline count badges!
-    const summaries = sidebar.querySelectorAll<HTMLElement>("[data-thread-summary]");
-    for (const summaryBtn of summaries) {
-      safeMark(this.dom, summaryBtn, "subthread-summary-hidden");
-      this.markedEls.add(summaryBtn);
-      activeMarked.add(summaryBtn);
-    }
-
-    // 2. For every native `[data-thread-branch]`, attach an inline numeric badge right on the parent row!
+    const summaries = sidebar.querySelectorAll<HTMLButtonElement>("button[data-thread-summary]:enabled");
     const handledParentRows = new Set<HTMLElement>();
     const branches = sidebar.querySelectorAll<HTMLElement>("[data-thread-branch]");
     for (const branch of branches) {
@@ -325,48 +335,38 @@ export class SubthreadFoldManager {
       if (!bid) continue;
 
       if (activeAncestry.has(bid)) {
-        safeMark(this.dom, branch, "active-branch");
-        this.markedEls.add(branch);
-        activeMarked.add(branch);
-      } else {
-        safeUnmark(this.dom, branch, "active-branch");
+        mark(branch, "active-branch");
       }
 
       // `parentRow` may be wrapped (e.g. HoverCard) or use `session:` / `recent:` row keys.
-      const parentRow =
-        Array.from(
-          branch.querySelectorAll<HTMLElement>(':is([data-row-key^="session:"], [data-row-key^="recent:"])'),
-        ).find((el) => el.closest("[data-thread-branch]") === branch) ?? null;
+      const parentRow = Array.from(branch.querySelectorAll<HTMLElement>(SESSION_ROW)).find(
+        (el) => el.closest("[data-thread-branch]") === branch,
+      );
       if (!parentRow) continue;
 
-      const sessionMain =
-        parentRow.querySelector<HTMLElement>('[class*="sessionMain"]') ??
-        parentRow.querySelector<HTMLElement>(":scope > div") ??
-        parentRow;
-      const summaryBtn = parentRow.querySelector<HTMLElement>("[data-thread-summary]");
+      const sessionMain = badgeHost(parentRow);
+      const summaryBtn = parentRow.querySelector<HTMLButtonElement>("button[data-thread-summary]:enabled");
       const childGroup =
         Array.from(branch.querySelectorAll<HTMLElement>('[role="group"]')).find(
           (g) => g.closest("[data-thread-branch]") === branch,
         ) ?? null;
-      const iconToggle = parentRow.querySelector<HTMLElement>("[data-thread-icon-toggle]");
+      const iconToggle = parentRow.querySelector<HTMLButtonElement>("button[data-thread-icon-toggle]:enabled");
 
       // Mark nested children so clicking them opens the floating sub-thread window.
       if (childGroup) {
         for (const childRow of childGroup.querySelectorAll<HTMLElement>(
-          ':is([data-row-key^="session:"], [data-row-key^="recent:"])',
+          SESSION_ROW,
         )) {
-          safeMark(this.dom, childRow, "is-subthread-row");
-          this.markedEls.add(childRow);
-          activeMarked.add(childRow);
+          mark(childRow, "is-subthread-row");
         }
       }
 
       const descendants = rel.descendantsOf(bid);
-      const count = descendants.length > 0 ? descendants.length : parseCountFromSummary(summaryBtn);
-      if (count <= 0 || (!summaryBtn && !childGroup)) continue;
+      const count = Math.max(descendants.length, parseCountFromSummary(summaryBtn));
+      if (count <= 0 || (!summaryBtn && !iconToggle)) continue;
 
       handledParentRows.add(parentRow);
-      const isNativeExpanded = Boolean(childGroup && !childGroup.hidden);
+      const isNativeExpanded = iconToggle?.getAttribute("aria-expanded") === "true" || Boolean(childGroup && !childGroup.hidden);
       const stats: DescendantStats =
         descendants.length > 0
           ? summarizeStatus(
@@ -375,8 +375,7 @@ export class SubthreadFoldManager {
             )
           : { total: count, waiting: 0, running: 0, unread: 0 };
 
-      activeBadgeHosts.add(sessionMain);
-      this.renderInlineCountBadge(sessionMain, {
+      const mounted = this.renderInlineCountBadge(sessionMain, {
         kind: "children",
         count,
         expanded: isNativeExpanded,
@@ -392,22 +391,22 @@ export class SubthreadFoldManager {
           }
         },
       });
+      if (mounted) {
+        activeBadgeHosts.add(sessionMain);
+        if (summaryBtn) mark(summaryBtn, "subthread-summary-hidden");
+      }
     }
 
     // Fallback: any `[data-thread-summary]` outside a `[data-thread-branch]` still gets an inline numeric badge!
     for (const summaryBtn of summaries) {
-      const parentRow = summaryBtn.closest<HTMLElement>("[data-row-key]");
+      const parentRow = summaryBtn.closest<HTMLElement>(SESSION_ROW);
       if (!parentRow || handledParentRows.has(parentRow)) continue;
       const count = parseCountFromSummary(summaryBtn);
       if (count <= 0) continue;
-      const sessionMain =
-        parentRow.querySelector<HTMLElement>('[class*="sessionMain"]') ??
-        parentRow.querySelector<HTMLElement>(":scope > div") ??
-        parentRow;
+      const sessionMain = badgeHost(parentRow);
       if (activeBadgeHosts.has(sessionMain)) continue;
       handledParentRows.add(parentRow);
-      activeBadgeHosts.add(sessionMain);
-      this.renderInlineCountBadge(sessionMain, {
+      const mounted = this.renderInlineCountBadge(sessionMain, {
         kind: "children",
         count,
         expanded: false,
@@ -415,12 +414,16 @@ export class SubthreadFoldManager {
         locale,
         onClick: () => summaryBtn.click(),
       });
+      if (mounted) {
+        activeBadgeHosts.add(sessionMain);
+        mark(summaryBtn, "subthread-summary-hidden");
+      }
     }
 
     // 3. Fold flat sibling children & handoff chains (when not already inside a native branch).
     const listContainers = new Set<HTMLElement>();
     for (const row of sidebar.querySelectorAll<HTMLElement>(
-      ':is([data-row-key^="session:"], [data-row-key^="recent:"])',
+      SESSION_ROW,
     )) {
       const container = row.closest("[data-thread-branch]")?.parentElement ?? row.parentElement;
       if (container) listContainers.add(container);
@@ -433,7 +436,7 @@ export class SubthreadFoldManager {
           ? child
           : child.querySelector<HTMLElement>(":scope > [data-row-key]");
         if (!row) continue;
-        const sid = extractSessionIdFromRowKey(row.getAttribute("data-row-key"));
+        const sid = rowSessionId(row);
         if (sid) rowById.set(sid, child);
       }
 
@@ -453,41 +456,28 @@ export class SubthreadFoldManager {
           index,
         );
 
+        const parentSessionMain = badgeHost(parentItem);
+        if (activeBadgeHosts.has(parentSessionMain)) continue;
+        const mounted = this.renderInlineCountBadge(parentSessionMain, {
+          kind: "children",
+          count: flatDescendants.length,
+          expanded,
+          stats,
+          locale,
+          onClick: () => {
+            if (this.expandedFlat.has(parentId)) this.expandedFlat.delete(parentId);
+            else this.expandedFlat.add(parentId);
+            this.saveState();
+            onRequestRefresh();
+          },
+        });
+        if (!mounted) continue;
+        activeBadgeHosts.add(parentSessionMain);
         for (const desc of flatDescendants) {
-          const childEl = rowById.get(desc.id);
-          if (!childEl) continue;
-          safeMark(this.dom, childEl, "is-subthread-row");
-          this.markedEls.add(childEl);
-          activeMarked.add(childEl);
-          if (!expanded) {
-            safeMark(this.dom, childEl, "folded-child");
-            setExclusiveMark(this.dom, childEl, null, DEPTH_MARKS);
-          } else {
-            safeUnmark(this.dom, childEl, "folded-child");
-            const dMark = `child-depth-${Math.min(desc.depth, 3)}` as (typeof DEPTH_MARKS)[number];
-            setExclusiveMark(this.dom, childEl, dMark, DEPTH_MARKS);
-          }
-        }
-
-        const parentSessionMain =
-          parentItem.querySelector<HTMLElement>('[class*="sessionMain"]') ??
-          parentItem.querySelector<HTMLElement>("[data-row-key]") ??
-          parentItem;
-        if (!activeBadgeHosts.has(parentSessionMain)) {
-          activeBadgeHosts.add(parentSessionMain);
-          this.renderInlineCountBadge(parentSessionMain, {
-            kind: "children",
-            count: flatDescendants.length,
-            expanded,
-            stats,
-            locale,
-            onClick: () => {
-              if (this.expandedFlat.has(parentId)) this.expandedFlat.delete(parentId);
-              else this.expandedFlat.add(parentId);
-              this.saveState();
-              onRequestRefresh();
-            },
-          });
+          const childEl = rowById.get(desc.id)!;
+          mark(childEl, "is-subthread-row");
+          if (expanded) mark(childEl, `child-depth-${Math.min(desc.depth, 3)}`);
+          else mark(childEl, "folded-child");
         }
       }
 
@@ -500,41 +490,25 @@ export class SubthreadFoldManager {
         const expanded = this.expandedHandoffs.has(headId);
         const stats = summarizeStatus(presentPreds, index);
 
+        const headSessionMain = badgeHost(headEl);
+        if (activeBadgeHosts.has(headSessionMain)) continue;
+        const mounted = this.renderInlineCountBadge(headSessionMain, {
+          kind: "handoff",
+          count: presentPreds.length,
+          expanded,
+          stats,
+          locale,
+          onClick: () => {
+            if (this.expandedHandoffs.has(headId)) this.expandedHandoffs.delete(headId);
+            else this.expandedHandoffs.add(headId);
+            this.saveState();
+            onRequestRefresh();
+          },
+        });
+        if (!mounted) continue;
+        activeBadgeHosts.add(headSessionMain);
         for (const pid of presentPreds) {
-          const predEl = rowById.get(pid);
-          if (!predEl) continue;
-          if (!expanded) {
-            safeMark(this.dom, predEl, "folded-handoff");
-            safeUnmark(this.dom, predEl, "handoff-item");
-            this.markedEls.add(predEl);
-            activeMarked.add(predEl);
-          } else {
-            safeUnmark(this.dom, predEl, "folded-handoff");
-            safeMark(this.dom, predEl, "handoff-item");
-            this.markedEls.add(predEl);
-            activeMarked.add(predEl);
-          }
-        }
-
-        const headSessionMain =
-          headEl.querySelector<HTMLElement>('[class*="sessionMain"]') ??
-          headEl.querySelector<HTMLElement>("[data-row-key]") ??
-          headEl;
-        if (!activeBadgeHosts.has(headSessionMain)) {
-          activeBadgeHosts.add(headSessionMain);
-          this.renderInlineCountBadge(headSessionMain, {
-            kind: "handoff",
-            count: presentPreds.length,
-            expanded,
-            stats,
-            locale,
-            onClick: () => {
-              if (this.expandedHandoffs.has(headId)) this.expandedHandoffs.delete(headId);
-              else this.expandedHandoffs.add(headId);
-              this.saveState();
-              onRequestRefresh();
-            },
-          });
+          mark(rowById.get(pid)!, expanded ? "handoff-item" : "folded-handoff");
         }
       }
     }
@@ -545,22 +519,15 @@ export class SubthreadFoldManager {
         this.badgeMounts.delete(host);
       }
     }
-    for (const el of [...this.markedEls]) {
-      if (!el.isConnected || !activeMarked.has(el)) {
-        for (const attr of [
-          "active-branch",
-          "subthread-summary-hidden",
-          "is-subthread-row",
-          "folded-child",
-          ...DEPTH_MARKS,
-          "folded-handoff",
-          "handoff-item",
-        ]) {
-          safeUnmark(this.dom, el, attr);
-        }
-        this.markedEls.delete(el);
+    for (const [el, names] of this.marks) {
+      for (const name of names) {
+        if (!nextMarks.get(el)?.has(name)) safeUnmark(this.dom, el, name);
       }
     }
+    for (const [el, names] of nextMarks) {
+      for (const name of names) safeMark(this.dom, el, name);
+    }
+    this.marks = nextMarks;
   }
 
   /** Renders a crisp right-aligned numeric badge directly before `.trailing` so counts form one neat column. */
@@ -574,12 +541,17 @@ export class SubthreadFoldManager {
       locale: StudioLocale;
       onClick: () => void;
     },
-  ): void {
+  ): boolean {
+    if (sessionMain.closest("[hidden], [inert]") || !sessionMain.getClientRects().length ||
+        sessionMain.checkVisibility?.({ visibilityProperty: true }) === false) return false;
     let mount = this.badgeMounts.get(sessionMain);
     if (!mount || !mount.container.isConnected || mount.container.parentElement !== sessionMain) {
       mount?.dispose();
       const created = this.dom.mount(sessionMain, "append");
-      if (!created) return;
+      if (!created) {
+        this.badgeMounts.delete(sessionMain);
+        return false;
+      }
       created.container.className = "remu-subcount-mount";
       const anchor =
         sessionMain.querySelector<HTMLElement>(':scope > [class*="trailing"]') ??
@@ -587,11 +559,12 @@ export class SubthreadFoldManager {
       if (anchor && anchor.parentElement === sessionMain) {
         sessionMain.insertBefore(created.container, anchor);
       }
-      mount = created;
+      mount = { ...created, onClick: opts.onClick };
       this.badgeMounts.set(sessionMain, mount);
     }
 
-    const { kind, count, expanded, stats, locale, onClick } = opts;
+    mount.onClick = opts.onClick;
+    const { kind, count, expanded, stats, locale } = opts;
     const tone =
       stats.waiting > 0
         ? "waiting"
@@ -602,7 +575,7 @@ export class SubthreadFoldManager {
             : "idle";
 
     const sig = `${kind}|${count}|${expanded ? 1 : 0}|${tone}|${locale}`;
-    if (mount.container.dataset.remuSubSig === sig) return;
+    if (mount.container.dataset.remuSubSig === sig && mount.container.firstElementChild) return true;
     mount.container.dataset.remuSubSig = sig;
 
     const btn = document.createElement("button");
@@ -631,29 +604,20 @@ export class SubthreadFoldManager {
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      onClick();
+      mount.onClick();
     });
 
     mount.container.replaceChildren(btn);
+    return true;
   }
 
   clearAll(): void {
     for (const mount of this.badgeMounts.values()) mount.dispose();
     this.badgeMounts.clear();
-    for (const el of this.markedEls) {
-      for (const attr of [
-        "active-branch",
-        "subthread-summary-hidden",
-        "is-subthread-row",
-        "folded-child",
-        ...DEPTH_MARKS,
-        "folded-handoff",
-        "handoff-item",
-      ]) {
-        safeUnmark(this.dom, el, attr);
-      }
+    for (const [el, names] of this.marks) {
+      for (const name of names) safeUnmark(this.dom, el, name);
     }
-    this.markedEls.clear();
+    this.marks.clear();
   }
 
   dispose(): void {

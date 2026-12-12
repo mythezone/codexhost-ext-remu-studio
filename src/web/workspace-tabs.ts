@@ -107,6 +107,7 @@ export interface WorkspaceTabsCallbacks {
   openThreadFloating(threadId: string, opts?: { pinned?: boolean; isSubthread?: boolean }): void;
   onCreateTaskPack(projectKey: string): void;
   onManageProjectDirs?(projectKey: string): void;
+  onProjectHistory(projectKey: string, navigate?: (id: string) => void): void;
   onNewChatInProject(projectKey: string): void;
   onRenameProject(projectKey: string): void;
   onRenameThread(sessionId: string): void;
@@ -426,7 +427,7 @@ export class WorkspaceTabsController {
         document.querySelector<HTMLElement>(`.remu-sub-tab[data-remu-thread-id="${escaped}"]`) ??
         document.querySelector<HTMLElement>(`.remu-thread-tab[data-remu-thread-id="${escaped}"]`);
       if (tabEl) {
-        tabEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+        this.revealTab(tabEl);
         tabEl.classList.remove("is-flash");
         void tabEl.offsetWidth;
         tabEl.classList.add("is-flash");
@@ -728,6 +729,14 @@ export class WorkspaceTabsController {
     return leaves.length > 1 && !this.state.maximizedPaneId;
   }
 
+  syncActivity(): void {
+    if (!this.lastRenderSig) return;
+    // Open branches are in opening order, so activity alone cannot reorder the third row.
+    if (this.settings.sortProjectTabsByStatus || this.settings.sortThreadTabsByStatus) {
+      this.renderCurrent();
+    }
+  }
+
   private renderCurrent(): void {
     if (!this.enabled || !this.centerCol || !this.centerCol.isConnected || !this.settings || !this.index) {
       return;
@@ -745,7 +754,7 @@ export class WorkspaceTabsController {
     if (this.branchTrigger && !this.forceRender) return;
 
     // Build a lightweight fingerprint so we don't thrash DOM on unrelated mutations.
-    const relations = buildThreadRelations(this.index.tree);
+    const rel = buildThreadRelations(this.index.tree);
     const tabMetaFingerprint = leaves
       .map((l) => {
         const activeTid = getActiveThreadOfLeaf(l) ?? "";
@@ -759,11 +768,7 @@ export class WorkspaceTabsController {
                 const s = this.index.sessions.get(tid);
                 const deco = this.settings.threadDecorations[tid];
                 const tIcon = this.settings.threadIcons[tid];
-                const act =
-                  this.settings.sortProjectTabsByStatus || this.settings.sortThreadTabsByStatus
-                    ? `:${this.getSessionActivityMs(tid)}`
-                    : "";
-                return `${tid}:${s?.title ?? ""}:${s?.status ?? ""}:${s?.awaitingSubthreads ? 1 : 0}:${s?.hasUnreadSubthreads ? 1 : 0}:${s?.harnessId ?? ""}:${s?.harnessIconUrl ?? ""}:${deco?.sticker ?? ""}:${deco?.backgroundColor ?? ""}:${tIcon?.preset ?? ""}:${tIcon?.color ?? ""}${act}`;
+                return `${tid}:${s?.title ?? ""}:${s?.status ?? ""}:${s?.awaitingSubthreads ? 1 : 0}:${s?.hasUnreadSubthreads ? 1 : 0}:${s?.harnessId ?? ""}:${s?.harnessIconUrl ?? ""}:${deco?.sticker ?? ""}:${deco?.backgroundColor ?? ""}:${tIcon?.preset ?? ""}:${tIcon?.color ?? ""}`;
               })
               .join(",");
             const tint = this.settings.workspaceColors[p.projectKey] ?? "";
@@ -771,19 +776,31 @@ export class WorkspaceTabsController {
             return `${p.projectKey}:${proj?.label ?? ""}:${proj?.isRemote ? "remote" : "local"}:${host}:${status}:${icon?.preset ?? ""}:${icon?.color ?? ""}:${tint}:${p.activeThreadId ?? ""}[${tMeta}]`;
           })
           .join("|");
-        // Every visible conversation has a live picker, including inactive and pinned tabs.
+        // Activity timestamps can advance on every token. Invalidate only if the displayed order changes.
+        const activeRoot = activeTid ? rel.rootOf(activeTid) : "";
         const activeProject = l.projects.find((p) => p.projectKey === l.activeProjectKey);
-        const roots = new Set(activeProject?.threadIds.map(relations.rootOf));
-        const branches = [...roots].map((root) => {
-          const children = relations.descendantsOf(root).map(({ id, depth }) => {
-            const child = this.index.sessions.get(id);
-            return `${id}:${depth}:${child?.status ?? ""}:${child?.title ?? ""}`;
-          });
-          return `${root}[${children.join(",")}]`;
-        });
-        const activeRoot = activeTid ? relations.rootOf(activeTid) : "";
-        const openedKey = [...(this.openedSubTabs.get(activeRoot) ?? [])].join(",");
-        return `${l.id}:${l.activeProjectKey ?? ""}:${projMeta}#${branches.join("|")}~${openedKey}`;
+        const projectOrder = this.settings.sortProjectTabsByStatus
+          ? this.orderProjects(l).map((e) => e.kind === "tab" ? e.item.key + ":" + e.item.status : "").join(",")
+          : "";
+        // Include the state of inactive pickers too, without invalidating on token timestamps.
+        const threadOrder = activeProject
+          ? this.orderThreads(activeProject, rel).orderedThreadEntries.map((entry) => {
+              if (entry.kind !== "tab") return "";
+              const { descendants, labelStatus, waitingBranches } = entry.item.data;
+              const ids = descendants.map((d) => d.id).sort().join(",");
+              return `${entry.item.key}:${labelStatus}:${waitingBranches}[${ids}]`;
+            }).join("|")
+          : "";
+        const opened = this.openedSubTabs.get(activeRoot);
+        const squad = this.settings.enableSquadBar
+          ? visibleSubthreadTabs(buildSquadMembers(activeTid, this.index, rel), opened)
+              .map((m) => {
+                const deco = this.settings.threadDecorations[m.id];
+                return `${m.id}:${m.depth}:${m.title}:${m.status}:${m.isCurrent ? 1 : 0}:${deco?.sticker ?? ""}`;
+              })
+              .join(",")
+          : "";
+        return `${l.id}:${l.activeProjectKey ?? ""}:${projMeta}#${squad}/${projectOrder}/${threadOrder}`;
       })
       .join("||");
 
@@ -796,10 +813,7 @@ export class WorkspaceTabsController {
       this.settings.showStickersOnTabs, this.settings.enableAgentBrowser, pinnedSig, sortSig,
       this.isDark, this.locale, tabMetaFingerprint,
     ].join("|");
-    if (!this.forceRender && sig === this.lastRenderSig) {
-      if (this.splitMount && !this.splitMount.container.hidden) this.syncPaneRects();
-      return;
-    }
+    if (!this.forceRender && sig === this.lastRenderSig) return;
     this.forceRender = false;
     this.lastRenderSig = sig;
     this.stripObserver.disconnect();
@@ -1171,6 +1185,94 @@ export class WorkspaceTabsController {
     }
   }
 
+  private orderProjects(leaf: PaneLeafNode) {
+    // Build sortable metadata for Row 1 Project Tabs (supports both default + segmented status grouping).
+    const pinnedProjOrder = this.settings.pinnedProjects;
+    const pinnedProjSet = new Set(pinnedProjOrder);
+    const projItems: SortableTabItem<{
+      pTab: (typeof leaf.projects)[number];
+      projMeta: IndexedProject | undefined;
+      projStatus: TabStatusKind;
+    }>[] = leaf.projects.map((pTab, originalIndex) => {
+      const projMeta = this.index.projects.get(pTab.projectKey);
+      const projStatus = projectTabStatus(pTab.threadIds, projMeta, this.index.sessions);
+      let latestActivityMs = 0;
+      if (this.settings.sortProjectTabsByStatus) {
+        for (const ids of [pTab.threadIds, projMeta?.sessionIds ?? []]) {
+          for (const id of ids) latestActivityMs = Math.max(latestActivityMs, this.getSessionActivityMs(id));
+        }
+      }
+
+      const isPinned = pinnedProjSet.has(pTab.projectKey);
+      return {
+        key: pTab.projectKey,
+        isPinned,
+        pinIndex: isPinned ? pinnedProjOrder.indexOf(pTab.projectKey) : -1,
+        status: projStatus,
+        activityAtMs: latestActivityMs,
+        originalIndex,
+        data: { pTab, projMeta, projStatus },
+      };
+    });
+
+    return buildOrderedTabEntries(projItems, this.settings.sortProjectTabsByStatus);
+  }
+
+  private orderThreads(activeProjTab: PaneLeafNode["projects"][number], rel: ReturnType<typeof buildThreadRelations>) {
+    // Group open tabs by Root conversation so Row 2 stays clean and Row 3 manages its sub-threads!
+    const seenRoots = new Set<string>();
+    const rootEntries: Array<{ rootId: string; memberThreadIds: string[] }> = [];
+    for (const tid of activeProjTab.threadIds) {
+      const rid = rel.rootOf(tid);
+      if (!seenRoots.has(rid)) {
+        seenRoots.add(rid);
+        rootEntries.push({ rootId: rid, memberThreadIds: [tid] });
+      } else {
+        const entry = rootEntries.find((e) => e.rootId === rid);
+        if (entry && !entry.memberThreadIds.includes(tid)) entry.memberThreadIds.push(tid);
+      }
+    }
+
+    const pinnedThreadOrder = this.settings.pinnedThreads;
+    const pinnedThreadSet = new Set(pinnedThreadOrder);
+    const threadItems: SortableTabItem<{
+      rootEntry: { rootId: string; memberThreadIds: string[] };
+      descendants: ReturnType<typeof rel.descendantsOf>;
+      labelStatus: TabStatusKind;
+      waitingBranches: number;
+    }>[] = rootEntries.map((rootEntry, originalIndex) => {
+      const rid = rootEntry.rootId;
+      const sess = this.index.sessions.get(rid);
+      const node = this.index.tree.nodes[rid];
+      const descendants = rel.descendantsOf(rid);
+      const stats = summarizeStatus(descendants.map((d) => d.id), this.index);
+
+      // A running parent and a child asking for input can coexist. Keep their signals separate.
+      let labelStatus: TabStatusKind = sess?.status ||
+        (node?.status === "waiting" || node?.status === "running" ? node.status : "");
+      if (labelStatus !== "running" && labelStatus !== "waiting") {
+        if (stats.running || sess?.awaitingSubthreads) labelStatus = "awaiting-subs";
+        else if (stats.unread || sess?.hasUnreadSubthreads) labelStatus = "done";
+      }
+      let latestActivityMs = this.getSessionActivityMs(rid);
+      if (this.settings.sortThreadTabsByStatus) {
+        for (const d of descendants) latestActivityMs = Math.max(latestActivityMs, this.getSessionActivityMs(d.id));
+      }
+      const isPinned = pinnedThreadSet.has(rid);
+      return {
+        key: rid,
+        isPinned,
+        pinIndex: isPinned ? pinnedThreadOrder.indexOf(rid) : -1,
+        status: stats.waiting ? "waiting" : labelStatus,
+        activityAtMs: latestActivityMs,
+        originalIndex,
+        data: { rootEntry, descendants, labelStatus, waitingBranches: stats.waiting },
+      };
+    });
+
+    return { rootEntries, orderedThreadEntries: buildOrderedTabEntries(threadItems, this.settings.sortThreadTabsByStatus) };
+  }
+
   private tabStatusLabel(status: TabStatusKind): string {
     if (!status) return "";
     const keys = {
@@ -1264,41 +1366,12 @@ export class WorkspaceTabsController {
     projList.setAttribute("aria-label", tr(this.locale, "projectTabRow"));
     this.enableWheelScroll(projList, `${leaf.id}:proj`);
 
-    // Build sortable metadata for Row 1 Project Tabs (supports both default + segmented status grouping).
-    const pinnedProjOrder = this.settings.pinnedProjects;
-    const pinnedProjSet = new Set(pinnedProjOrder);
-    const projItems: SortableTabItem<{
-      pTab: (typeof leaf.projects)[number];
-      projMeta: IndexedProject | undefined;
-      projStatus: TabStatusKind;
-    }>[] = leaf.projects.map((pTab, originalIndex) => {
-      const projMeta = this.index.projects.get(pTab.projectKey);
-      const projStatus = projectTabStatus(pTab.threadIds, projMeta, this.index.sessions);
-      let latestActivityMs = 0;
-      if (projSegmented) {
-        for (const ids of [pTab.threadIds, projMeta?.sessionIds ?? []]) {
-          for (const id of ids) latestActivityMs = Math.max(latestActivityMs, this.getSessionActivityMs(id));
-        }
-      }
-
-      const isPinned = pinnedProjSet.has(pTab.projectKey);
-      return {
-        key: pTab.projectKey,
-        isPinned,
-        pinIndex: isPinned ? pinnedProjOrder.indexOf(pTab.projectKey) : -1,
-        status: projStatus,
-        activityAtMs: latestActivityMs,
-        originalIndex,
-        data: { pTab, projMeta, projStatus },
-      };
-    });
-
-    const orderedProjEntries = buildOrderedTabEntries(projItems, projSegmented);
+    const orderedProjEntries = this.orderProjects(leaf);
     // The sidebar's host filter does not limit the set of already-open project tabs.
-    const mixedHosts = new Set(projItems.map(({ data: { projMeta } }) =>
-      projMeta?.isRemote ? projMeta.hostId || projMeta.hostName || "remote" : ""
-    )).size > 1;
-
+    const mixedHosts = new Set(leaf.projects.map(({ projectKey }) => {
+      const project = this.index.projects.get(projectKey);
+      return project?.isRemote ? project.hostId || project.hostName || "remote" : "";
+    })).size > 1;
     for (const entry of orderedProjEntries) {
       if (entry.kind === "divider") {
         if (entry.variant === "pinned") {
@@ -1454,6 +1527,13 @@ export class WorkspaceTabsController {
         ];
 
         if (pTab.projectKey !== UNGROUPED_PROJECT_KEY) {
+          entries.push({
+            kind: "action",
+            label: tr(this.locale, "projectHistory"),
+            icon: "search",
+            action: "project-history",
+            run: () => this.showHistory(leaf.id, pTab.projectKey),
+          });
           entries.push({
             kind: "action",
             label: tr(this.locale, "newChat"),
@@ -1669,59 +1749,7 @@ export class WorkspaceTabsController {
     this.enableWheelScroll(threadList, threadStripKey);
 
     if (activeProjTab) {
-      // Group open tabs by Root conversation so Row 2 stays clean and Row 3 manages its sub-threads!
-      const seenRoots = new Set<string>();
-      const rootEntries: Array<{ rootId: string; memberThreadIds: string[] }> = [];
-      for (const tid of activeProjTab.threadIds) {
-        const rid = rel.rootOf(tid);
-        if (!seenRoots.has(rid)) {
-          seenRoots.add(rid);
-          rootEntries.push({ rootId: rid, memberThreadIds: [tid] });
-        } else {
-          const entry = rootEntries.find((e) => e.rootId === rid);
-          if (entry && !entry.memberThreadIds.includes(tid)) entry.memberThreadIds.push(tid);
-        }
-      }
-
-      const pinnedThreadOrder = this.settings.pinnedThreads;
-      const pinnedThreadSet = new Set(pinnedThreadOrder);
-      const threadItems: SortableTabItem<{
-        rootEntry: { rootId: string; memberThreadIds: string[] };
-        descendants: ReturnType<typeof rel.descendantsOf>;
-        labelStatus: TabStatusKind;
-        waitingBranches: number;
-      }>[] = rootEntries.map((rootEntry, originalIndex) => {
-        const rid = rootEntry.rootId;
-        const sess = this.index.sessions.get(rid);
-        const node = this.index.tree.nodes[rid];
-        const descendants = rel.descendantsOf(rid);
-        const stats = summarizeStatus(descendants.map((d) => d.id), this.index);
-
-        // A running parent and a child asking for input can coexist. Keep their signals separate.
-        let labelStatus: TabStatusKind = sess?.status ||
-          (node?.status === "waiting" || node?.status === "running" ? node.status : "");
-        if (labelStatus !== "running" && labelStatus !== "waiting") {
-          if (stats.running || sess?.awaitingSubthreads) labelStatus = "awaiting-subs";
-          else if (stats.unread || sess?.hasUnreadSubthreads) labelStatus = "done";
-        }
-        let latestActivityMs = this.getSessionActivityMs(rid);
-        if (threadSegmented) {
-          for (const d of descendants) latestActivityMs = Math.max(latestActivityMs, this.getSessionActivityMs(d.id));
-        }
-        const isPinned = pinnedThreadSet.has(rid);
-        return {
-          key: rid,
-          isPinned,
-          pinIndex: isPinned ? pinnedThreadOrder.indexOf(rid) : -1,
-          status: stats.waiting ? "waiting" : labelStatus,
-          activityAtMs: latestActivityMs,
-          originalIndex,
-          data: { rootEntry, descendants, labelStatus, waitingBranches: stats.waiting },
-        };
-      });
-
-      const orderedThreadEntries = buildOrderedTabEntries(threadItems, threadSegmented);
-
+      const { rootEntries, orderedThreadEntries } = this.orderThreads(activeProjTab, rel);
       for (const sorted of orderedThreadEntries) {
         if (sorted.kind === "divider") {
           if (sorted.variant === "pinned") {
@@ -2406,6 +2434,13 @@ export class WorkspaceTabsController {
     this.callbacks.openNativeThread(threadId);
   }
 
+  private showHistory(paneId: string, projectKey: string): void {
+    this.callbacks.onProjectHistory(
+      projectKey,
+      paneId === this.state.primaryPaneId ? undefined : (id) => this.navigatePaneToThread(paneId, projectKey, id),
+    );
+  }
+
   private navigatePaneToThread(paneId: string, projectKey: string, threadId: string): void {
     if (!threadId || this.index.isArchived(threadId)) {
       const pruned = pruneThreadsFromWorkspaceState(this.state, (tid) => this.index.isArchived(tid));
@@ -2648,6 +2683,18 @@ export class WorkspaceTabsController {
         }
       });
       list.append(newBtn);
+    }
+
+    if (projectKey && projectKey !== UNGROUPED_PROJECT_KEY) {
+      const history = document.createElement("button");
+      history.type = "button";
+      history.className = "remu-popover-item remu-popover-item-accent";
+      history.textContent = tr(this.locale, "projectHistory");
+      history.onclick = () => {
+        this.closePopover();
+        this.showHistory(paneId, projectKey);
+      };
+      list.append(history);
     }
 
     const sessions =
@@ -3341,39 +3388,39 @@ export class WorkspaceTabsController {
 
     const colRect = this.centerCol.getBoundingClientRect();
 
-    // 1. Align native primary conversation slot.
-    const nativeHole = this.splitMount.container.querySelector<HTMLElement>('[data-remu-native-hole="1"]');
-    if (nativeHole) {
-      const holeRect = nativeHole.getBoundingClientRect();
-      this.centerCol.style.setProperty("--remu-native-left", `${Math.round(holeRect.left - colRect.left)}px`);
-      this.centerCol.style.setProperty("--remu-native-top", `${Math.round(holeRect.top - colRect.top)}px`);
-      this.centerCol.style.setProperty("--remu-native-width", `${Math.max(120, Math.round(holeRect.width))}px`);
-      this.centerCol.style.setProperty("--remu-native-height", `${Math.max(120, Math.round(holeRect.height))}px`);
-    }
-
-    // 2. Align all persistent secondary iframe slots without ever detaching them from DOM.
+    // Measure all slots before writing layout properties.
+    const nativeRect = this.splitMount.container.querySelector<HTMLElement>('[data-remu-native-hole="1"]')
+      ?.getBoundingClientRect();
     const holeRects = new Map<string, DOMRect>();
     for (const el of this.splitMount.container.querySelectorAll<HTMLElement>("[data-remu-iframe-hole]")) {
       const id = el.dataset.remuIframeHole;
       if (id) holeRects.set(id, el.getBoundingClientRect());
     }
 
+    const align = (el: HTMLElement, rect: DOMRect, prefix: string, minSize: number): void => {
+      const set = (name: string, px: number): void => {
+        const value = Math.round(px) + "px";
+        if (el.style.getPropertyValue(prefix + name) !== value) el.style.setProperty(prefix + name, value);
+      };
+      set("left", rect.left - colRect.left);
+      set("top", rect.top - colRect.top);
+      set("width", Math.max(minSize, rect.width));
+      set("height", Math.max(minSize, rect.height));
+    };
+    if (nativeRect) align(this.centerCol, nativeRect, "--remu-native-", 120);
     let visibleIframes = 0;
     for (const [paneId, entry] of this.iframes) {
       const rect = holeRects.get(paneId);
       if (rect && rect.width > 0 && rect.height > 0) {
         visibleIframes += 1;
-        entry.wrapper.hidden = false;
-        entry.wrapper.style.left = `${Math.round(rect.left - colRect.left)}px`;
-        entry.wrapper.style.top = `${Math.round(rect.top - colRect.top)}px`;
-        entry.wrapper.style.width = `${Math.max(80, Math.round(rect.width))}px`;
-        entry.wrapper.style.height = `${Math.max(80, Math.round(rect.height))}px`;
-      } else {
+        if (entry.wrapper.hidden) entry.wrapper.hidden = false;
+        align(entry.wrapper, rect, "", 80);
+      } else if (!entry.wrapper.hidden) {
         entry.wrapper.hidden = true;
       }
     }
 
-    if (this.iframeMount) {
+    if (this.iframeMount && this.iframeMount.container.hidden !== (visibleIframes === 0)) {
       this.iframeMount.container.hidden = visibleIframes === 0;
     }
   }
@@ -3477,6 +3524,16 @@ export class WorkspaceTabsController {
     }, { passive: true });
   }
 
+  // scrollIntoView also scrolls ancestor panes and the document, shifting the conversation.
+  private revealTab(tab: HTMLElement): void {
+    const strip = tab.closest<HTMLElement>(".remu-tab-strip, .remu-pinned-strip");
+    if (!strip || strip.scrollWidth <= strip.clientWidth) return;
+    const bounds = strip.getBoundingClientRect();
+    const item = (tab.closest(".remu-sub-item") ?? tab).getBoundingClientRect();
+    if (item.left < bounds.left) strip.scrollLeft += item.left - bounds.left;
+    else if (item.right > bounds.right) strip.scrollLeft += item.right - bounds.right;
+  }
+
   private restoreStripScroll(el: HTMLElement, stripKey: string, activeItemKey: string): void {
     const saved = this.stripScrollPositions.get(stripKey) ?? 0;
     const prevActive = this.lastActiveStripItem.get(stripKey);
@@ -3487,7 +3544,7 @@ export class WorkspaceTabsController {
       if (!el.isConnected) return;
       if (saved > 0) el.scrollLeft = saved;
       if (activeEl && activeItemKey && activeItemKey !== prevActive) {
-        (activeEl.closest(".remu-sub-item") ?? activeEl).scrollIntoView({ inline: "nearest", block: "nearest" });
+        this.revealTab(activeEl);
         this.stripScrollPositions.set(stripKey, el.scrollLeft);
       }
     });
