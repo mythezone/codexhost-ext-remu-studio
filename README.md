@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.5.6-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.5.7-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -143,7 +143,7 @@ npm run install:local
 | 点击标签栏 `＋` 右边的下拉箭头 | 第一排按项目名或主机名搜索当前项目，第二排搜索当前项目的未归档对话标题。未选择项目时，可按标题或项目名搜索已加载的未归档对话。用 `↑` `↓` 选择，`Enter` 打开，`Esc` 退出 |
 | 右键项目行 / 顶部项目标签 | 新建任务包、查看项目历史、浏览并打开该项目对话、重命名、自定义样式 |
 | 右键第二排「对话」标签 → 对话外观… | 「使用项目默认」会读取项目外观里的默认配色。单条对话也可选「项目同色」「项目浅色」或「自选颜色」 |
-| 查看第二排对话标签最左侧 | 主对话运行时显示蓝色呼吸灯，仅子对话运行时显示双色呼吸灯；有未读回复时亮绿灯。查看有未读回复的对话后，绿灯熄灭 |
+| 查看第二排对话标题右侧 | 主对话运行时默认显示蓝色呼吸灯，仅子对话运行时显示双色呼吸灯。有未读回复时亮绿灯。查看有未读回复的对话后，绿灯熄灭 |
 | 点击对话页签的分支数量 | 查看、切换或打开子对话。菜单中的勾选标记表示当前位置，待处理项优先显示 |
 | 点击「主线」 / 子标签旁的关闭按钮 | 返回主对话 / 关闭对应子标签。关闭后台子标签时保持当前位置 |
 | 右键对话标签 | 浮出为浮动窗口、浮出并置顶、向右侧/下方分屏、展开子对话标签 |
@@ -184,6 +184,9 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.5.7**
+  - 顶部项目和对话标签开启状态排序后，自动换位每 60 秒最多一次。子对话标签使用相同的更新周期。手动切换、置顶和开关排序仍立即生效，拖拽时推迟自动换位。
+  - 状态和未读提示即时更新，运行圆点保留固定位置。排序时移动已有标签，保留标签栏焦点及分屏布局。
 - **v0.5.6**
   - 在内置 IDE 直接预览 PDF，支持从 Markdown 预览点击项目内的 PDF、图片和文本相对链接。文件名可含中文和空格。
   - 通过 CodexHost 分块读取大文件，避免访问另一台机器时误连到浏览器所在设备，或因图片编码后超过单条消息限制而加载失败。

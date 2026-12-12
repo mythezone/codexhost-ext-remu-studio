@@ -9,14 +9,15 @@ const READ_KEY = "remu-studio:tab-activity-read:v1";
 
 export class TabActivity {
   private epoch = "";
-  private revision = 0;
+  private revision = -1;
   private sessions = new Map<string, TabActivitySnapshot["sessions"][number]>();
   private completions = new Map<string, TabActivitySnapshot["completions"][number]>();
   private seen = new Map<string, string>();
 
   constructor(private readonly storage?: Storage) {}
 
-  update(snapshot: TabActivitySnapshot): void {
+  update(snapshot: TabActivitySnapshot): boolean {
+    if (this.epoch === snapshot.epoch && this.revision === snapshot.revision) return false;
     if (this.epoch !== snapshot.epoch || snapshot.revision < this.revision) this.completions.clear();
     if (this.epoch !== snapshot.epoch) {
       this.epoch = snapshot.epoch;
@@ -40,6 +41,7 @@ export class TabActivity {
       }
     }
     while (this.completions.size > 256) this.completions.delete(this.completions.keys().next().value!);
+    return true;
   }
 
   status(id: string): string | undefined {

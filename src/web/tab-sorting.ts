@@ -21,16 +21,17 @@ export function projectTabStatus(
   openIds: readonly string[],
   project: IndexedProject | undefined,
   sessions: ReadonlyMap<string, IndexedSession>,
+  liveStatus?: (id: string) => TabStatusKind,
 ): TabStatusKind {
   let status: TabStatusKind = project?.hasUnread ? "done" : "";
   for (const ids of [openIds, project?.sessionIds ?? []]) {
     for (const id of ids) {
       const session = sessions.get(id);
-      if (!session) continue;
-      if (session.status === "waiting") return "waiting";
-      if (session.status === "running") status = "running";
-      else if (session.awaitingSubthreads && status !== "running") status = "awaiting-subs";
-      else if ((session.status === "done" || session.hasUnreadSubthreads) && !status) status = "done";
+      const current = liveStatus?.(id) ?? session?.status;
+      if (current === "waiting") return "waiting";
+      if (current === "running") status = "running";
+      else if (session?.awaitingSubthreads && status !== "running") status = "awaiting-subs";
+      else if ((current === "done" || session?.hasUnreadSubthreads) && !status) status = "done";
     }
   }
   return status;
@@ -76,6 +77,33 @@ function runningUrgencyRank(status: TabStatusKind): number {
 }
 
 const SEGMENT_ORDER: readonly TabSegmentKind[] = ["pinned", "unread", "running", "read"];
+
+// Keep only positions and divider locations between automatic sorts. Titles, badges
+// and click handlers always use the current items, including in inactive projects.
+export class TabOrderSnapshot {
+  private readonly rows = new Map<string, {
+    structure: string;
+    layout: SegmentedTabEntry<number>[];
+  }>();
+  readonly childActivity = new Map<string, number>();
+
+  order<T>(row: string, items: SortableTabItem<T>[], segmented: boolean): SegmentedTabEntry<T>[] {
+    if (!segmented) {
+      this.rows.delete(row);
+      return buildOrderedTabEntries(items, false);
+    }
+    const structure = JSON.stringify(items.map((item) => [item.key, item.pinIndex]));
+    let saved = this.rows.get(row);
+    if (saved?.structure !== structure) {
+      const layout = buildOrderedTabEntries(items.map((item, index) => ({ ...item, data: index })), true);
+      saved = { structure, layout };
+      this.rows.set(row, saved);
+    }
+    return saved.layout.map((entry) => entry.kind === "divider" ? entry : {
+      ...entry, item: items[entry.item.data],
+    });
+  }
+}
 
 export function buildOrderedTabEntries<T>(
   items: readonly SortableTabItem<T>[],

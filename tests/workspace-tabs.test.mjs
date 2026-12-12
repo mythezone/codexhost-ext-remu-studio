@@ -45,10 +45,12 @@ function exerciseHeader(WorkspaceTabsController, normalizeSettings, TabActivity)
   sync("root");
   sync("other");
   sync("first");
-  const initialX = find(other).getBoundingClientRect().left;
+  const initialTab = find(other);
+  const initialX = initialTab.getBoundingClientRect().left;
   sessions.get("root").status = "running";
   sync();
   const shift = find(other).getBoundingClientRect().left - initialX;
+  const inPlace = initialTab === find(other) && !!find(root + " .remu-thread-activity.is-running");
   const pressed = find(other);
   pressed.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true, pointerId: 1 }));
   sessions.get("second").status = "waiting";
@@ -65,7 +67,7 @@ function exerciseHeader(WorkspaceTabsController, normalizeSettings, TabActivity)
   find(other).click();
   find(root + " .remu-thread-select").click();
   tabs.dispose();
-  return { shift, keptPress, resumed, firstChoice, pending, afterMain: current };
+  return { shift, inPlace, keptPress, resumed, firstChoice, pending, afterMain: current };
 }
 
 test("workspace tabs stay put through activity changes and resume the chosen branch", { timeout: 30000 }, async (t) => {
@@ -106,6 +108,7 @@ test("workspace tabs stay put through activity changes and resume the chosen bra
   assert.ok(result?.startsWith("{"), result?.slice(0, 500) || "Header fixture did not run");
   const actual = JSON.parse(result);
   assert.equal(actual.shift, 0);
+  assert.equal(actual.inPlace, true);
   assert.equal(actual.keptPress, true);
   assert.equal(actual.resumed, "first");
   assert.equal(actual.firstChoice, "second");

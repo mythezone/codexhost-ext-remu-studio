@@ -47,7 +47,7 @@ export interface DescendantStats {
 }
 
 /** Pure helper: build parent -> direct children and handoff predecessor chains from ThreadTreeData. */
-export function buildThreadRelations(tree: ThreadTreeData): {
+export function buildThreadRelations(tree: ThreadTreeData, childActivity?: Map<string, number>): {
   childrenByParent: Map<string, string[]>;
   handoffPredecessorsByTarget: Map<string, string[]>;
   rootOf: (id: string) => string;
@@ -70,7 +70,13 @@ export function buildThreadRelations(tree: ThreadTreeData): {
   }
 
   for (const list of childrenByParent.values()) {
-    list.sort((a, b) => (nodes[b]?.updatedAtMs ?? 0) - (nodes[a]?.updatedAtMs ?? 0));
+    if (childActivity) {
+      for (const id of list) {
+        if (!childActivity.has(id)) childActivity.set(id, nodes[id]?.updatedAtMs ?? 0);
+      }
+    }
+    const activity = (id: string) => childActivity?.get(id) ?? nodes[id]?.updatedAtMs ?? 0;
+    list.sort((a, b) => activity(b) - activity(a));
   }
 
   const handoffSource = new Map<string, string>();

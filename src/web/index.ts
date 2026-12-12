@@ -1328,7 +1328,7 @@ export function activate(api: CodexHostWebApi): () => void {
   const stopTree = api.threads?.watchTree((tree) => {
     const change = index.updateTree(tree);
     if (change === "tree") scheduleRefresh();
-    else if (change === "activity" && refreshTimer === null) workspaceTabs.syncActivity();
+    else if (change === "activity") workspaceTabs.syncActivity();
   });
 
   // Watch DOM changes in sidebar, theme attributes, live status dots, and panel transitions.
@@ -1393,7 +1393,7 @@ export function activate(api: CodexHostWebApi): () => void {
     try {
       const snapshot = await api.backend.invoke("tabs.activity") as TabActivitySnapshot | null;
       if (!disposed && !document.hidden && snapshot) {
-        tabActivity.update(snapshot);
+        if (!tabActivity.update(snapshot)) return;
         const visible = visibleThreadIdFor(api.session.getActive());
         if (visible) tabActivity.markRead(visible);
         // Activity updates need only the tab strip. A pending full refresh already covers it.
