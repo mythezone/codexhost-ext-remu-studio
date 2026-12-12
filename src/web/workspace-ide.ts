@@ -1112,6 +1112,7 @@ class WorkspaceIdeView {
   private async saveActiveTab(force = false): Promise<void> {
     const tab = this.getActiveTab();
     if (!tab || tab.kind !== "text" || tab.saving) return;
+    const content = tab.content;
     tab.saving = true;
     this.renderFileBar();
     this.renderStatusBar();
@@ -1124,7 +1125,7 @@ class WorkspaceIdeView {
       }>("file.writeText", {
         path: tab.absolutePath,
         cwd: tab.ownerRoot,
-        content: tab.content,
+        content,
         expectedSha256: tab.sha256,
         expectedMtimeMs: tab.mtimeMs,
         force,
@@ -1132,12 +1133,12 @@ class WorkspaceIdeView {
         encoding: tab.encoding,
       });
       if (res.ok) {
-        tab.savedContent = tab.content;
-        tab.dirty = false;
+        tab.savedContent = content;
+        tab.dirty = tab.content !== content;
         tab.conflict = false;
         if (res.sha256) tab.sha256 = res.sha256;
         if (typeof res.mtimeMs === "number") tab.mtimeMs = res.mtimeMs;
-        this.flashToast(tr(this.locale, "editorSavedOk"));
+        if (!tab.dirty) this.flashToast(tr(this.locale, "editorSavedOk"));
       } else if (res.conflict) {
         tab.conflict = true;
       }

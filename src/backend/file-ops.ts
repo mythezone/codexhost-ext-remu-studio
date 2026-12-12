@@ -44,6 +44,7 @@ export type WriteTextResult =
       readonly size: number;
       readonly sha256: string;
     }
+  | { readonly ok: false; readonly conflict: true; readonly absolutePath: string; readonly missing: true }
   | {
       readonly ok: false;
       readonly conflict: true;
@@ -295,7 +296,8 @@ export async function writeLocalTextFile(input: WriteTextInput): Promise<WriteTe
   }
 
   // Optimistic concurrency guard: never silently overwrite concurrent edits by an Agent or external IDE.
-  if (existed && !input.force && (input.expectedSha256 || input.expectedMtimeMs !== undefined)) {
+  if (!input.force && (input.expectedSha256 || input.expectedMtimeMs !== undefined)) {
+    if (!existed) return { ok: false, conflict: true, absolutePath, missing: true };
     const [curStat, curBytes] = await Promise.all([stat(targetWritePath), readFile(targetWritePath)]);
     const curSha = sha256Hex(curBytes);
     const shaChanged = Boolean(input.expectedSha256 && curSha !== input.expectedSha256);

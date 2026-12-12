@@ -1155,6 +1155,11 @@ export class WorkspaceTabsController {
     }
 
     const projSegmented = this.settings.sortProjectTabsByStatus;
+    const projPinnedList = document.createElement("div");
+    projPinnedList.className = "remu-pinned-strip remu-proj-pinned-strip";
+    projPinnedList.setAttribute("role", "tablist");
+    let projPinnedDivider: HTMLElement | null = null;
+
     const projList = document.createElement("div");
     projList.className = `remu-tab-strip remu-proj-strip${projSegmented ? " is-segmented" : ""}`;
     projList.setAttribute("role", "tablist");
@@ -1221,7 +1226,11 @@ export class WorkspaceTabsController {
 
     for (const entry of orderedProjEntries) {
       if (entry.kind === "divider") {
-        projList.append(this.buildTabDividerElement(entry.variant, entry.beforeSegment));
+        if (entry.variant === "pinned") {
+          projPinnedDivider = this.buildTabDividerElement(entry.variant, entry.beforeSegment);
+        } else {
+          projList.append(this.buildTabDividerElement(entry.variant, entry.beforeSegment));
+        }
         continue;
       }
 
@@ -1243,6 +1252,7 @@ export class WorkspaceTabsController {
       tab.draggable = false;
       tab.dataset.remuProjectKey = pTab.projectKey;
       tab.dataset.remuSegment = entry.segment;
+      tab.dataset.remuOrderIndex = String(entry.item.originalIndex);
       if (isPinned) tab.dataset.remuPinned = "1";
       const hostDisplay = this.resolveHostLabel(projMeta?.hostName);
       const tooltipBase = projMeta?.label || label;
@@ -1448,7 +1458,11 @@ export class WorkspaceTabsController {
         this.openContextMenu(e.clientX, e.clientY, entries);
       });
 
-      projList.append(tab);
+      if (isPinned) {
+        projPinnedList.append(tab);
+      } else {
+        projList.append(tab);
+      }
     }
 
     // Segmented status sort toggle button for Row 1 Project Tabs
@@ -1542,6 +1556,15 @@ export class WorkspaceTabsController {
       );
     }
 
+    if (projPinnedList.childElementCount > 0) {
+      projList.classList.add("has-pinned-sibling");
+      this.enableWheelScroll(projPinnedList, `${leaf.id}:proj:pinned`);
+      projRow.append(projPinnedList);
+      if (projPinnedDivider) {
+        if (projSegmented) projPinnedDivider.classList.add("is-segmented");
+        projRow.append(projPinnedDivider);
+      }
+    }
     projRow.append(projList, sortProjBtn, addProjBtn, actions);
     wrap.append(projRow);
 
@@ -1563,6 +1586,11 @@ export class WorkspaceTabsController {
     const threadSegmented = this.settings.sortThreadTabsByStatus;
     const threadRow = document.createElement("div");
     threadRow.className = "remu-thread-row";
+
+    const threadPinnedList = document.createElement("div");
+    threadPinnedList.className = "remu-pinned-strip remu-thread-pinned-strip";
+    threadPinnedList.setAttribute("role", "tablist");
+    let threadPinnedDivider: HTMLElement | null = null;
 
     const threadList = document.createElement("div");
     threadList.className = `remu-tab-strip remu-thread-strip${threadSegmented ? " is-segmented" : ""}`;
@@ -1644,7 +1672,11 @@ export class WorkspaceTabsController {
 
       for (const sorted of orderedThreadEntries) {
         if (sorted.kind === "divider") {
-          threadList.append(this.buildTabDividerElement(sorted.variant, sorted.beforeSegment));
+          if (sorted.variant === "pinned") {
+            threadPinnedDivider = this.buildTabDividerElement(sorted.variant, sorted.beforeSegment);
+          } else {
+            threadList.append(this.buildTabDividerElement(sorted.variant, sorted.beforeSegment));
+          }
           continue;
         }
 
@@ -1666,6 +1698,7 @@ export class WorkspaceTabsController {
         tab.draggable = false;
         tab.dataset.remuThreadId = rid;
         tab.dataset.remuSegment = sorted.segment;
+        tab.dataset.remuOrderIndex = String(activeProjTab.threadIds.indexOf(entry.memberThreadIds[0]));
         if (isPinned) tab.dataset.remuPinned = "1";
         tab.title = isPinned
           ? title
@@ -1910,7 +1943,11 @@ export class WorkspaceTabsController {
           this.openContextMenu(e.clientX, e.clientY, entries);
         });
 
-        threadList.append(tab);
+        if (isPinned) {
+          threadPinnedList.append(tab);
+        } else {
+          threadList.append(tab);
+        }
       }
     }
 
@@ -1943,6 +1980,15 @@ export class WorkspaceTabsController {
       this.openThreadPickerPopover(addThreadBtn, leaf.id, activeProjTab?.projectKey);
     });
 
+    if (threadPinnedList.childElementCount > 0) {
+      threadList.classList.add("has-pinned-sibling");
+      this.enableWheelScroll(threadPinnedList, `${leaf.id}:thread:pinned`);
+      threadRow.append(threadPinnedList);
+      if (threadPinnedDivider) {
+        if (threadSegmented) threadPinnedDivider.classList.add("is-segmented");
+        threadRow.append(threadPinnedDivider);
+      }
+    }
     threadRow.append(threadList, sortThreadBtn, addThreadBtn);
     wrap.append(threadRow);
 
@@ -2149,6 +2195,8 @@ export class WorkspaceTabsController {
       this.restoreStripScroll(subList, `${leaf.id}:sub`, activeTid ?? "");
     }
 
+    this.restoreStripScroll(projPinnedList, `${leaf.id}:proj:pinned`, leaf.activeProjectKey ?? "");
+    this.restoreStripScroll(threadPinnedList, `${leaf.id}:thread:pinned`, activeRootId ?? "");
     this.restoreStripScroll(projList, `${leaf.id}:proj`, leaf.activeProjectKey ?? "");
     this.restoreStripScroll(threadList, `${leaf.id}:thread`, activeRootId ?? "");
 
@@ -2992,17 +3040,26 @@ export class WorkspaceTabsController {
 
     // Priority 1: Dropping on ANY pane's tab bar header -> VS Code dock/move or intra-pane reorder!
     if (isOverHeader && hit.headerEl && hit.headerRect) {
+      const rowSelector = drag.payload.kind === "project" ? ".remu-proj-row" : ".remu-thread-row";
       const stripSelector = drag.payload.kind === "project" ? ".remu-proj-strip" : ".remu-thread-strip";
       const itemSelector = drag.payload.kind === "project" ? ".remu-proj-tab" : ".remu-thread-tab";
+      const rowEl = hit.headerEl.querySelector<HTMLElement>(rowSelector);
       const stripEl = hit.headerEl.querySelector<HTMLElement>(stripSelector);
-      const items = stripEl ? Array.from(stripEl.querySelectorAll<HTMLElement>(itemSelector)) : [];
+      const items = rowEl
+        ? Array.from(rowEl.querySelectorAll<HTMLElement>(itemSelector))
+        : stripEl
+          ? Array.from(stripEl.querySelectorAll<HTMLElement>(itemSelector))
+          : [];
 
       let insertIndex = items.length;
-      let barX = stripEl ? stripEl.getBoundingClientRect().left + 8 : hit.headerRect.left + 8;
-      for (let i = 0; i < items.length; i += 1) {
-        const ir = items[i].getBoundingClientRect();
+      const stripLeft = stripEl?.getBoundingClientRect().left ?? hit.headerRect.left;
+      let barX = stripLeft + 8;
+      for (const item of items) {
+        // Clipped pins can extend underneath the scrolling tabs. Drop against the model order.
+        if (item.dataset.remuPinned && clientX >= stripLeft) continue;
+        const ir = item.getBoundingClientRect();
         if (clientX < ir.left + ir.width / 2) {
-          insertIndex = i;
+          insertIndex = Number(item.dataset.remuOrderIndex);
           barX = ir.left - 1;
           break;
         }
@@ -3303,18 +3360,15 @@ export class WorkspaceTabsController {
   private restoreStripScroll(el: HTMLElement, stripKey: string, activeItemKey: string): void {
     const saved = this.stripScrollPositions.get(stripKey) ?? 0;
     const prevActive = this.lastActiveStripItem.get(stripKey);
-    const activeChanged = Boolean(activeItemKey && activeItemKey !== prevActive);
-    this.lastActiveStripItem.set(stripKey, activeItemKey);
+    const activeEl = el.querySelector<HTMLElement>(".is-active");
+    this.lastActiveStripItem.set(stripKey, activeEl ? activeItemKey : "");
 
     requestAnimationFrame(() => {
       if (!el.isConnected) return;
       if (saved > 0) el.scrollLeft = saved;
-      if (activeChanged) {
-        const activeEl = el.querySelector<HTMLElement>(".is-active");
-        if (activeEl) {
-          activeEl.scrollIntoView({ inline: "nearest", block: "nearest" });
-          this.stripScrollPositions.set(stripKey, el.scrollLeft);
-        }
+      if (activeEl && activeItemKey && activeItemKey !== prevActive) {
+        activeEl.scrollIntoView({ inline: "nearest", block: "nearest" });
+        this.stripScrollPositions.set(stripKey, el.scrollLeft);
       }
     });
   }

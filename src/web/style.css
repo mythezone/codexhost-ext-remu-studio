@@ -2165,6 +2165,22 @@ html[data-windows-titlebar] .remu-proj-row {
   scrollbar-width: none;
 }
 
+.remu-pinned-strip {
+  position: relative;
+  z-index: 3;
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: flex-end;
+  height: 100%;
+  gap: 2px;
+  padding-inline: 8px 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-app-region: no-drag;
+}
+
 .remu-proj-strip,
 .remu-thread-strip {
   align-items: flex-end;
@@ -2173,6 +2189,17 @@ html[data-windows-titlebar] .remu-proj-row {
   gap: 2px;
 }
 
+.remu-proj-strip.has-pinned-sibling,
+.remu-thread-strip.has-pinned-sibling {
+  padding-inline-start: 9px;
+}
+
+/* Leave room for an ordinary tab even with many pins in a narrow pane. */
+.remu-tab-strip.has-pinned-sibling:not(:empty) {
+  flex: 1 0 min(100px, 25%);
+}
+
+.remu-pinned-strip::-webkit-scrollbar,
 .remu-tab-strip::-webkit-scrollbar {
   display: none;
   width: 0;
@@ -2228,14 +2255,15 @@ html[data-windows-titlebar] .remu-proj-row {
   flex: none;
   align-self: center;
   width: 1px;
-  height: 13px;
-  margin: 0 5px 3px;
+  height: 14px;
+  margin: 0 3px 3px;
   border-radius: 1px;
   background: color-mix(in srgb, var(--remu-border) 95%, transparent);
 }
 
-.remu-tab-strip.is-segmented .remu-pinned-divider {
-  margin-inline: 8px;
+.remu-tab-strip.is-segmented .remu-pinned-divider,
+.remu-pinned-divider.is-segmented {
+  margin-inline: 5px;
 }
 
 /* Segmented status-sort breathing gaps (visibly separates Pinned / Newest Unread / Running / Read) */

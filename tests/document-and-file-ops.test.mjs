@@ -150,6 +150,21 @@ test("file-ops supports atomic text read/write, optimistic conflict guard, BOM, 
   assert.equal(readUnicode.content, "unicode ok");
 });
 
+test("saving an open file after an external delete requires explicit overwrite", async () => {
+  const file = path.join(tempDir, "deleted.txt");
+  await writeFile(file, "old");
+  const { sha256, mtimeMs } = await fileOps.readLocalTextFile(file);
+  await rm(file);
+  const edit = { path: file, content: "draft" };
+  for (const expected of [{ expectedSha256: sha256 }, { expectedMtimeMs: mtimeMs }]) {
+    const result = await fileOps.writeLocalTextFile({ ...edit, ...expected });
+    assert.equal(result.conflict, true);
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+  }
+  await fileOps.writeLocalTextFile({ ...edit, expectedSha256: sha256, force: true });
+  assert.equal(await readFile(file, "utf8"), "draft");
+});
+
 test("Windows drive paths, remote POSIX normalization, Relay subpath URLs, and candidate fallbacks work cleanly", () => {
   // Windows leading-slash drive paths (`/C:/...`) normalize properly on win32
   assert.equal(

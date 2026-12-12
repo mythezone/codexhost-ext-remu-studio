@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.5.1-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.5.2-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -133,6 +133,9 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.5.2**
+  - 置顶的项目和对话标签拥有独立滚动区域，滚动普通标签时仍可直接切换置顶项。
+  - 在工作区 IDE 或文档预览中，保存期间继续输入的内容会保留未保存标记。文件被外部删除后，普通保存会提示冲突，明确选择覆盖后才会重新创建。
 - **v0.5.1**
   - **彻底修复添加本地文件夹触发 `Extension backend could not complete the call` 的问题**：
     - 根因：CodexHost 扩展后端强制执行 10 秒单次 RPC 超时，超过 10 秒会直接 `SIGKILL` 整个扩展后端进程；此前在系统文件夹选择器弹窗期间同步阻塞等待导致超时杀进程，且后端抛出校验异常时会被宿主屏蔽为通用报错。

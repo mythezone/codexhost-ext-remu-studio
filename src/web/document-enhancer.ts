@@ -1004,13 +1004,13 @@ export class DocumentPreviewEnhancer {
 
   private async writeFullTextFromEditor(
     ed: EditorSession,
+    content: string,
     force = false,
   ): Promise<
     | { ok: true; absolutePath: string; mtimeMs: number; size: number; sha256: string }
-    | { ok: false; conflict: true; currentSha256: string; currentMtimeMs: number; currentSize: number }
+    | { ok: false; conflict: true }
   > {
     if (!this.opts.backend) throw new Error(tr(this.locale, "editorBackendUnavailable"));
-    const content = ed.textarea.value;
     const payload = {
       path: ed.absolutePath || "",
       ...(ed.cwd ? { cwd: ed.cwd } : {}),
@@ -1047,7 +1047,7 @@ export class DocumentPreviewEnhancer {
 
     return (await this.opts.backend.invoke("file.writeText", payload)) as
       | { ok: true; absolutePath: string; mtimeMs: number; size: number; sha256: string }
-      | { ok: false; conflict: true; currentSha256: string; currentMtimeMs: number; currentSize: number };
+      | { ok: false; conflict: true };
   }
 
   private async openTextEditor(rec: EnhancedPreviewRecord): Promise<void> {
@@ -1619,7 +1619,8 @@ export class DocumentPreviewEnhancer {
     this.refreshEditorUi(rec, ed);
 
     try {
-      const res = await this.writeFullTextFromEditor(ed, force);
+      const content = ed.textarea.value;
+      const res = await this.writeFullTextFromEditor(ed, content, force);
       if (!rec.el.isConnected || rec.editorSession !== ed) return;
 
       if (!res.ok && res.conflict) {
@@ -1628,10 +1629,11 @@ export class DocumentPreviewEnhancer {
       }
 
       if (res.ok) {
-        ed.originalContent = ed.textarea.value;
+        ed.originalContent = content;
         ed.expectedSha256 = res.sha256;
         ed.expectedMtimeMs = res.mtimeMs;
         ed.metaEl.textContent = `${formatEncodingLabel(ed.encoding)} · ${ed.eol} · ${formatByteSize(res.size)}`;
+        if (ed.textarea.value !== content) return;
         this.flashSavedStatus(ed, tr(this.locale, "editorSavedOk"));
 
         // Trigger CodexHost's native reload button so Markdown / Code / Plain preview refreshes instantly!
