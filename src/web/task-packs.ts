@@ -123,15 +123,10 @@ export function findProjectNewSessionButton(
     if (extractWorkspaceKeyFromRowKey(row.getAttribute("data-row-key")) !== projectKey) continue;
     const actions = row.querySelector<HTMLElement>('[class*="rowActions"]');
     if (!actions) return null;
-    const btn = actions.querySelector<HTMLButtonElement>(
-      'button[class*="iconButton"]:not([aria-haspopup])',
+    // Disconnected hosts may omit New session. Never substitute another row action.
+    return actions.querySelector<HTMLButtonElement>(
+      'button:not([aria-haspopup]):is([aria-label$="中新建会话"], [aria-label^="New session in " i], [class*="newSession" i])',
     );
-    if (btn) return btn;
-    // Fallback: last non-extension button without aria-haspopup inside rowActions
-    const fallback = [...actions.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => !b.classList.contains("remu-customize-trigger") && !b.getAttribute("aria-haspopup"),
-    );
-    return fallback ?? null;
   }
   return null;
 }
@@ -1639,7 +1634,7 @@ export class TaskPackManager {
           run: () => this.callbacks.onRemoveSessionFromPack(pack.projectKey, sid),
         },
         {
-          label: tr(locale, "customizeThread"),
+          label: tr(locale, "threadAppearance"),
           icon: "palette",
           run: () => this.callbacks.onCustomizeThread(sid),
         },

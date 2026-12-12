@@ -44,6 +44,12 @@ interface BackendContext {
   readonly extensionId: string;
   readonly extensionDir: string;
   readonly dataDir: string;
+  readonly activity?: { read(): Promise<{
+    epoch: string;
+    revision: number;
+    sessions: { threadId: string; state: string; harness?: { id: string } }[];
+    notifications: { threadId: string; kind: string; revision: number; key: string }[];
+  }> };
   handle(method: string, handler: (params: unknown) => Promise<unknown> | unknown): void;
 }
 
@@ -262,6 +268,21 @@ export async function activate(ctx: BackendContext): Promise<() => Promise<void>
   // without spawning Chrome until the user or an Agent actually triggers a browser action!
   void browserBridge.ensureStarted().catch((err) => {
     console.error("[remu-studio] failed to start Agent Browser MCP bridge:", err);
+  });
+
+  ctx.handle("tabs.activity", async () => {
+    const snapshot = await ctx.activity?.read();
+    if (!snapshot) return null;
+    return {
+      epoch: snapshot.epoch,
+      revision: snapshot.revision,
+      sessions: snapshot.sessions.map(({ threadId, state, harness }) => ({
+        threadId, state, ...(harness ? { harnessId: harness.id } : {}),
+      })),
+      completions: snapshot.notifications
+        .filter(({ kind }) => kind === "completed" || kind === "failed")
+        .map(({ threadId, revision, key }) => ({ threadId, revision, key })),
+    };
   });
 
   ctx.handle("file.readText", async (params) => {

@@ -6,7 +6,7 @@
  */
 import { createIconTileElement, type CustomIconStyle } from "../shared/icons.js";
 import { createHarnessIconElement, createUiIconSvg, type UiIconId } from "../shared/ui-icons.js";
-import { THEMES, getColorMeta, type ThemeId } from "../shared/palette.js";
+import { THEMES, type ThemeId } from "../shared/palette.js";
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import type { RemuStudioSettings } from "../shared/settings.js";
 import {
@@ -28,6 +28,8 @@ import {
   type WebActiveSessionInfo,
 } from "./sidebar-index.js";
 import { buildSquadMembers, buildThreadRelations } from "./subthreads.js";
+import type { TabActivity } from "./tab-activity.js";
+import { applyConversationTabColors, applyProjectTabColors, createTabLight, type ProjectTabAppearance, type TabLightState } from "./tab-appearance.js";
 import {
   buildOrderedTabEntries,
   type SortableTabItem,
@@ -105,11 +107,11 @@ export interface WorkspaceTabsCallbacks {
   openThreadFloating(threadId: string, opts?: { pinned?: boolean; isSubthread?: boolean }): void;
   onCreateTaskPack(projectKey: string): void;
   onManageProjectDirs?(projectKey: string): void;
-  onNewChatInProject(projectKey: string): void;
+  onNewChatInProject(projectKey: string, doc: Document, signal: AbortSignal): Promise<boolean>;
   onRenameProject(projectKey: string): void;
   onRenameThread(sessionId: string): void;
   onCustomizeProject(projectKey: string): void;
-  onCustomizeThread(sessionId: string): void;
+  onCustomizeThread(sessionId: string, tabProjectKey?: string): void;
   onTogglePinProject(projectKey: string): void;
   onTogglePinThread(threadId: string): void;
   onToggleSortProjects(): void;
@@ -150,6 +152,8 @@ export class WorkspaceTabsController {
     insertIndex?: number;
   } | null = null;
 
+  // Blank conversations have no durable thread id. Keep them out of saved tab history.
+  private readonly draftProjects = new Map<string, string>();
   private lastNativeSyncedId = "";
   private lastAttemptedNativeOpen: {
     paneId: string;
@@ -160,6 +164,8 @@ export class WorkspaceTabsController {
   private suppressClickUntil = 0;
   private settings!: RemuStudioSettings;
   private index!: SidebarIndex;
+  private tabActivity!: TabActivity;
+  private visibleThreadId?: string;
   private isDark = false;
   private locale: StudioLocale = "zh-CN";
   private lastRenderSig = "";
@@ -239,7 +245,7 @@ export class WorkspaceTabsController {
             if (entry) entry.currentSessionId = sess.id;
             const projKey = this.resolveProjectKeyForSession(sess.id, sess.workspaceId);
             const leaf = findLeaf(this.state.root, paneId);
-            if (getActiveThreadOfLeaf(leaf) !== sess.id) {
+            if (this.draftProjects.delete(paneId) || getActiveThreadOfLeaf(leaf) !== sess.id) {
               this.recordOpenedSubTab(sess.id);
               this.state = openThreadInPane(this.state, paneId, { projectKey: projKey, threadId: sess.id });
               this.saveState();
@@ -521,7 +527,8 @@ export class WorkspaceTabsController {
 
   private buildHarnessBadge(sessionId: string, harnessId: string | undefined, size: number): HTMLElement {
     const sess = this.index?.sessions.get(sessionId);
-    const effectiveHarness = harnessId || sess?.harnessId || this.index?.tree.nodes[sessionId]?.harnessId;
+    const effectiveHarness = harnessId || sess?.harnessId || this.tabActivity.harnessId(sessionId) ||
+      this.index?.tree.nodes[sessionId]?.harnessId;
     const hInfo = effectiveHarness ? this.callbacks.describeHarness(effectiveHarness) : undefined;
     return createHarnessIconElement({
       harnessId: effectiveHarness,
@@ -537,12 +544,16 @@ export class WorkspaceTabsController {
     settings: RemuStudioSettings;
     index: SidebarIndex;
     activeSession: WebActiveSessionInfo | null;
+    visibleThreadId?: string;
+    tabActivity: TabActivity;
     isDark: boolean;
     locale: StudioLocale;
   }): void {
     const { doc, settings, index, activeSession, isDark, locale } = options;
     this.settings = settings;
     this.index = index;
+    this.tabActivity = options.tabActivity;
+    this.visibleThreadId = options.visibleThreadId;
     this.isDark = isDark;
     this.locale = locale;
     this.enabled = settings.enableTwoLevelTabs;
@@ -677,6 +688,15 @@ export class WorkspaceTabsController {
       this.forceRender = true;
     }
 
+    // The native Add workspace flow can also open a project-scoped blank session.
+    if (activeSession?.isBlank && activeSession.workspaceId) {
+      const key = this.resolveProjectKeyForSession(activeSession.id, activeSession.workspaceId);
+      const paneId = this.state.primaryPaneId;
+      if (key !== UNGROUPED_PROJECT_KEY && this.index.projects.has(key) && this.draftProjects.get(paneId) !== key) {
+        this.activateDraft(paneId, key);
+      }
+    }
+
     // Sync active native session into the primary pane (never re-add archived sessions!).
     if (
       !prunedActivePrimary &&
@@ -693,7 +713,7 @@ export class WorkspaceTabsController {
         this.recentlyClosedSubTab !== null &&
         this.recentlyClosedSubTab.id === activeSession.id &&
         Date.now() < this.recentlyClosedSubTab.until;
-      if (!isClosedEcho && (activeSession.id !== this.lastNativeSyncedId || currentActive !== activeSession.id)) {
+      if (!isClosedEcho && (this.draftProjects.delete(targetPaneId) || activeSession.id !== this.lastNativeSyncedId || currentActive !== activeSession.id)) {
         if (activeSession.id !== this.lastNativeSyncedId) {
           this.recordOpenedSubTab(activeSession.id);
         }
@@ -715,6 +735,43 @@ export class WorkspaceTabsController {
     return leaves.length > 1 && !this.state.maximizedPaneId;
   }
 
+  private conversationTabThreadStatus(id: string) {
+    const sessionStatus = this.index.sessions.get(id)?.status;
+    const treeStatus = this.index.tree.nodes[id]?.status;
+    const hostStatus = this.tabActivity.status(id);
+    if (sessionStatus === "waiting" || treeStatus === "waiting" || hostStatus === "waiting") return "waiting";
+    if (sessionStatus === "running" || treeStatus === "running" || hostStatus === "running") return "running";
+    return "";
+  }
+
+  private conversationTabThreadUnread(id: string): boolean {
+    return id !== this.visibleThreadId && (
+      this.index.sessions.get(id)?.status === "done" || this.tabActivity.isUnread(id)
+    );
+  }
+
+  private conversationTabStatus(rootId: string, descendants: ReadonlyArray<{ id: string }>): {
+    activity: Exclude<TabLightState, "done"> | "";
+    status: TabStatusKind;
+    unread: boolean;
+  } {
+    const session = this.index.sessions.get(rootId);
+    const rootStatus = this.conversationTabThreadStatus(rootId);
+    let waiting = rootStatus === "waiting";
+    let childRunning = Boolean(session?.awaitingSubthreads);
+    let childUnread = Boolean(session?.hasUnreadSubthreads);
+    for (const { id } of descendants) {
+      const status = this.conversationTabThreadStatus(id);
+      waiting ||= status === "waiting";
+      childRunning ||= status === "running";
+      childUnread ||= this.conversationTabThreadUnread(id);
+    }
+    const unread = this.conversationTabThreadUnread(rootId) || childUnread;
+    const activity = rootStatus === "running" ? "running" : childRunning ? "awaiting-subs" : "";
+    const status = rootStatus || (waiting ? "waiting" : activity || (unread ? "done" : ""));
+    return { activity, status, unread };
+  }
+
   private renderCurrent(): void {
     if (!this.enabled || !this.centerCol || !this.centerCol.isConnected || !this.settings || !this.index) {
       return;
@@ -722,6 +779,7 @@ export class WorkspaceTabsController {
 
     const leaves = collectLeaves(this.state.root);
     const multiPane = this.isMultiPaneVisible();
+    const relations = buildThreadRelations(this.index.tree);
 
     // Build a lightweight fingerprint so we don't thrash DOM on unrelated mutations.
     const tabMetaFingerprint = leaves
@@ -734,19 +792,26 @@ export class WorkspaceTabsController {
             const tMeta = p.threadIds
               .map((tid) => {
                 const s = this.index.sessions.get(tid);
-                const deco = this.settings.threadDecorations[tid];
-                const tIcon = this.settings.threadIcons[tid];
-                const act =
-                  this.settings.sortProjectTabsByStatus || this.settings.sortThreadTabsByStatus
-                    ? `:${this.getSessionActivityMs(tid)}`
-                    : "";
-                return `${tid}:${s?.title ?? ""}:${s?.status ?? ""}:${s?.awaitingSubthreads ? 1 : 0}:${s?.hasUnreadSubthreads ? 1 : 0}:${s?.harnessId ?? ""}:${s?.harnessIconUrl ?? ""}:${deco?.sticker ?? ""}:${tIcon?.preset ?? ""}${act}`;
+                const rootId = relations.rootOf(tid);
+                const root = this.index.sessions.get(rootId);
+                const deco = this.settings.threadDecorations[rootId];
+                const tIcon = this.settings.threadIcons[rootId];
+                const descendants = relations.descendantsOf(rootId);
+                const { activity, status, unread } = this.conversationTabStatus(rootId, descendants);
+                return JSON.stringify([
+                  tid, s?.title, s?.status, s?.awaitingSubthreads, s?.hasUnreadSubthreads,
+                  s?.harnessId, s?.harnessIconUrl,
+                  rootId, root?.title || this.index.tree.nodes[rootId]?.title,
+                  root?.harnessId || this.tabActivity.harnessId(rootId) || this.index.tree.nodes[rootId]?.harnessId,
+                  root?.harnessIconUrl, root?.harnessIconSvg, tIcon, deco,
+                  descendants.length, status, activity, unread, this.getSessionActivityMs(tid),
+                ]);
               })
               .join(",");
-            return `${p.projectKey}:${proj?.label ?? ""}:${proj?.hostName ?? ""}:${proj?.hasUnread ? 1 : 0}:${icon?.preset ?? ""}:${icon?.color ?? ""}:${p.activeThreadId ?? ""}[${tMeta}]`;
+            return `${p.projectKey}:${proj?.label ?? ""}:${proj?.hostName ?? ""}:${proj?.hasUnread ? 1 : 0}:${JSON.stringify(icon)}:${this.settings.workspaceColors[p.projectKey] ?? ""}:${JSON.stringify(this.settings.workspaceTabColors[p.projectKey])}:${p.activeThreadId ?? ""}[${tMeta}]`;
           })
           .join("|");
-        const activeRoot = activeTid ? buildThreadRelations(this.index.tree).rootOf(activeTid) : "";
+        const activeRoot = activeTid ? relations.rootOf(activeTid) : "";
         const openedKey = activeRoot ? [...(this.openedSubTabs.get(activeRoot) ?? [])].sort().join(",") : "";
         const squad = this.settings.enableSquadBar
           ? buildSquadMembers(activeTid, this.index)
@@ -764,7 +829,7 @@ export class WorkspaceTabsController {
     const isPhone = Boolean(this.appFrame?.hasAttribute("data-phone"));
     const pinnedSig = `${this.settings.pinnedProjects.join(",")}/${this.settings.pinnedThreads.join(",")}`;
     const sortSig = `${this.settings.sortProjectTabsByStatus ? 1 : 0}${this.settings.sortThreadTabsByStatus ? 1 : 0}`;
-    const sig = `${multiPane}|${isPhone}|${this.state.focusedPaneId}|${this.state.maximizedPaneId ?? ""}|${this.settings.theme}|${this.settings.iconPackStyle}|${this.settings.enableUnreadGlow ? 1 : 0}|${pinnedSig}|${sortSig}|${this.isDark}|${this.locale}|${tabMetaFingerprint}`;
+    const sig = `${multiPane}|${isPhone}|${this.state.focusedPaneId}|${this.state.maximizedPaneId ?? ""}|${this.settings.theme}|${this.settings.iconPackStyle}|${this.settings.enableUnreadGlow ? 1 : 0}|${this.settings.showStickersOnTabs}|${this.settings.tabLightMotion}|${this.settings.tabRunningColor ?? ""}|${pinnedSig}|${sortSig}|${this.isDark}|${this.locale}|${tabMetaFingerprint}`;
     if (!this.forceRender && sig === this.lastRenderSig) {
       if (this.splitMount && !this.splitMount.container.hidden) this.syncPaneRects();
       return;
@@ -1028,11 +1093,12 @@ export class WorkspaceTabsController {
       body.dataset.remuNativeHole = "1";
     } else {
       const activeTid = getActiveThreadOfLeaf(leaf);
-      if (activeTid) {
+      const drafting = this.draftProjects.has(leaf.id) && this.iframes.has(leaf.id);
+      if (drafting || activeTid) {
         // Transparent pass-through viewport hole; persistent iframe sits in `.remu-iframe-layer` and never reloads on re-render!
         body.classList.add("remu-pane-iframe-hole");
         body.dataset.remuIframeHole = leaf.id;
-        this.ensureSecondaryIframe(leaf.id, activeTid);
+        if (!drafting && activeTid) this.ensureSecondaryIframe(leaf.id, activeTid);
       } else {
         body.append(this.renderQuickSplitPicker(leaf));
       }
@@ -1224,6 +1290,7 @@ export class WorkspaceTabsController {
 
     const orderedProjEntries = buildOrderedTabEntries(projItems, projSegmented);
 
+    let activeProjectStyle: ProjectTabAppearance = {};
     for (const entry of orderedProjEntries) {
       if (entry.kind === "divider") {
         if (entry.variant === "pinned") {
@@ -1242,7 +1309,11 @@ export class WorkspaceTabsController {
         pTab.projectKey === UNGROUPED_PROJECT_KEY
           ? undefined
           : this.callbacks.resolveProjectIcon(pTab.projectKey);
-      const colorTag = this.settings.workspaceColors[pTab.projectKey];
+      const projectStyle = {
+        colors: this.settings.workspaceTabColors[pTab.projectKey],
+        fallbackAccent: this.settings.workspaceColors[pTab.projectKey] ?? iconStyle?.color,
+      };
+      if (isActive) activeProjectStyle = projectStyle;
 
       const isProjUnread = this.settings.enableUnreadGlow && projStatus === "done";
       const tab = document.createElement("div");
@@ -1260,10 +1331,7 @@ export class WorkspaceTabsController {
       tab.title = isPinned
         ? `${baseTip} (${pTab.threadIds.length})`
         : `${baseTip} · ${tr(this.locale, "tabDoubleClickCloseHint")}`;
-      if (colorTag && this.settings.showStickersOnTabs) {
-        tab.style.setProperty("--remu-tab-accent", getColorMeta(colorTag).swatch);
-        tab.dataset.tinted = "1";
-      }
+      applyProjectTabColors(tab, projectStyle, this.settings.showStickersOnTabs, this.isDark);
 
       if (iconStyle) {
         tab.append(
@@ -1334,7 +1402,7 @@ export class WorkspaceTabsController {
           this.handleCloseProjectTab(leaf.id, pTab.projectKey);
           return;
         }
-        this.handleSelectProjectTab(leaf.id, pTab.projectKey);
+        this.handleSelectProjectTab(leaf.id, pTab.projectKey, tab);
       });
 
       tab.addEventListener("auxclick", (e) => {
@@ -1390,7 +1458,7 @@ export class WorkspaceTabsController {
             icon: "plus",
             action: "project-new-chat",
             accent: true,
-            run: () => this.callbacks.onNewChatInProject(pTab.projectKey),
+            run: () => this.startProjectChat(tab, leaf.id, pTab.projectKey),
           });
         }
 
@@ -1483,16 +1551,15 @@ export class WorkspaceTabsController {
       this.callbacks.onToggleSortProjects();
     });
 
-    // "+ Open Project" button
-    const addProjBtn = document.createElement("button");
-    addProjBtn.type = "button";
-    addProjBtn.className = "remu-strip-add-btn";
-    addProjBtn.title = tr(this.locale, "openProjectMenu");
-    addProjBtn.textContent = "+";
-    addProjBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.openProjectPickerPopover(addProjBtn, leaf.id);
+    const addProjBtn = this.stripButton("addWorkspace", (anchor) => {
+      const add = document.querySelector<HTMLButtonElement>(
+        '[data-cx-region="sidebar"] button:is([aria-label="添加工作区"], [aria-label="Add workspace" i])',
+      );
+      if (add && !add.matches(':disabled, [aria-disabled="true"]')) add.click();
+      else this.showStripNotice(anchor, "workspaceUnavailable");
     });
+    const pickProjBtn = this.stripButton("openProjectMenu", (anchor) =>
+      this.openProjectPickerPopover(anchor, leaf.id), true);
 
     // Right action cluster (Split Right, Split Down, Layout Presets, Maximize, Close, Theme)
     const actions = document.createElement("div");
@@ -1565,12 +1632,16 @@ export class WorkspaceTabsController {
         projRow.append(projPinnedDivider);
       }
     }
-    projRow.append(projList, sortProjBtn, addProjBtn, actions);
+    projRow.append(projList, sortProjBtn, addProjBtn, pickProjBtn, actions);
     wrap.append(projRow);
 
     // ── ROW 2: Browser-Style Main Conversation Tabs under Active Project ──
     const activeProjTab = leaf.projects.find((p) => p.projectKey === leaf.activeProjectKey);
-    const activeTid = getActiveThreadOfLeaf(leaf);
+    const projectKey = activeProjTab?.projectKey;
+    const scoped = projectKey && projectKey !== UNGROUPED_PROJECT_KEY;
+    const projectName = projectKey ? this.resolveProjectTabLabel(projectKey, this.index.projects.get(projectKey)) : "";
+    const drafting = scoped && this.draftProjects.get(leaf.id) === projectKey;
+    const activeTid = drafting ? undefined : getActiveThreadOfLeaf(leaf);
     const rel = buildThreadRelations(this.index.tree);
     const activeRootId = activeTid ? rel.rootOf(activeTid) : undefined;
     const allSubMembers =
@@ -1618,42 +1689,16 @@ export class WorkspaceTabsController {
         rootEntry: { rootId: string; memberThreadIds: string[] };
         descendants: ReturnType<typeof rel.descendantsOf>;
         aggStatus: TabStatusKind;
+        activity: Exclude<TabLightState, "done"> | "";
+        unread: boolean;
       }>[] = rootEntries.map((rootEntry, originalIndex) => {
         const rid = rootEntry.rootId;
-        const sess = this.index.sessions.get(rid);
-        const node = this.index.tree.nodes[rid];
         const descendants = rel.descendantsOf(rid);
 
-        // Aggregate live status across root + its descendants (distinguishing self-running vs awaiting sub-threads)
-        let aggStatus: TabStatusKind =
-          (sess?.status as TabStatusKind) ||
-          (node?.status === "waiting" ? "waiting" : node?.status === "running" ? "running" : "");
+        const { status: aggStatus, activity, unread } = this.conversationTabStatus(rid, descendants);
         let latestActivityMs = this.getSessionActivityMs(rid);
-
-        if (aggStatus !== "waiting" && aggStatus !== "running") {
-          let hasRunningDesc = Boolean(sess?.awaitingSubthreads);
-          let hasUnreadDesc = Boolean(sess?.hasUnreadSubthreads);
-          for (const d of descendants) {
-            const dTs = this.getSessionActivityMs(d.id);
-            if (dTs > latestActivityMs) latestActivityMs = dTs;
-            const ds = this.index.sessions.get(d.id)?.status || this.index.tree.nodes[d.id]?.status || "";
-            if (ds === "waiting") {
-              aggStatus = "waiting";
-              break;
-            }
-            if (ds === "running") hasRunningDesc = true;
-            else if (ds === "done") hasUnreadDesc = true;
-          }
-          if (aggStatus !== "waiting" && hasRunningDesc) {
-            aggStatus = "awaiting-subs";
-          } else if (!aggStatus && hasUnreadDesc) {
-            aggStatus = "done";
-          }
-        } else {
-          for (const d of descendants) {
-            const dTs = this.getSessionActivityMs(d.id);
-            if (dTs > latestActivityMs) latestActivityMs = dTs;
-          }
+        for (const child of descendants) {
+          latestActivityMs = Math.max(latestActivityMs, this.getSessionActivityMs(child.id));
         }
 
         const isPinned = pinnedThreadSet.has(rid);
@@ -1664,7 +1709,7 @@ export class WorkspaceTabsController {
           status: aggStatus,
           activityAtMs: latestActivityMs,
           originalIndex,
-          data: { rootEntry, descendants, aggStatus },
+          data: { rootEntry, descendants, aggStatus, activity, unread },
         };
       });
 
@@ -1680,7 +1725,7 @@ export class WorkspaceTabsController {
           continue;
         }
 
-        const { rootEntry: entry, descendants, aggStatus } = sorted.item.data;
+        const { rootEntry: entry, descendants, aggStatus, activity, unread } = sorted.item.data;
         const isPinned = sorted.item.isPinned;
         const rid = entry.rootId;
         const isCurrent = rid === activeRootId;
@@ -1690,7 +1735,7 @@ export class WorkspaceTabsController {
         const customIcon = this.settings.threadIcons[rid];
         const deco = this.settings.threadDecorations[rid];
 
-        const isThreadUnread = this.settings.enableUnreadGlow && aggStatus === "done";
+        const isThreadUnread = this.settings.enableUnreadGlow && unread;
         const tab = document.createElement("div");
         tab.className = `remu-thread-tab ${isCurrent ? "is-active" : ""}${isPinned ? " is-pinned" : ""}${isThreadUnread ? " is-unread" : ""}`;
         tab.setAttribute("role", "tab");
@@ -1704,9 +1749,17 @@ export class WorkspaceTabsController {
           ? title
           : `${title} · ${tr(this.locale, "tabDoubleClickCloseHint")}`;
 
-        if (this.settings.showStickersOnTabs && deco?.backgroundColor) {
-          tab.style.setProperty("--remu-tab-accent", getColorMeta(deco.backgroundColor).swatch);
-          tab.dataset.tinted = "1";
+        applyConversationTabColors(tab, deco, activeProjectStyle, this.settings.showStickersOnTabs, this.isDark);
+
+        const labels = [title];
+        for (const status of [activity, isThreadUnread ? "done" : ""] as const) {
+          if (!status) continue;
+          tab.append(createTabLight(status, this.settings));
+          labels.push(tr(this.locale, status === "done" ? "threadUnreadLabel" : status === "running" ? "squadRunning" : "awaitingSubthreadsLabel"));
+        }
+        if (labels.length > 1) {
+          tab.title = labels.join(" · ");
+          tab.setAttribute("aria-label", tab.title);
         }
 
         if (customIcon) {
@@ -1717,22 +1770,13 @@ export class WorkspaceTabsController {
               isDark: this.isDark,
             }),
           );
-        } else if (sess?.harnessId || node?.harnessId || sess?.harnessIconUrl || sess?.harnessIconSvg) {
+        } else {
           tab.append(this.buildHarnessBadge(rid, sess?.harnessId || node?.harnessId, isPinned ? 14 : 13));
-        } else if (isPinned) {
-          const fallbackIcon = document.createElement("span");
-          fallbackIcon.className = "remu-proj-fallback-icon";
-          fallbackIcon.append(createUiIconSvg("chat", 13));
-          tab.append(fallbackIcon);
         }
 
-        // Only show a standalone status dot when there is no sub-thread count badge to merge status into.
-        if (aggStatus && descendants.length === 0) {
+        if (aggStatus === "waiting" && descendants.length === 0) {
           const dot = document.createElement("span");
           dot.className = `remu-status-dot is-${aggStatus}`;
-          if (aggStatus === "awaiting-subs") {
-            dot.title = tr(this.locale, "awaitingSubthreadsLabel");
-          }
           tab.append(dot);
         }
 
@@ -1772,7 +1816,7 @@ export class WorkspaceTabsController {
           e.preventDefault();
           if (e.altKey) {
             e.stopPropagation();
-            this.callbacks.onCustomizeThread(rid);
+            this.callbacks.onCustomizeThread(rid, activeProjTab.projectKey);
             return;
           }
           this.beginTabDrag(e, {
@@ -1882,10 +1926,10 @@ export class WorkspaceTabsController {
             },
             {
               kind: "action",
-              label: tr(this.locale, "customizeThread"),
+              label: tr(this.locale, "threadAppearance"),
               icon: "palette",
               action: "customize-thread",
-              run: () => this.callbacks.onCustomizeThread(rid),
+              run: () => this.callbacks.onCustomizeThread(rid, activeProjTab.projectKey),
             },
             { kind: "sep" },
             {
@@ -1969,16 +2013,26 @@ export class WorkspaceTabsController {
       this.callbacks.onToggleSortThreads();
     });
 
-    // "+ Pick Conversation in Project" button
-    const addThreadBtn = document.createElement("button");
-    addThreadBtn.type = "button";
-    addThreadBtn.className = "remu-strip-add-btn";
-    addThreadBtn.title = tr(this.locale, "pickToOpen");
-    addThreadBtn.textContent = "+";
-    addThreadBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.openThreadPickerPopover(addThreadBtn, leaf.id, activeProjTab?.projectKey);
-    });
+    const addThreadBtn = this.stripButton(scoped ? "newProjectChat" : "chooseChatProject", (anchor) => {
+      if (scoped) this.startProjectChat(anchor, leaf.id, projectKey);
+      else this.openProjectPickerPopover(anchor, leaf.id, true);
+    }, false, projectName);
+    const pickThreadBtn = this.stripButton("pickToOpen", (anchor) =>
+      this.openThreadPickerPopover(anchor, leaf.id, projectKey), true);
+
+    if (drafting) {
+      const draft = document.createElement("div");
+      draft.className = "remu-thread-tab is-active";
+      draft.setAttribute("role", "tab");
+      draft.setAttribute("aria-selected", "true");
+      draft.title = addThreadBtn.title;
+      const label = document.createElement("span");
+      label.className = "remu-tab-label";
+      label.textContent = tr(this.locale, "newChat") + " · " + projectName;
+      draft.append(label);
+      applyConversationTabColors(draft, undefined, activeProjectStyle, this.settings.showStickersOnTabs, this.isDark);
+      threadList.prepend(draft);
+    }
 
     if (threadPinnedList.childElementCount > 0) {
       threadList.classList.add("has-pinned-sibling");
@@ -1989,7 +2043,7 @@ export class WorkspaceTabsController {
         threadRow.append(threadPinnedDivider);
       }
     }
-    threadRow.append(threadList, sortThreadBtn, addThreadBtn);
+    threadRow.append(threadList, sortThreadBtn, addThreadBtn, pickThreadBtn);
     wrap.append(threadRow);
 
     // ── ROW 3: Connected Sub-Thread Tab Bar (unfolds seamlessly beneath active Conversation tab!) ──
@@ -2063,7 +2117,7 @@ export class WorkspaceTabsController {
           e.preventDefault();
           if (e.altKey) {
             e.stopPropagation();
-            this.callbacks.onCustomizeThread(member.id);
+            this.callbacks.onCustomizeThread(member.id, activeProjTab.projectKey);
             return;
           }
           this.beginTabDrag(e, {
@@ -2125,10 +2179,10 @@ export class WorkspaceTabsController {
             },
             {
               kind: "action",
-              label: tr(this.locale, "customizeThread"),
+              label: tr(this.locale, "threadAppearance"),
               icon: "palette",
               action: "customize-thread",
-              run: () => this.callbacks.onCustomizeThread(member.id),
+              run: () => this.callbacks.onCustomizeThread(member.id, activeProjTab.projectKey),
             },
             { kind: "sep" },
             {
@@ -2198,7 +2252,7 @@ export class WorkspaceTabsController {
     this.restoreStripScroll(projPinnedList, `${leaf.id}:proj:pinned`, leaf.activeProjectKey ?? "");
     this.restoreStripScroll(threadPinnedList, `${leaf.id}:thread:pinned`, activeRootId ?? "");
     this.restoreStripScroll(projList, `${leaf.id}:proj`, leaf.activeProjectKey ?? "");
-    this.restoreStripScroll(threadList, `${leaf.id}:thread`, activeRootId ?? "");
+    this.restoreStripScroll(threadList, `${leaf.id}:thread`, drafting ? "draft" : activeRootId ?? "");
 
     return wrap;
   }
@@ -2353,6 +2407,7 @@ export class WorkspaceTabsController {
       }
       return;
     }
+    this.draftProjects.delete(paneId);
     this.recordOpenedSubTab(threadId);
     this.state = openThreadInPane(this.state, paneId, { projectKey, threadId });
     this.saveState();
@@ -2368,14 +2423,20 @@ export class WorkspaceTabsController {
     this.renderCurrent();
   }
 
-  private handleSelectProjectTab(paneId: string, projectKey: string): void {
+  private handleSelectProjectTab(paneId: string, projectKey: string, anchor: HTMLElement): void {
     // Prune any newly archived threads first so switching projects NEVER targets an archived thread.
     const pruned = pruneThreadsFromWorkspaceState(this.state, (tid) => this.index.isArchived(tid));
     if (pruned !== this.state) {
       this.state = pruned;
     }
     const proj = this.index.projects.get(projectKey);
-    const liveSeedIds = (proj?.sessionIds ?? []).filter((id) => !this.index.isArchived(id));
+    const liveSeedIds = (proj?.sessionIds ?? []).filter((id) => !this.index.isArchived(id) && !this.index.sessions.get(id)?.isBlank);
+    const existing = findLeaf(this.state.root, paneId)?.projects.find((p) => p.projectKey === projectKey);
+    if (!existing?.threadIds.length && !liveSeedIds.length && projectKey !== UNGROUPED_PROJECT_KEY) {
+      this.startProjectChat(anchor, paneId, projectKey);
+      return;
+    }
+    this.draftProjects.delete(paneId);
     this.state = openProjectInPane(this.state, paneId, projectKey, liveSeedIds);
     const leaf = findLeaf(this.state.root, paneId);
     let activeTid = getActiveThreadOfLeaf(leaf);
@@ -2402,6 +2463,11 @@ export class WorkspaceTabsController {
   private handleCloseThreadTab(paneId: string, projectKey: string, threadId: string): void {
     const before = getActiveThreadOfLeaf(findLeaf(this.state.root, paneId));
     this.state = closeThreadInPane(this.state, paneId, projectKey, threadId);
+    if (this.draftProjects.get(paneId) === projectKey) {
+      this.activateDraft(paneId, projectKey);
+      this.renderCurrent();
+      return;
+    }
     const after = getActiveThreadOfLeaf(findLeaf(this.state.root, paneId));
     this.saveState();
     this.forceRender = true;
@@ -2418,6 +2484,7 @@ export class WorkspaceTabsController {
   }
 
   private handleCloseProjectTab(paneId: string, projectKey: string): void {
+    if (this.draftProjects.get(paneId) === projectKey) this.draftProjects.delete(paneId);
     const before = getActiveThreadOfLeaf(findLeaf(this.state.root, paneId));
     this.state = closeProjectInPane(this.state, paneId, projectKey);
     const after = getActiveThreadOfLeaf(findLeaf(this.state.root, paneId));
@@ -2476,6 +2543,7 @@ export class WorkspaceTabsController {
 
   private handleClosePane(paneId: string): void {
     const prevPrimary = this.state.primaryPaneId;
+    this.draftProjects.delete(paneId);
     this.state = closePane(this.state, paneId);
     this.saveState();
     this.forceRender = true;
@@ -2493,7 +2561,56 @@ export class WorkspaceTabsController {
     this.renderCurrent();
   }
 
-  private openProjectPickerPopover(anchor: HTMLElement, paneId: string): void {
+  private stripButton(key: string, run: (anchor: HTMLButtonElement) => void, picker = false, name = "") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "remu-strip-add-btn";
+    button.title = tr(this.locale, key, { name });
+    button.setAttribute("aria-label", button.title);
+    if (picker) button.setAttribute("aria-haspopup", "dialog");
+    button.append(createUiIconSvg(picker ? "chevronDown" : "plus", picker ? 12 : 14));
+    button.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.closePopover();
+      run(button);
+    });
+    return button;
+  }
+
+  private showStripNotice(anchor: HTMLElement, key: string): void {
+    const pop = document.createElement("div");
+    pop.className = "remu-popover";
+    pop.setAttribute("role", "status");
+    pop.textContent = tr(this.locale, key);
+    this.mountPopover(pop, anchor);
+  }
+
+  private async startProjectChat(anchor: HTMLElement, paneId: string, projectKey: string): Promise<void> {
+    const entry = this.iframes.get(paneId);
+    const doc = paneId === this.state.primaryPaneId ? document : entry?.iframe.contentDocument;
+    if (!doc || projectKey === UNGROUPED_PROJECT_KEY || !(await this.callbacks.onNewChatInProject(projectKey, doc, this.abort.signal))) {
+      if (this.abort.signal.aborted) return;
+      this.showStripNotice(anchor, "chatUnavailable");
+      return;
+    }
+    if (entry) {
+      entry.bootTargetSessionId = undefined;
+      entry.pendingSessionId = undefined;
+    } else {
+      this.lastAttemptedNativeOpen = null;
+    }
+    this.activateDraft(paneId, projectKey);
+    this.renderCurrent();
+  }
+
+  private activateDraft(paneId: string, projectKey: string): void {
+    this.draftProjects.set(paneId, projectKey);
+    this.state = openProjectInPane(this.state, paneId, projectKey);
+    this.saveState();
+    this.forceRender = true;
+  }
+
+  private openProjectPickerPopover(anchor: HTMLElement, paneId: string, startChat = false): void {
     this.closePopover();
     if (!this.overlayMount) return;
 
@@ -2540,7 +2657,8 @@ export class WorkspaceTabsController {
         }
         btn.addEventListener("click", () => {
           this.closePopover();
-          this.handleSelectProjectTab(paneId, proj.key);
+          if (startChat) this.startProjectChat(anchor, paneId, proj.key);
+          else this.handleSelectProjectTab(paneId, proj.key, anchor);
         });
         list.append(btn);
       }
@@ -2562,27 +2680,6 @@ export class WorkspaceTabsController {
 
     const list = document.createElement("div");
     list.className = "remu-popover-list";
-
-    // Top action: New chat (when in primary pane)
-    if (paneId === this.state.primaryPaneId) {
-      const newBtn = document.createElement("button");
-      newBtn.type = "button";
-      newBtn.className = "remu-popover-item remu-popover-item-accent";
-      newBtn.textContent = `+ ${tr(this.locale, "newChat")}`;
-      newBtn.addEventListener("click", () => {
-        this.closePopover();
-        const btn =
-          document.querySelector<HTMLElement>('[data-cx-region="topbar"] [data-phone-new-session]') ??
-          document.querySelector<HTMLElement>("[data-phone-new-session]");
-        if (btn) btn.click();
-        else {
-          document.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "n", code: "KeyN", metaKey: true, altKey: true, bubbles: true }),
-          );
-        }
-      });
-      list.append(newBtn);
-    }
 
     const sessions =
       projectKey && projectKey !== UNGROUPED_PROJECT_KEY
@@ -2609,7 +2706,9 @@ export class WorkspaceTabsController {
             )
             .slice(0, 30);
 
+    if (!sessions.some((s) => !s.isBlank)) list.textContent = tr(this.locale, "noProjectChats");
     for (const sess of sessions) {
+      if (sess.isBlank) continue;
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "remu-popover-item";

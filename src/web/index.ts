@@ -1,3 +1,4 @@
+import { startNativeProjectChat } from "./project-chat.js";
 /**
  * Main CodexHost Web extension entry (`web/index.mjs`) for reMU Studio UI.
  * Supports both:
@@ -47,6 +48,7 @@ import { safeMark, safeUnmark, setExclusiveMark, toKebab, type DomBridge } from 
 import {
   SidebarIndex,
   extractSessionIdFromRowKey,
+  UNGROUPED_PROJECT_KEY,
   type SessionLiveStatus,
   type ThreadTreeData,
   type WebActiveSessionInfo,
@@ -63,6 +65,7 @@ import { ComposerEnterGuard } from "./composer-enter-guard.js";
 import { AgentBrowserManager } from "./agent-browser.js";
 import { WorkspaceIdeManager, insertFilePathsToChat } from "./workspace-ide.js";
 import { openProjectDirsModal } from "./project-dirs-modal.js";
+import { TabActivity, type TabActivitySnapshot } from "./tab-activity.js";
 
 interface CodexHostWebApi {
   readonly id: string;
@@ -394,6 +397,7 @@ export function activate(api: CodexHostWebApi): () => void {
   };
 
   const index = new SidebarIndex();
+  const tabActivity = new TabActivity(window.localStorage);
   const modalHost = api.dom.mount(document.body, "append");
   if (modalHost) modalHost.container.className = "remu-modal-host";
 
@@ -424,25 +428,28 @@ export function activate(api: CodexHostWebApi): () => void {
     activeModalClose = openProjectIconModal({
       host: modalHost,
       project,
+      displayIcon: projectKey === UNGROUPED_PROJECT_KEY ? undefined : decorations.resolveProjectIcon(projectKey, settings, index),
       sampleThreadTitles: sampleTitles,
       settings,
-      isDark,
       locale,
-      onSave: ({ icon, color }) => {
+      onSave: ({ icon, color, tabColors }) => {
         persistSettings((cur) => {
           const workspaceIcons = { ...cur.workspaceIcons };
           const workspaceColors = { ...cur.workspaceColors };
+          const workspaceTabColors = { ...cur.workspaceTabColors };
           if (icon) workspaceIcons[projectKey] = icon;
           else delete workspaceIcons[projectKey];
           if (color) workspaceColors[projectKey] = color;
           else delete workspaceColors[projectKey];
-          return { ...cur, workspaceIcons, workspaceColors };
+          if (tabColors) workspaceTabColors[projectKey] = tabColors;
+          else delete workspaceTabColors[projectKey];
+          return { ...cur, workspaceIcons, workspaceColors, workspaceTabColors };
         });
       },
     });
   };
 
-  const openThreadPicker = (sessionId: string): void => {
+  const openThreadPicker = (sessionId: string, tabProjectKey?: string): void => {
     if (!modalHost) return;
     activeModalClose?.();
     const session = index.sessions.get(sessionId) ?? {
@@ -452,16 +459,26 @@ export function activate(api: CodexHostWebApi): () => void {
       status: "" as const,
       isRemote: false,
     };
-    const projectLabel = index.getProjectForSession(sessionId)?.label;
+    const project = index.getProjectForSession(sessionId);
+    const projectKey = tabProjectKey ?? project?.key ?? UNGROUPED_PROJECT_KEY;
+    const projectIcon = projectKey === UNGROUPED_PROJECT_KEY ? undefined
+      : decorations.resolveProjectIcon(projectKey, settings, index);
+    const harnessId = session.harnessId ?? tabActivity.harnessId(sessionId) ?? index.tree.nodes[sessionId]?.harnessId;
 
     activeModalClose = openThreadStyleModal({
       host: modalHost,
       session,
-      projectLabel,
+      projectLabel: index.projects.get(projectKey)?.label ?? project?.label,
+      projectTabAppearance: {
+        colors: settings.workspaceTabColors[projectKey],
+        fallbackAccent: settings.workspaceColors[projectKey] ?? projectIcon?.color,
+      },
+      projectIcon,
+      harnessId,
+      harnessIconUrl: session.harnessIconUrl ?? (harnessId ? api.harnesses?.describe(harnessId)?.icon : undefined),
       settings,
-      isDark,
       locale,
-      onSave: ({ icon, decoration, workingAnimation }) => {
+      onSave: ({ icon, decoration, workingAnimation, tabLights }) => {
         persistSettings((cur) => {
           const threadIcons = { ...cur.threadIcons };
           const threadDecorations = { ...cur.threadDecorations };
@@ -471,6 +488,7 @@ export function activate(api: CodexHostWebApi): () => void {
           else delete threadDecorations[sessionId];
           return {
             ...cur,
+            ...tabLights,
             ...(workingAnimation ? { workingAnimation } : {}),
             threadIcons,
             threadDecorations,
@@ -1004,10 +1022,8 @@ export function activate(api: CodexHostWebApi): () => void {
     openThreadFloating,
     onCreateTaskPack: (projectKey) => openCreateTaskPackModal(projectKey),
     onManageProjectDirs: (projectKey) => openManageProjectDirs(projectKey),
-    onNewChatInProject: (projectKey) => {
-      const btn = findProjectNewSessionButton(document, projectKey);
-      if (btn) btn.click();
-    },
+    onNewChatInProject: (projectKey, doc, signal) =>
+      startNativeProjectChat(doc, projectKey, index.projects.get(projectKey)?.hostName, signal),
     onRenameProject: (projectKey) => {
       triggerNativeRename(document, "project", projectKey);
     },
@@ -1141,6 +1157,10 @@ export function activate(api: CodexHostWebApi): () => void {
     enterGuard.setEnabled(settings.enterInsertsNewline);
 
     const activeSession = api.session.getActive();
+    const conversationVisible = document.visibilityState === "visible" &&
+      document.querySelector('[data-split-workspace], [data-cx-region="conversation"]');
+    const visibleThreadId = conversationVisible ? activeSession?.id : undefined;
+    if (visibleThreadId) tabActivity.markRead(visibleThreadId);
     index.scan(document, activeSession);
     if (activeSession && !index.isArchived(activeSession.id)) {
       rememberActiveSession(activeSession);
@@ -1207,6 +1227,8 @@ export function activate(api: CodexHostWebApi): () => void {
       settings,
       index,
       activeSession,
+      visibleThreadId,
+      tabActivity,
       isDark,
       locale,
     });
@@ -1399,7 +1421,28 @@ export function activate(api: CodexHostWebApi): () => void {
     ],
   });
 
-  const periodicTimer = window.setInterval(scheduleRefresh, 2000);
+  let readingActivity = false;
+  const refreshActivity = async (): Promise<void> => {
+    if (disposed || readingActivity || !api.backend || !settings.enableTwoLevelTabs) return;
+    readingActivity = true;
+    try {
+      const snapshot = await api.backend.invoke("tabs.activity") as TabActivitySnapshot | null;
+      if (!disposed && snapshot) {
+        tabActivity.update(snapshot);
+        scheduleRefresh();
+      }
+    } catch {
+      // Keep native sidebar and thread tree status available if activity RPC fails.
+    } finally {
+      readingActivity = false;
+    }
+  };
+  const periodicTimer = window.setInterval(() => {
+    scheduleRefresh();
+    void refreshActivity();
+  }, 2000);
+  document.addEventListener("visibilitychange", scheduleRefresh, { signal: api.signal });
+  void refreshActivity();
 
   applyThemeMarks(api.dom, settings);
   scheduleRefresh();
@@ -1412,6 +1455,7 @@ export function activate(api: CodexHostWebApi): () => void {
     domObserver.disconnect();
     archiveClickAbort.abort();
     window.removeEventListener("remu-studio:exit-page", onExitExtensionPage);
+    document.removeEventListener("visibilitychange", scheduleRefresh);
     stopStorage();
     stopSession();
     stopTree?.();

@@ -24,14 +24,44 @@ import { sanitizeTaskPacks, type TaskPack } from "./task-packs.js";
 
 export type { HostTagStyle, IconPackStyle, TaskPack };
 
-export interface ThreadDecoration {
+export type TabColor = ColorTagId | `#${string}`;
+export interface TabColorPair {
+  tabBackgroundColor?: TabColor | "default";
+  tabAccentColor?: TabColor;
+}
+
+export interface TabColors extends TabColorPair {
+  light?: TabColorPair;
+  dark?: TabColorPair;
+}
+
+export type ConversationColorMode = "project" | "project-soft" | "custom";
+
+export interface IdleTabStyle extends TabColors {
+  mode: "tint" | "plain" | "custom";
+}
+
+export interface ProjectTabColors extends TabColors {
+  idleTab?: IdleTabStyle;
+  conversationMode?: ConversationColorMode;
+  conversationColors?: TabColors;
+}
+
+export interface ThreadDecoration extends TabColors {
+  idleTab?: IdleTabStyle;
   backgroundColor?: ColorTagId;
+  tabColorMode?: ConversationColorMode;
   borderColor?: ColorTagId;
   borderStyle: CardBorderStyleId;
   sticker?: string;
 }
 
-export interface RemuStudioSettings {
+export interface TabLightAppearance {
+  tabLightMotion: "soft" | "clear" | "steady";
+  tabRunningColor?: ColorTagId;
+}
+
+export interface RemuStudioSettings extends TabLightAppearance {
   theme: ThemeId;
   /** Icon rendering pack: Nano Banana 3D spatial models ("studio3d", default) or classic dual-layer SVG ("vector"). */
   iconPackStyle: IconPackStyle;
@@ -71,6 +101,7 @@ export interface RemuStudioSettings {
   browserExecutablePath: string;
   workspaceIcons: Record<string, CustomIconStyle>;
   workspaceColors: Record<string, ColorTagId>;
+  workspaceTabColors: Record<string, ProjectTabColors>;
   threadIcons: Record<string, CustomIconStyle>;
   threadDecorations: Record<string, ThreadDecoration>;
   /** Matches iCodexHost `LocalDisplayCustomization.hostTagStyles` 1:1. */
@@ -91,6 +122,7 @@ export const DEFAULT_SETTINGS: RemuStudioSettings = {
   theme: "editorial-studio",
   iconPackStyle: "studio3d",
   workingAnimation: "orbitalSweep",
+  tabLightMotion: "soft",
   autoSuggestProjectIcons: true,
   enableServerScroll: true,
   enableSubthreadFolding: true,
@@ -116,6 +148,7 @@ export const DEFAULT_SETTINGS: RemuStudioSettings = {
   browserExecutablePath: "",
   workspaceIcons: {},
   workspaceColors: {},
+  workspaceTabColors: {},
   threadIcons: {},
   threadDecorations: {},
   hostTagStyles: {},
@@ -159,15 +192,77 @@ function sanitizeDecoration(value: unknown): ThreadDecoration | undefined {
       ? (value.borderStyle as CardBorderStyleId)
       : "standard";
   const backgroundColor = isColorTagId(value.backgroundColor) ? value.backgroundColor : undefined;
+  const tabColorMode = readConversationMode(value.tabColorMode);
   const borderColor = isColorTagId(value.borderColor) ? value.borderColor : undefined;
   const sticker = sanitizeSticker(typeof value.sticker === "string" ? value.sticker : undefined);
-  if (!backgroundColor && !borderColor && borderStyle === "standard" && !sticker) {
+  const tabColors = sanitizeTabColors(value);
+  const idleTab = readIdleTab(value.idleTab);
+  if (!idleTab && !backgroundColor && !tabColorMode && !tabColors && !borderColor && borderStyle === "standard" && !sticker) {
     return undefined;
   }
-  const out: ThreadDecoration = { borderStyle };
+  const out: ThreadDecoration = { borderStyle, ...tabColors };
+  if (idleTab) out.idleTab = idleTab;
   if (backgroundColor) out.backgroundColor = backgroundColor;
+  if (tabColorMode) out.tabColorMode = tabColorMode;
   if (borderColor) out.borderColor = borderColor;
   if (sticker) out.sticker = sticker;
+  return out;
+}
+
+function isTabColor(value: unknown): value is TabColor {
+  return isColorTagId(value) || (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value));
+}
+
+function readTabPair(raw: unknown): TabColorPair | undefined {
+  if (!isRecord(raw)) return undefined;
+  const pair: TabColorPair = {};
+  if (raw.tabBackgroundColor === "default" || isTabColor(raw.tabBackgroundColor)) pair.tabBackgroundColor = raw.tabBackgroundColor;
+  if (isTabColor(raw.tabAccentColor)) pair.tabAccentColor = raw.tabAccentColor;
+  return Object.keys(pair).length ? pair : undefined;
+}
+
+function sanitizeTabColors(raw: unknown): TabColors | undefined {
+  if (!isRecord(raw)) return undefined;
+  const colors: TabColors = { ...readTabPair(raw) };
+  for (const scheme of ["light", "dark"] as const) {
+    const pair = readTabPair(raw[scheme]);
+    if (pair) colors[scheme] = pair;
+  }
+  return Object.keys(colors).length ? colors : undefined;
+}
+
+export function tabPair(colors: TabColors | undefined, dark: boolean): TabColorPair {
+  return colors?.[dark ? "dark" : "light"] ?? {
+    tabBackgroundColor: colors?.tabBackgroundColor, tabAccentColor: colors?.tabAccentColor,
+  };
+}
+
+function readIdleTab(value: unknown): IdleTabStyle | undefined {
+  if (!isRecord(value)) return undefined;
+  const mode = value.mode;
+  if (mode !== "tint" && mode !== "plain" && mode !== "custom") return undefined;
+  return { mode, ...sanitizeTabColors(value) };
+}
+
+function readConversationMode(value: unknown): ConversationColorMode | undefined {
+  return value === "project" || value === "project-soft" || value === "custom" ? value : undefined;
+}
+
+function sanitizeWorkspaceTabColors(raw: unknown): Record<string, ProjectTabColors> {
+  if (!isRecord(raw)) return {};
+  const out: Record<string, ProjectTabColors> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!key || key.length > 256) continue;
+    if (!isRecord(value)) continue;
+    const colors: ProjectTabColors = { ...sanitizeTabColors(value) };
+    const idle = readIdleTab(value.idleTab);
+    if (idle) colors.idleTab = idle;
+    const mode = readConversationMode(value.conversationMode);
+    const defaults = sanitizeTabColors(value.conversationColors);
+    if (mode) colors.conversationMode = mode;
+    if (defaults) colors.conversationColors = defaults;
+    if (Object.keys(colors).length) out[key] = colors;
+  }
   return out;
 }
 
@@ -439,6 +534,8 @@ export function normalizeSettings(raw: unknown): RemuStudioSettings {
       typeof raw.enableUnreadGlow === "boolean"
         ? raw.enableUnreadGlow
         : DEFAULT_SETTINGS.enableUnreadGlow,
+    tabLightMotion: raw.tabLightMotion === "clear" || raw.tabLightMotion === "steady" ? raw.tabLightMotion : "soft",
+    ...(isColorTagId(raw.tabRunningColor) ? { tabRunningColor: raw.tabRunningColor } : {}),
     collapseNewSessionRow:
       typeof raw.collapseNewSessionRow === "boolean"
         ? raw.collapseNewSessionRow
@@ -469,6 +566,7 @@ export function normalizeSettings(raw: unknown): RemuStudioSettings {
     browserExecutablePath: sanitizeBrowserPath(raw.browserExecutablePath),
     workspaceIcons: sanitizeIconRecord(raw.workspaceIcons),
     workspaceColors: sanitizeColorRecord(raw.workspaceColors),
+    workspaceTabColors: sanitizeWorkspaceTabColors(raw.workspaceTabColors),
     threadIcons: sanitizeIconRecord(raw.threadIcons),
     threadDecorations: sanitizeDecorationRecord(raw.threadDecorations),
     hostTagStyles: sanitizeHostTagStyles(rawHosts),

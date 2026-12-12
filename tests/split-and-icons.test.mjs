@@ -31,16 +31,129 @@ const contextPillMod = await importTs("src/web/context-length-pill.ts");
 const enterGuardMod = await importTs("src/web/composer-enter-guard.ts");
 const tabSortingMod = await importTs("src/web/tab-sorting.ts");
 const taskPacksMod = await importTs("src/shared/task-packs.ts");
+const { TabActivity } = await importTs("src/web/tab-activity.ts");
 
 test.after(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
 
-test("48 curated icons span 6 categories and smart matcher recognizes domain keywords", () => {
+const { conversationTabMode, applyConversationTabColors } = await importTs("src/web/tab-appearance.ts");
+
+test("conversation tabs inherit project colors for each scheme and retain individual overrides", () => {
+  const project = { colors: { light: { tabBackgroundColor: "rose", tabAccentColor: "#663344" },
+    dark: { tabBackgroundColor: "#123456", tabAccentColor: "#abcdef" } } };
+  for (const dark of [false, true]) {
+    const style = new Map();
+    const tab = { style: { setProperty: (key, value) => style.set(key, value) }, dataset: {} };
+    applyConversationTabColors(tab, undefined, project, true, dark);
+    assert.equal(tab.dataset.remuTabColorMode, "project");
+    assert.equal(style.get("--remu-tab-accent"), dark ? "#abcdef" : "#663344");
+    assert.equal(style.get("--remu-project-fill"), dark ? "#123456" : "#D65279");
+  }
+  assert.equal(conversationTabMode({ sticker: "⭐" }), undefined);
+  assert.equal(conversationTabMode({ dark: { tabAccentColor: "rose" } }), "custom");
+  assert.equal(conversationTabMode({ tabBackgroundColor: "default" }), "custom");
+  assert.equal(conversationTabMode({ tabColorMode: "project-soft" }), "project-soft");
+  const saved = settingsMod.normalizeSettings({ threadDecorations: { t: { tabColorMode: "custom" } } });
+  assert.equal(conversationTabMode(saved.threadDecorations.t), "custom");
+  const settings = settingsMod.normalizeSettings({ workspaceTabColors: { mac: {
+    ...project.colors, conversationMode: "custom",
+    conversationColors: { light: { tabBackgroundColor: "#fedcba" }, dark: { tabBackgroundColor: "#654321" } },
+  } } });
+  assert.deepEqual(settingsMod.normalizeSettings(settingsMod.serializeSettings(settings)).workspaceTabColors, settings.workspaceTabColors);
+  const style = new Map();
+  const tab = { style: { setProperty: (key, value) => style.set(key, value) }, dataset: {} };
+  const updated = { colors: settings.workspaceTabColors.mac };
+  applyConversationTabColors(tab, undefined, updated, true, true);
+  assert.equal(style.get("--remu-exact-tab-fill"), "#654321");
+  applyConversationTabColors(tab, { tabColorMode: "project" }, updated, true, true);
+  assert.equal(style.get("--remu-exact-tab-fill"), "#123456");
+
+});
+
+test("unselected conversation styles inherit independently and survive a settings round trip", () => {
+  const settings = settingsMod.normalizeSettings({
+    workspaceTabColors: { mac: {
+      tabBackgroundColor: "#123456",
+      idleTab: { mode: "custom", dark: { tabBackgroundColor: "#776655", tabAccentColor: "sage" } },
+    } },
+    threadDecorations: { a: { idleTab: { mode: "plain" } }, b: { idleTab: { mode: "invalid" } } },
+  });
+  const saved = settingsMod.normalizeSettings(settingsMod.serializeSettings(settings));
+  const project = { colors: saved.workspaceTabColors.mac };
+  assert.equal(saved.threadDecorations.b, undefined);
+  function render(active, decoration) {
+    const values = new Map();
+    const tab = {
+      classList: { contains: name => active && name === "is-active" },
+      style: { setProperty: (key, value) => values.set(key, value) },
+      dataset: {},
+    };
+    applyConversationTabColors(tab, decoration, project, true, true);
+    return values;
+  }
+  const inherited = render(false, { tabColorMode: "project-soft" });
+  assert.equal(inherited.get("--remu-exact-tab-fill"), "#776655");
+  assert.equal(inherited.get("--remu-idle-accent"), "#4E9A7E");
+  assert.equal(render(false, saved.threadDecorations.a).size, 0);
+  assert.equal(render(true, saved.threadDecorations.a).get("--remu-exact-tab-fill"), "#123456");
+});
+
+test("background activity and unread replies are tracked by thread across polling and reload", () => {
+  const saved = new Map();
+  const storage = { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+  const tracker = new TabActivity(storage);
+  const running = {
+    epoch: "host-1", revision: 1,
+    sessions: [{ threadId: "background", state: "running", harnessId: "claude" }],
+    completions: [],
+  };
+  tracker.update(running);
+  assert.equal(tracker.status("background"), "running");
+  assert.equal(tracker.harnessId("background"), "claude");
+  assert.equal(tracker.status("foreground"), undefined);
+  assert.equal(tracker.isUnread("background"), false);
+
+  const finished = {
+    ...running,
+    revision: 2,
+    sessions: [],
+    completions: [{ threadId: "background", revision: 2, key: "reply-1" }],
+  };
+  tracker.update(finished);
+  assert.equal(tracker.status("background"), undefined);
+  assert.equal(tracker.isUnread("background"), true);
+  tracker.update({ ...running, revision: 3 });
+  assert.equal(tracker.isUnread("background"), true);
+  tracker.markRead("background");
+
+  const reloaded = new TabActivity(storage);
+  reloaded.update(finished);
+  assert.equal(reloaded.isUnread("background"), false);
+  reloaded.update({
+    ...finished, revision: 1,
+    completions: [{ threadId: "background", revision: 1, key: "reply-2" }],
+  });
+  assert.equal(reloaded.isUnread("background"), true);
+  reloaded.update({ ...running, epoch: "host-2" });
+  assert.equal(reloaded.isUnread("background"), false);
+});
+
+test("144 curated icons span 6 categories and smart matcher recognizes domain keywords", () => {
   assert.equal(iconsMod.ICON_CATEGORIES.length, 6);
-  assert.equal(iconsMod.TASK_ICONS.length, 48);
+  assert.equal(iconsMod.TASK_ICONS.length, 144);
   const ids = new Set(iconsMod.TASK_ICONS.map((i) => i.id));
-  assert.equal(ids.size, 48);
+  assert.equal(ids.size, 144);
+  const lineIcons = iconsMod.TASK_ICONS.filter(icon => icon.id.startsWith("line-"));
+  assert.equal(lineIcons.length, 96);
+  for (const icon of lineIcons) {
+    assert.equal(iconsMod.resolveStudioIconUrl(icon.id), null);
+    assert.ok(iconsMod.isTaskIconPresetId(icon.id));
+  }
+  const hand = { preset: "line-hand", color: "sky", colorMode: "monochrome" };
+  const settings = settingsMod.normalizeSettings({ workspaceIcons: { mac: hand }, threadIcons: { t: hand } });
+  assert.deepEqual(settings.workspaceIcons.mac, hand);
+  assert.deepEqual(settings.threadIcons.t, hand);
 
   const iosPick = iconsMod.suggestProjectIcon("iCodexHost", "/workspace/xcode/iCodexHost");
   assert.equal(iosPick.preset, "mobile");
@@ -56,12 +169,21 @@ test("settings normalizer preserves valid customizations, iPad hostTagStyles, an
   const clean = settingsMod.normalizeSettings({
     theme: "ambient-fluid",
     workingAvatarAnimation: "prismSpectrum",
+    tabLightMotion: "steady",
+    tabRunningColor: "lavender",
     workspaceIcons: {
       "ws-1": { preset: "mobile", color: "mint", secondaryColor: "ocean", colorMode: "duotone" },
       bad: { preset: "nonexistent", color: "nope" },
     },
+    workspaceTabColors: {
+      "ws-1": { tabBackgroundColor: "sage", tabAccentColor: "ocean" },
+      invalid: { tabBackgroundColor: "bad" },
+    },
     threadDecorations: {
       "t-1": { backgroundColor: "amber", borderStyle: "flowingRainbow", sticker: "🚀✨extra" },
+      "t-2": { tabColorMode: "project" },
+      "t-3": { backgroundColor: "rose", tabColorMode: "project-soft", tabBackgroundColor: "default", tabAccentColor: "sage" },
+      "invalid-mode": { tabColorMode: "copy" },
       empty: { borderStyle: "standard" },
     },
     hostTagStyles: {
@@ -73,11 +195,23 @@ test("settings normalizer preserves valid customizations, iPad hostTagStyles, an
 
   assert.equal(clean.theme, "ambient-fluid");
   assert.equal(clean.workingAnimation, "prismSpectrum");
+  assert.equal(clean.tabLightMotion, "steady");
+  assert.equal(clean.tabRunningColor, "lavender");
+  assert.equal(settingsMod.normalizeSettings({ tabLightMotion: "invalid", tabRunningColor: "bad" }).tabLightMotion, "soft");
+  assert.equal(settingsMod.normalizeSettings({ tabRunningColor: "bad" }).tabRunningColor, undefined);
   assert.equal(clean.openSubthreadsInFloatingWindow, true);
   assert.equal(clean.workspaceIcons["ws-1"].preset, "mobile");
   assert.equal(clean.workspaceIcons.bad, undefined);
+  assert.deepEqual(clean.workspaceTabColors, { "ws-1": { tabBackgroundColor: "sage", tabAccentColor: "ocean" } });
   assert.equal(clean.threadDecorations["t-1"].borderStyle, "flowingRainbow");
   assert.equal(clean.threadDecorations["t-1"].sticker, "🚀✨");
+  assert.deepEqual(clean.threadDecorations["t-2"], { tabColorMode: "project", borderStyle: "standard" });
+  assert.equal(clean.threadDecorations["t-3"].backgroundColor, "rose");
+  assert.equal(clean.threadDecorations["t-3"].tabColorMode, "project-soft");
+  assert.equal(clean.threadDecorations["t-3"].tabBackgroundColor, "default");
+  assert.equal(clean.threadDecorations["t-3"].tabAccentColor, "sage");
+  assert.deepEqual(settingsMod.normalizeSettings(settingsMod.serializeSettings(clean)).threadDecorations, clean.threadDecorations);
+  assert.equal(clean.threadDecorations["invalid-mode"], undefined);
   assert.equal(clean.threadDecorations.empty, undefined);
   assert.deepEqual(clean.hostTagStyles.local, { customName: "主力 Mac", iconName: "macstudio", color: "sky" });
   assert.deepEqual(clean.hostTagStyles.A6000, { customName: "算力卡", iconName: "cpu", color: "terracotta" });
@@ -659,10 +793,45 @@ test("v0.3.14 iconPackStyle normalizes cleanly and all 48 Nano Banana 3D PNG ass
   assert.equal(manifest.icons.length, 48);
 
   const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  for (const icon of iconsMod.TASK_ICONS) {
+  const originals = iconsMod.TASK_ICONS.filter(icon => !icon.id.startsWith("line-"));
+  assert.equal(originals.length, manifest.count);
+  for (const icon of originals) {
     const filePath = path.resolve("assets/icons", `${icon.id}.png`);
     const buf = await readFile(filePath);
     assert.ok(buf.byteLength > 2048, `${icon.id}.png should be non-trivial PNG`);
     assert.ok(buf.subarray(0, 8).equals(PNG_MAGIC), `${icon.id}.png must have valid PNG magic`);
   }
+});
+
+test("project chat reveals filtered workspace by key and restores collapsed sidebar and filter", async () => {
+  const { startNativeProjectChat } = await importTs("src/web/project-chat.ts");
+  let collapsed = true;
+  let filter = "remote";
+  const clicks = [];
+  const tabs = ["all", "local", "remote"].map((key) => ({
+    dataset: { remuHostKey: key },
+    get ariaSelected() { return String(filter === key); },
+    click() { filter = key; },
+  }));
+  const row = (key) => ({
+    getAttribute: () => "workspace:" + key,
+    querySelector: () => ({
+      querySelector: () => ({ matches: () => false, click: () => clicks.push(key) }),
+    }),
+  });
+  const doc = {
+    querySelectorAll: () => collapsed ? [] : tabs,
+    querySelector(selector) {
+      if (selector.includes("Open sidebar")) return { click() { collapsed = false; } };
+      if (selector.includes("Collapse sidebar")) return { click() { collapsed = true; } };
+      if (selector.includes("data-row-key")) return collapsed ? null : row("other");
+      return { querySelectorAll: () => !collapsed && filter === "local"
+        ? [row("other"), row("codex-project:target")] : [] };
+    },
+  };
+  const signal = new AbortController().signal;
+  assert.equal(await startNativeProjectChat(doc, "codex-project:target", undefined, signal), true);
+  assert.deepEqual(clicks, ["codex-project:target"]);
+  assert.equal(filter, "remote");
+  assert.equal(collapsed, true);
 });

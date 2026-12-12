@@ -12,6 +12,8 @@ import {
   type IconColorMode,
 } from "./palette.js";
 
+import { LINE_ICONS } from "./line-icons.js";
+
 export type TaskIconCategoryId =
   | "engineering"
   | "opsInfra"
@@ -21,6 +23,7 @@ export type TaskIconCategoryId =
   | "workflowLife";
 
 export type TaskIconPresetId =
+  | `line-${string}`
   // Engineering & Code
   | "terminal" | "code" | "branch" | "bugfix" | "hotfix" | "refactor" | "build" | "testing"
   // Ops & Infrastructure
@@ -310,6 +313,7 @@ export const TASK_ICONS: readonly TaskIconMeta[] = [
     primary: '<circle cx="12" cy="12" r="9"/>',
     secondary: '<polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
   },
+  ...LINE_ICONS,
 ] as const;
 
 export const TASK_ICON_MAP: Readonly<Record<TaskIconPresetId, TaskIconMeta>> = Object.fromEntries(
@@ -447,6 +451,7 @@ export function getActiveIconPackStyle(): IconPackStyle {
  * Works identically from `web/index.mjs` and `page/index.mjs` under Desktop Shell, Web, LAN, and Relay.
  */
 export function resolveStudioIconUrl(preset: TaskIconPresetId): string | null {
+  if (preset.startsWith("line-")) return null;
   const cached = studioIconUrlCache.get(preset);
   if (cached !== undefined) return cached;
   try {
@@ -466,6 +471,7 @@ function buildVectorGlyphMarkup(
   primaryHex: string,
   secondaryHex: string,
   tertiaryHex: string,
+  isDark: boolean,
 ): string {
   let primaryStroke = "#FFFFFF";
   let secondaryStroke = "rgba(255,255,255,0.82)";
@@ -477,8 +483,8 @@ function buildVectorGlyphMarkup(
     primaryStroke = primaryHex;
     secondaryStroke = tertiaryHex;
   } else if (mode === "monochrome") {
-    primaryStroke = "#FFFFFF";
-    secondaryStroke = "rgba(255,255,255,0.86)";
+    primaryStroke = `color-mix(in srgb, ${primaryHex} 68%, ${isDark ? "white" : "black"})`;
+    secondaryStroke = primaryStroke;
   }
 
   const secondaryGroup = meta.secondary
@@ -534,14 +540,20 @@ export function createIconTileElement(
     el.style.setProperty("corner-shape", "round");
   }
 
-  const glyphPx = Math.max(10, Math.round(size * 0.56));
+  const lineIcon = meta.id.startsWith("line-");
+  const glyphPx = Math.max(10, Math.round(size * (lineIcon ? 0.8 : 0.56)));
+  if (lineIcon && mode === "monochrome") {
+    el.dataset.remuIconPack = "line";
+    el.innerHTML = buildVectorGlyphMarkup(meta, glyphPx, mode, primaryHex, secondaryHex, tertiaryHex, isDark);
+    return el;
+  }
   const applyVectorVisual = (): void => {
     el.classList.remove("is-studio3d");
     el.dataset.remuIconPack = "vector";
     if (mode === "monochrome") {
-      el.style.background = `linear-gradient(135deg, ${primaryHex}, ${hexToRgba(primaryHex, isDark ? 0.78 : 0.85)})`;
-      el.style.border = `1px solid rgba(255,255,255,${isDark ? 0.2 : 0.34})`;
-      el.style.boxShadow = `0 1px 3px ${hexToRgba(primaryHex, isDark ? 0.32 : 0.22)}`;
+      el.style.background = hexToRgba(primaryHex, isDark ? 0.2 : 0.12);
+      el.style.border = `1px solid ${hexToRgba(primaryHex, isDark ? 0.42 : 0.32)}`;
+      el.style.boxShadow = "none";
     } else if (mode === "gradient") {
       el.style.background = `linear-gradient(135deg, ${primaryHex}, ${secondaryHex})`;
       el.style.border = `1px solid rgba(255,255,255,${isDark ? 0.22 : 0.34})`;
@@ -557,7 +569,7 @@ export function createIconTileElement(
       el.style.border = `1px solid ${hexToRgba(primaryHex, isDark ? 0.52 : 0.44)}`;
       el.style.boxShadow = "";
     }
-    el.innerHTML = buildVectorGlyphMarkup(meta, glyphPx, mode, primaryHex, secondaryHex, tertiaryHex);
+    el.innerHTML = buildVectorGlyphMarkup(meta, glyphPx, mode, primaryHex, secondaryHex, tertiaryHex, isDark);
   };
 
   const studioUrl = packStyle === "studio3d" ? resolveStudioIconUrl(meta.id) : null;

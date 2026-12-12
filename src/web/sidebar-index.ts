@@ -961,6 +961,8 @@ export class SidebarIndex {
         status: activeSession.running ? mergeStatus(existing?.status ?? "", "running") : existing?.status ?? "",
         isRemote: activeSession.isRemote,
         isBlank: activeSession.isBlank,
+        awaitingSubthreads: existing?.awaitingSubthreads,
+        hasUnreadSubthreads: existing?.hasUnreadSubthreads,
         updatedAtMs: existing?.updatedAtMs,
         rowEl: existing?.rowEl,
       };
@@ -1093,9 +1095,9 @@ export class SidebarIndex {
     }
 
     const rawStatus =
+      row.querySelector<HTMLElement>("[data-session-status]")?.getAttribute("data-session-status") ||
       row.querySelector<HTMLElement>('[class*="timeStatus"] [data-state]')?.getAttribute("data-state") ||
       row.querySelector<HTMLElement>('[class*="trailing"] [data-state]')?.getAttribute("data-state") ||
-      row.querySelector<HTMLElement>("[data-session-status]")?.getAttribute("data-session-status") ||
       "";
     const hiddenTexts = Array.from(row.querySelectorAll<HTMLElement>('[class*="visuallyHidden"]'))
       .map((el) => el.textContent?.trim() ?? "")
@@ -1114,7 +1116,7 @@ export class SidebarIndex {
       : (WEB_STATUS_MAP[rawStatus] ?? "");
     const status = mergeStatus(existing?.status ?? "", mappedStatus);
     const awaitingSubthreads =
-      status !== "running" && (Boolean(existing?.awaitingSubthreads) || isSubagentOnlyOngoing);
+      status !== "running" && (Boolean(existing?.awaitingSubthreads) || hasSubagentRunningLabel);
     const hasUnreadSubthreads = Boolean(existing?.hasUnreadSubthreads) || hasFoldedUnreadSub;
     const isRemote =
       existing?.isRemote ||

@@ -213,7 +213,7 @@ export class IconDecorationManager {
         row.querySelector<HTMLElement>(':scope > [class*="rowActions"]') ??
         row.querySelector<HTMLElement>('[class*="rowActions"]') ??
         row;
-      this.ensureCustomizeTrigger(row, actionsContainer, locale, () =>
+      this.ensureCustomizeTrigger(row, actionsContainer, tr(locale, "projectPickerTitle"), () =>
         this.callbacks.onCustomizeProject(key),
       );
     }
@@ -436,7 +436,7 @@ export class IconDecorationManager {
         innerRow.querySelector<HTMLElement>(':scope > [class*="rowActions"]') ??
         innerRow.querySelector<HTMLElement>('[class*="rowActions"]') ??
         innerRow;
-      this.ensureCustomizeTrigger(row, actionsContainer, locale, () =>
+      this.ensureCustomizeTrigger(row, actionsContainer, tr(locale, "threadPickerTitle"), () =>
         this.callbacks.onCustomizeThread(sid),
       );
     }
@@ -613,13 +613,16 @@ export class IconDecorationManager {
   private ensureCustomizeTrigger(
     rowKeyEl: HTMLElement,
     targetParent: HTMLElement,
-    locale: StudioLocale,
+    label: string,
     onOpen: () => void,
   ): void {
     const rec = this.triggerMounts.get(rowKeyEl);
     if (rec && rec.mount.container.isConnected && rec.mount.container.parentElement === targetParent) {
       const btn = rec.mount.container.querySelector("button");
-      if (btn) btn.title = tr(locale, "customizeBtnTitle");
+      if (btn) {
+        btn.title = label;
+        btn.setAttribute("aria-label", label);
+      }
       return;
     }
     rec?.mount.dispose();
@@ -633,8 +636,8 @@ export class IconDecorationManager {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "remu-customize-trigger";
-    btn.title = tr(locale, "customizeBtnTitle");
-    btn.setAttribute("aria-label", tr(locale, "customizeBtnTitle"));
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
     btn.innerHTML =
       '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
       '<circle cx="13.5" cy="6.5" r="1" fill="currentColor"/><circle cx="17.5" cy="10.5" r="1" fill="currentColor"/>' +
