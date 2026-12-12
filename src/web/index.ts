@@ -1304,7 +1304,7 @@ export function activate(api: CodexHostWebApi): () => void {
   const stopTree = api.threads?.watchTree((tree) => {
     const change = index.updateTree(tree);
     if (change === "tree") scheduleRefresh();
-    else if (change === "activity" && refreshTimer === null) workspaceTabs.syncActivity();
+    else if (change === "activity") workspaceTabs.syncActivity();
   });
 
   // Watch DOM changes in sidebar, theme attributes, live status dots, and panel transitions.

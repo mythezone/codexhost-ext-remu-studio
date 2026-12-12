@@ -2772,6 +2772,10 @@ body[data-ds-dark-theme] .is-unread .remu-proj-count.is-done {
   background: var(--remu-ink-3);
 }
 
+.remu-status-dot[data-remu-status=""] {
+  visibility: hidden;
+}
+
 .remu-status-dot.is-running {
   background: var(--remu-running);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--remu-running) 26%, transparent);

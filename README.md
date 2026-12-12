@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.5.6-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.5.7-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -155,6 +155,9 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.5.7**
+  - 顶部项目和对话标签开启状态排序后，自动换位每 60 秒最多一次。子对话标签使用相同的更新周期。手动切换、置顶和开关排序仍立即生效，拖拽时推迟自动换位。
+  - 状态和未读提示即时更新，运行圆点保留固定位置。排序时移动已有标签，保留标签栏焦点及分屏布局。
 - **v0.5.6**
   - 在内置 IDE 直接预览 PDF，支持从 Markdown 预览点击项目内的 PDF、图片和文本相对链接。文件名可含中文和空格。
   - 通过 CodexHost 分块读取大文件，避免访问另一台机器时误连到浏览器所在设备，或因图片编码后超过单条消息限制而加载失败。

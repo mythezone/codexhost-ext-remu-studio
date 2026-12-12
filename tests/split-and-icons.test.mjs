@@ -574,6 +574,31 @@ test("buildOrderedTabEntries groups tabs into Pinned | Newest Unread | Running |
   );
 });
 
+test("a sort window keeps segment gaps and sibling order stable while live data and pins change", () => {
+  const frame = new tabSortingMod.TabOrderSnapshot();
+  const tabs = ["a", "b"].map((key, i) => ({
+    key, originalIndex: i, isPinned: false, pinIndex: -1, status: "running", activityAtMs: 10 - i, data: key,
+  }));
+  const order = (snapshot, items) => snapshot.order("projects", items, true)
+    .map((e) => e.kind === "divider" ? e.variant : [e.item.key, e.item.status, e.item.data]);
+  const initial = order(frame, tabs);
+  tabs[1] = { ...tabs[1], activityAtMs: 30, data: "live", status: "done" };
+  assert.deepEqual(order(frame, tabs), [initial[0], ["b", "done", "live"]]);
+  assert.deepEqual(order(new tabSortingMod.TabOrderSnapshot(), tabs),
+    [["b", "done", "live"], "segment", initial[0]]);
+  tabs[1] = { ...tabs[1], isPinned: true, pinIndex: 0 };
+  assert.deepEqual(order(frame, tabs), [["b", "done", "live"], "pinned", initial[0]]);
+  assert.deepEqual(order(frame, tabs.slice(0, 1)), [initial[0]]);
+
+  const tree = { parents: { a: "root", b: "root" }, nodes: { a: { updatedAtMs: 2 }, b: { updatedAtMs: 1 } } };
+  const children = (snapshot) => subthreadsMod.buildThreadRelations(tree, snapshot.childActivity)
+    .descendantsOf("root").map((d) => d.id);
+  assert.deepEqual(children(frame), ["a", "b"]);
+  tree.nodes.b.updatedAtMs = 3;
+  assert.deepEqual(children(frame), ["a", "b"]);
+  assert.deepEqual(children(new tabSortingMod.TabOrderSnapshot()), ["b", "a"]);
+});
+
 test("pruneSessionsFromTaskPacks removes archived conversations and metadata without mutating unchanged packs", () => {
   const { packs: p1 } = taskPacksMod.createTaskPack([], {
     projectKey: "proj-a",
