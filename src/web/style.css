@@ -5810,6 +5810,34 @@ body[data-ds-dark-theme] .remu-context-len-pill.is-critical {
   transform: rotate(-90deg);
 }
 
+/* Workspace refreshes can briefly unmount the section action. Keep its space
+   for a short gap, then let a host that lost the capability reclaim it. */
+[data-cx-ext-remu-studio-section-actions] > button[class*="iconButton"][class*="wide"] {
+  animation: none !important;
+}
+
+[data-cx-ext-remu-studio-section-actions]:not(:has(> button[class*="wide"]))::before {
+  content: "";
+  flex: none;
+  width: var(--remu-section-control-width, 28px);
+  height: 16px;
+  color: color-mix(in srgb, var(--dsw-alias-label-secondary) 82%, transparent);
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Cpath d='M8 2V14'/%3E%3Cpath d='M2 8H14'/%3E%3C/svg%3E") center no-repeat;
+  pointer-events: none;
+  animation: remuReleaseSectionSlot 0s 240ms forwards;
+}
+
+@keyframes remuReleaseSectionSlot {
+  to { width: 0; margin-inline-end: -4px; visibility: hidden; }
+}
+
+@media (hover: none), (pointer: coarse) {
+  [data-cx-ext-remu-studio-section-actions] { --remu-section-control-width: 36px; }
+}
+
+[data-phone-drawer] [data-cx-ext-remu-studio-section-actions] { --remu-section-control-width: 36px; }
+
 /* Put the session list after settings without reparenting native controls. */
 [data-cx-ext-remu-studio-logo-row-enhanced] ~ [class*="regionArea"] {
   order: 1;
@@ -7713,6 +7741,17 @@ body[data-ds-dark-theme] .remu-subcount-pill.is-unread {
   overflow-y: auto;
   font-size: 13px;
   line-height: 1.65;
+}
+
+.remu-ide-file-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--remu-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 
 .remu-ide-preview-host.is-markdown pre {

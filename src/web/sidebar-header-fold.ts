@@ -42,6 +42,12 @@ export class SidebarHeaderFoldManager {
       return;
     }
 
+    // Only reserve the section action on hosts that actually offered it.
+    const createSection = sidebar.querySelector(
+      '[class*="sectionHeader"] > [class*="headerActions"] > button[class*="iconButton"][class*="wide"]',
+    );
+    if (createSection?.parentElement) this.ensureChromeMark(createSection.parentElement, "section-actions");
+
     // Hide the redundant native expand/collapse button next to "新会话" — the single right-aligned
     // fold button in `.logoRow` now owns folding/unfolding the entire top-left action block!
     const nativePanelToggle =

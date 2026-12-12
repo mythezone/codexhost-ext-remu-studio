@@ -179,6 +179,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
     void api.storage.set(serializeSettings(settings)).catch(() => undefined);
   };
   const paneIde = new WorkspaceIdeManager({
+    pdfViewer: docEnhancer,
     dom: api.dom,
     backend: api.backend,
     getExtraDirs: (rootPath) =>
@@ -1002,6 +1003,7 @@ export function activate(api: CodexHostWebApi): () => void {
     },
   });
   const workspaceIde = new WorkspaceIdeManager({
+    pdfViewer: docEnhancer,
     dom: api.dom,
     backend: api.backend,
     getExtraDirs: (rootPath) => {

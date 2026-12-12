@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.5.5-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.5.6-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -71,7 +71,7 @@
 - **便捷导航**：`reMU 界面工坊` 设置页左上角新增「← 返回对话」按钮，无需手动点选侧栏对话即可一键回到上次会话。
 
 ### 6. 内置离线 CodeMirror 6 多根目录 IDE & 项目多本地目录
-- **开源离线 CodeMirror 6 工作区 IDE**：直接取代 CodexHost 本地只读文件工作区（远程会话保持原生，并保留右上角一键「原生」回退），支持**直接新建文本文档与文件夹**（含一键新建 `notes.md` / `untitled.txt`）、15+ 编程语言高亮、代码折叠、多光标、查找替换、重命名、删除、全项目全文搜索跳转、Markdown 实时预览、图片预览与 `Ctrl/⌘+S` 原子防冲突保存。
+- **开源离线 CodeMirror 6 工作区 IDE**：直接取代 CodexHost 本地只读文件工作区（远程会话保持原生，并保留右上角一键「原生」回退），支持**直接新建文本文档与文件夹**（含一键新建 `notes.md` / `untitled.txt`）、15+ 编程语言高亮、代码折叠、多光标、查找替换、重命名、删除、全项目全文搜索跳转、Markdown 实时预览、图片与 PDF 预览，以及 `Ctrl/⌘+S` 原子防冲突保存。
 - **单项目多本地目录（补齐原版 Codex 多目录体验）**：在侧栏项目右键菜单、顶部项目标签右键菜单或 IDE 顶栏点击 **「添加 / 管理本地目录…」**，通过系统原生文件夹选择器（macOS / Windows / Linux）或手动路径即可为同一项目挂接多个本地目录；IDE 自动切换为多根目录资源树（可折叠分组、跨目录重名标签互不冲突、跨全部目录过滤与全文检索），并支持一键将项目全部本地目录路径插入当前对话输入框。
 
 ### 7. 跨项目共享 Agent 交互浏览器（持久化 Chrome + 内置 MCP / CDP / CLI）
@@ -98,12 +98,33 @@
 2. 在 CodexHost 中打开 **插件 → 安装 → 上传 ZIP**（或直接拖入 `remu-studio.zip`），启用 **reMU Studio UI**。
 
 ### 方式三：从源码构建并安装到本机
+
+仅源码构建需要 [Node.js LTS（含 npm）](https://nodejs.org/zh-cn/download) 和 [Git](https://git-scm.com/downloads)。先启动本机 CodexHost，再执行下列命令。若只需要生成 ZIP，将最后一行换成 `npm run pack`。
+
 ```bash
 git clone https://github.com/mythezone/codexhost-ext-remu-studio.git
 cd codexhost-ext-remu-studio
-npm install
+npm ci
 npm run install:local
 ```
+
+### 文件预览需要安装什么？
+
+**通过插件市场或 Release ZIP 安装后，打开项目里的 PDF、文本和图片无需再装命令行工具。** ZIP 已包含 EmbedPDF、PDFium WebAssembly 和 CodeMirror 6。CodexHost 官方桌面安装包会启动扩展后端，无需单独安装 Node.js、Python、Poppler 或 Adobe Acrobat。GitHub 自动生成的 `Source code (zip)` 只含源码，请选择名为 `remu-studio.zip` 的安装包。
+
+| 使用场景 | 需要准备什么 |
+| --- | --- |
+| 对话中的本地文件链接 | 右键链接，选择「在 CodexHost 中打开」。文件必须在该会话对应的主机上存在且可读。把项目发给别人时，请一起传输文件，并优先使用 `[报告](docs/report.pdf)` 这样的项目相对路径。 |
+| 内置 IDE 的 Markdown 预览 | 打开 Markdown 文件，点工具栏的眼睛图标进入预览。链接按该文档所在目录解析，例如 `[报告](../docs/报告%20A.pdf)`。文件须位于同一项目根目录内。 |
+| 浏览器或另一台设备连接 CodexHost | 使用支持 WebAssembly、Web Worker 和 gzip 解压的新版浏览器。文件位于运行 CodexHost 的主机上，插件安装包不会复制项目文件。远程会话还需要对端支持工作区文件读取。 |
+| 「用默认应用打开」或「打开所在文件夹」 | 桌面系统需有对应文件的默认应用。macOS 可用「预览」，Windows 可用 Edge。Debian / Ubuntu 桌面可执行 `sudo apt install xdg-utils evince`，再用 `xdg-open ./docs/report.pdf` 检查系统关联。 |
+| 通过 reMU 的共享浏览器访问网页链接 | 仅此功能需要在运行 CodexHost 的机器上安装受支持的浏览器。可从 [Chrome 官网](https://www.google.com/chrome/) 安装，Windows 也可直接使用 Edge，Debian 可执行 `sudo apt install chromium`。自动探测失败时，在「reMU 界面工坊」的「自定义浏览器路径」填写可执行文件的完整路径。 |
+
+**文件链接打不开时**，先在同一会话中打开项目内一个小的 `.txt`，再试同目录的 PDF。
+
+- 两种文件都打不开时，先核对链接、项目目录和运行 CodexHost 的账号是否有读取权限。另一台机器上的 `/Users/用户名/…`、`C:\Users\用户名\…` 等绝对路径需要换成接收方实际路径。
+- 仅 PDF 异常时，在右侧预览栏点击「EmbedPDF」切回原生预览，或在「reMU 界面工坊」关闭「使用 EmbedPDF 取代默认 PDF 预览」。原生正常时，更新 CodexHost 和浏览器并重新导入完整安装包。使用反向代理时，确认同源的扩展静态资源和工作区下载请求能通过。
+- 仅内置 IDE 异常时，点右上角「原生」对照。IDE 支持预览最大 64 MiB 的 PDF、4 MiB 的图片和 12 MiB 的文本。关闭 PDF 增强或引擎加载失败时，IDE 的 PDF 标签提供下载按钮。较大文件的读取通过宿主分块传输，局域网客户端无需配置回环端口。大文本写回仍可能依赖主机的本地服务，跨设备编辑前请先确认保存成功。
 
 ---
 
@@ -134,6 +155,11 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.5.6**
+  - 在内置 IDE 直接预览 PDF，支持从 Markdown 预览点击项目内的 PDF、图片和文本相对链接。文件名可含中文和空格。
+  - 通过 CodexHost 分块读取大文件，避免访问另一台机器时误连到浏览器所在设备，或因图片编码后超过单条消息限制而加载失败。
+  - 修复侧栏「新建分区」短暂消失时搜索和筛选按钮左右跳动、加号反复淡入的问题。
+  - 补充文件预览所需环境、可选组件安装步骤及跨机器路径排查方法。
 - **v0.5.5**
   - 从侧栏项目菜单、顶部项目标签右键菜单或对话标签栏的「＋」打开「项目历史」。按 CH 当前项目归属分页查询，支持搜索已加载的对话标题和加载更早的记录。空白和已归档的对话不在列表中。
   - 侧栏分页、筛选和折叠时保留任务包及置顶关联。仅在另一个可见入口存在时才隐藏重复项，子对话展开按钮不可替换时保留原生入口。

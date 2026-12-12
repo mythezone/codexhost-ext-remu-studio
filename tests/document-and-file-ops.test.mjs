@@ -150,6 +150,38 @@ test("file-ops supports atomic text read/write, optimistic conflict guard, BOM, 
   assert.equal(readUnicode.content, "unicode ok");
 });
 
+test("workspace PDFs cannot be mistaken for editable text even without NUL bytes", async () => {
+  const file = path.join(tempDir, "plain.pdf");
+  await writeFile(file, "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF");
+  await assert.rejects(fileOps.readLocalTextFile(file), { code: "BINARY_FILE" });
+});
+
+test("preview reads large files in bounded Host messages and rejects mixed revisions", async () => {
+  const file = path.join(tempDir, "large.txt");
+  const content = "测试🙂".repeat(160_000);
+  await writeFile(file, content);
+  const backend = {
+    async invoke(method, params) {
+      const result = method === "file.readText"
+        ? await fileOps.readTextForRpc(params.path)
+        : await fileOps.readBinaryChunk(params.path, params.offset);
+      assert.ok(Buffer.byteLength(JSON.stringify(result)) < 2 * 1024 * 1024);
+      return result;
+    },
+  };
+  const text = await docMod.readPreviewText(backend, file);
+  assert.equal(text.content, content);
+  assert.deepEqual(Buffer.from(await docMod.readPreviewBytes(backend, file)), Buffer.from(content));
+  await assert.rejects(fileOps.readBinaryChunk(file, -1), { code: "INVALID_OFFSET" });
+  await assert.rejects(docMod.readPreviewBytes({
+    async invoke(method, params) {
+      const result = await backend.invoke(method, params);
+      if (params.offset === 0) await writeFile(file, content + "changed");
+      return result;
+    },
+  }, file), /changed/i);
+});
+
 test("saving an open file after an external delete requires explicit overwrite", async () => {
   const file = path.join(tempDir, "deleted.txt");
   await writeFile(file, "old");

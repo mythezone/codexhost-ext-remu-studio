@@ -2,13 +2,11 @@
  * Single-instance CodexHost Node backend (`backend/index.mjs`) for reMU Studio UI.
  * Provides:
  * 1) Safe, atomic local text file read/write (`file.readText`, `file.writeText`) with optimistic
- *    concurrency conflict detection, plus a lazy authenticated loopback HTTP helper for large
+ *    concurrency conflict detection, plus a lazy authenticated loopback HTTP helper for saving large
  *    text files (> 1.35 MB up to 12 MB) so edits never trip the 2 MiB JSON-IPC frame limit.
- * 2) Local binary file read (`file.readBinary`) for absolute-path PDF previews that lack a
- *    CodexHost session download scope.
+ * 2) Bounded Host RPC reads (`file.readBinary`) for PDFs and large text files, including LAN clients.
  */
 import { randomBytes } from "node:crypto";
-import { readFile, realpath, stat } from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -16,10 +14,9 @@ import type { BrowserInputEvent } from "../shared/browser-types.js";
 import { CdpBrowserManager } from "./cdp-browser.js";
 import {
   FileOpError,
-  MAX_RPC_TEXT_BYTES,
   MAX_TEXT_FILE_BYTES,
-  readLocalTextFile,
-  resolveLocalFilePath,
+  readBinaryChunk,
+  readTextForRpc,
   writeLocalTextFile,
   type TextFileEncoding,
 } from "./file-ops.js";
@@ -32,6 +29,7 @@ import {
   listWorkspaceDir,
   readWorkspaceImagePreview,
   renameWorkspaceEntry,
+  resolveWorkspaceLink,
   revealWorkspacePath,
   searchWorkspaceFiles,
   searchWorkspaceText,
@@ -47,9 +45,6 @@ interface BackendContext {
   handle(method: string, handler: (params: unknown) => Promise<unknown> | unknown): void;
 }
 
-const MAX_BINARY_FILE_BYTES = 64 * 1024 * 1024;
-const MAX_RPC_BINARY_BYTES = 1_000_000;
-
 function isLoopbackOrigin(origin: string | undefined): boolean {
   if (!origin) return false;
   try {
@@ -61,43 +56,6 @@ function isLoopbackOrigin(origin: string | undefined): boolean {
   } catch {
     return false;
   }
-}
-
-async function resolveLocalBinaryPath(rawPath: string, cwd?: string): Promise<string> {
-  const candidate = resolveLocalFilePath(rawPath, cwd);
-  const attempts = [candidate];
-  const nfc = candidate.normalize("NFC");
-  const nfd = candidate.normalize("NFD");
-  if (nfc !== candidate) attempts.push(nfc);
-  if (nfd !== candidate && nfd !== nfc) attempts.push(nfd);
-
-  let real: string | undefined;
-  let lastErr: unknown;
-  for (const p of attempts) {
-    try {
-      real = await realpath(p);
-      break;
-    } catch (err) {
-      lastErr = err;
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if (code !== "ENOENT") throw err;
-    }
-  }
-  if (!real) {
-    const code = (lastErr as NodeJS.ErrnoException)?.code;
-    if (code === "ENOENT") {
-      throw new FileOpError("NOT_FOUND", `File not found: ${candidate}`);
-    }
-    throw lastErr instanceof Error ? lastErr : new FileOpError("STAT_FAILED", String(lastErr));
-  }
-  const info = await stat(real);
-  if (!info.isFile()) {
-    throw new FileOpError("NOT_A_FILE", "Target path is not a regular file.");
-  }
-  if (info.size > MAX_BINARY_FILE_BYTES) {
-    throw new FileOpError("TOO_LARGE", `File exceeds ${Math.round(MAX_BINARY_FILE_BYTES / 1024 / 1024)} MB limit.`);
-  }
-  return real;
 }
 
 class LocalFileHttpServer {
@@ -172,12 +130,7 @@ class LocalFileHttpServer {
 
     const url = new URL(req.url || "/", "http://127.0.0.1");
 
-    if (
-      req.method === "POST" &&
-      (url.pathname === "/api/file/read" ||
-        url.pathname === "/api/file/write" ||
-        url.pathname === "/api/file/read-binary")
-    ) {
+    if (req.method === "POST" && url.pathname === "/api/file/write") {
       if (req.headers["x-remu-token"] !== this.token) {
         res.writeHead(403, { "Content-Type": "application/json" }).end(JSON.stringify({ error: "Forbidden" }));
         return;
@@ -187,29 +140,6 @@ class LocalFileHttpServer {
           string,
           unknown
         >;
-        if (url.pathname === "/api/file/read") {
-          const result = await readLocalTextFile(
-            String(body.path ?? ""),
-            typeof body.cwd === "string" ? body.cwd : undefined,
-          );
-          res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-          res.end(JSON.stringify(result));
-          return;
-        }
-        if (url.pathname === "/api/file/read-binary") {
-          const real = await resolveLocalBinaryPath(
-            String(body.path ?? ""),
-            typeof body.cwd === "string" ? body.cwd : undefined,
-          );
-          const bytes = await readFile(real);
-          res.writeHead(200, {
-            "Content-Type": "application/octet-stream",
-            "Content-Length": bytes.byteLength,
-            "Cache-Control": "no-store",
-          });
-          res.end(bytes);
-          return;
-        }
         const encoding: TextFileEncoding | undefined =
           body.encoding === "utf-8" || body.encoding === "utf-16le" || body.encoding === "utf-16be"
             ? body.encoding
@@ -268,42 +198,14 @@ export async function activate(ctx: BackendContext): Promise<() => Promise<void>
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
     const filePath = typeof p.path === "string" ? p.path : "";
     const cwd = typeof p.cwd === "string" ? p.cwd : undefined;
-    const result = await readLocalTextFile(filePath, cwd, MAX_TEXT_FILE_BYTES);
-    if (Buffer.byteLength(result.content, "utf8") > MAX_RPC_TEXT_BYTES) {
-      const info = await httpServer.ensureStarted();
-      return {
-        useHttp: true,
-        httpOrigin: info.origin,
-        token: info.token,
-        absolutePath: result.absolutePath,
-        size: result.size,
-      };
-    }
-    return result;
+    return await readTextForRpc(filePath, cwd);
   });
 
   ctx.handle("file.readBinary", async (params) => {
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
     const filePath = typeof p.path === "string" ? p.path : "";
     const cwd = typeof p.cwd === "string" ? p.cwd : undefined;
-    const real = await resolveLocalBinaryPath(filePath, cwd);
-    const info = await stat(real);
-    if (info.size > MAX_RPC_BINARY_BYTES) {
-      const httpInfo = await httpServer.ensureStarted();
-      return {
-        useHttp: true,
-        httpOrigin: httpInfo.origin,
-        token: httpInfo.token,
-        absolutePath: real,
-        size: info.size,
-      };
-    }
-    const bytes = await readFile(real);
-    return {
-      absolutePath: real,
-      size: bytes.byteLength,
-      base64: bytes.toString("base64"),
-    };
+    return await readBinaryChunk(filePath, typeof p.offset === "number" ? p.offset : 0, cwd);
   });
 
   ctx.handle("file.writeText", async (params) => {
@@ -329,6 +231,11 @@ export async function activate(ctx: BackendContext): Promise<() => Promise<void>
   });
 
   // ── Built-in Workspace IDE File System RPC Handlers ──
+
+  ctx.handle("fs.resolveLink", async (params) => {
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    return resolveWorkspaceLink(String(p.root ?? ""), String(p.documentPath ?? ""), String(p.href ?? ""));
+  });
 
   ctx.handle("fs.listDir", async (params) => {
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;

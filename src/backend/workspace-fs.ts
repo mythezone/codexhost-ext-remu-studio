@@ -23,6 +23,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import {
   FileOpError,
+  MAX_RPC_BINARY_BYTES,
   isProbablyBinary,
   readLocalTextFile,
   resolveLocalFilePath,
@@ -150,6 +151,20 @@ export async function resolveInsideWorkspace(
     absolutePath: candidate,
     relativePath: toPosixRel(relCheck),
   };
+}
+
+/** Resolve a Markdown target against its document, including in secondary project roots. */
+export async function resolveWorkspaceLink(root: string, documentPath: string, href: string) {
+  const target = decodeURIComponent(href.split(/[?#]/u, 1)[0]).replace(/\\/gu, "/").trim();
+  if (!target || target.startsWith("/") || target.startsWith("~") || /[:\u0000-\u001f]/u.test(target)) {
+    throw new FileOpError("INVALID_PATH", "Expected a relative file link.");
+  }
+  const dir = path.posix.dirname(documentPath.replace(/\\/gu, "/"));
+  const entry = await resolveInsideWorkspace(root, path.posix.join(dir, target));
+  if (!(await stat(entry.absolutePath)).isFile()) {
+    throw new FileOpError("NOT_A_FILE", "Target is not a regular file.");
+  }
+  return entry;
 }
 
 export async function listWorkspaceDir(
@@ -382,7 +397,10 @@ export async function searchWorkspaceText(
 export async function readWorkspaceImagePreview(
   rawRoot: string,
   relPath: string,
-): Promise<{ readonly dataUrl: string; readonly size: number; readonly mime: string }> {
+): Promise<
+  | { readonly dataUrl: string; readonly size: number; readonly mime: string }
+  | { readonly absolutePath: string; readonly size: number; readonly mtimeMs: number; readonly mime: string }
+> {
   const { absolutePath } = await resolveInsideWorkspace(rawRoot, relPath, false);
   const ext = path.extname(absolutePath).slice(1).toLowerCase();
   const mime = IMAGE_MIMES[ext];
@@ -392,6 +410,9 @@ export async function readWorkspaceImagePreview(
   const info = await stat(absolutePath);
   if (info.size > MAX_IMAGE_PREVIEW_BYTES) {
     throw new FileOpError("TOO_LARGE", `Image exceeds 4 MiB preview limit (${info.size} bytes).`);
+  }
+  if (info.size > MAX_RPC_BINARY_BYTES) {
+    return { absolutePath, size: info.size, mtimeMs: info.mtimeMs, mime };
   }
   const buf = await readFile(absolutePath);
   return {
