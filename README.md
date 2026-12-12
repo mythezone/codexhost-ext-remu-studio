@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.5.7-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.5.8-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -184,6 +184,11 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.5.8**
+  - 切回对话会恢复同一窗格中上次查看的分支。已打开的分支保持打开顺序，需要输入的分支优先显示在菜单中。
+  - 可搜索项目和对话、在当前项目新建草稿、关闭单个标签。关闭只影响当前窗格，后台任务继续运行。
+  - 新增 96 款可搜索的线框图标，允许按浅色和深色分别设置标签底色、顶线及项目默认配色。
+  - 后台运行、待处理和未读提示原位更新。开启状态排序后，项目和对话标签每 60 秒最多自动换位一次。修复状态灯出现时挤动相邻标签，以及浏览器禁用站点存储时扩展无法启动的问题。
 - **v0.5.7**
   - 顶部项目和对话标签开启状态排序后，自动换位每 60 秒最多一次。子对话标签使用相同的更新周期。手动切换、置顶和开关排序仍立即生效，拖拽时推迟自动换位。
   - 状态和未读提示即时更新，运行圆点保留固定位置。排序时移动已有标签，保留标签栏焦点及分屏布局。
