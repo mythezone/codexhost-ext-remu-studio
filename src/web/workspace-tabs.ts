@@ -29,6 +29,8 @@ import {
 } from "./sidebar-index.js";
 import { buildSquadMembers, buildThreadRelations } from "./subthreads.js";
 import type { TabActivity } from "./tab-activity.js";
+import { confirmCachedSessions, createTabPicker, pickerSessions } from "./tab-picker.js";
+import { pickerProjects, readProjectCatalog, type ProjectCatalog } from "./project-catalog.js";
 import { applyConversationTabColors, applyProjectTabColors, createTabLight, type ProjectTabAppearance, type TabLightState } from "./tab-appearance.js";
 import {
   adjacentTab,
@@ -140,6 +142,7 @@ export class WorkspaceTabsController {
   private readonly abort = new AbortController();
 
   private popoverEl: HTMLElement | null = null;
+  private tabPicker: { refresh: () => void; controller: AbortController } | null = null;
   private contextMenuEl: HTMLElement | null = null;
   private ghostEl: HTMLElement | null = null;
   private dropOverlayEl: HTMLElement | null = null;
@@ -283,6 +286,8 @@ export class WorkspaceTabsController {
       "keydown",
       (event: KeyboardEvent) => {
         if (event.key === "Escape") {
+          // Picker inputs handle Escape after checking for an active IME composition.
+          if (event.target instanceof HTMLInputElement && event.target.closest(".remu-tab-picker")) return;
           this.closePopover();
           this.closeContextMenu();
           if (this.activeDrag) this.finishTabDrag(false);
@@ -627,6 +632,8 @@ export class WorkspaceTabsController {
     } else if (this.lastAttemptedNativeOpen) {
       this.lastAttemptedNativeOpen = null;
     }
+
+    this.tabPicker?.refresh();
 
     // Automatically prune archived conversations from ALL panes, project tabs, and Row 3 sub-tabs!
     const prevPrimaryActive = getActiveThreadOfLeaf(findLeaf(this.state.root, this.state.primaryPaneId));
@@ -2027,7 +2034,7 @@ export class WorkspaceTabsController {
       if (scoped) this.startProjectChat(anchor, leaf.id, projectKey);
       else this.openProjectPickerPopover(anchor, leaf.id, true);
     }, false, projectName);
-    const pickThreadBtn = this.stripButton("pickToOpen", (anchor) =>
+    const pickThreadBtn = this.stripButton("openThreadMenu", (anchor) =>
       this.openThreadPickerPopover(anchor, leaf.id, projectKey), true);
 
     if (drafting) {
@@ -2669,126 +2676,89 @@ export class WorkspaceTabsController {
     this.closePopover();
     if (!this.overlayMount) return;
 
-    const pop = document.createElement("div");
-    pop.className = "remu-popover";
-    const search = document.createElement("input");
-    search.type = "search";
-    search.className = "remu-text-input";
-    search.placeholder = tr(this.locale, "searchProjectsOrThreads");
-
-    const list = document.createElement("div");
-    list.className = "remu-popover-list";
-
-    const renderItems = (): void => {
-      list.replaceChildren();
-      const q = search.value.trim().toLowerCase();
-      const projects = [...this.index.projects.values()].filter(
-        (p) => !q || p.label.toLowerCase().includes(q) || (p.hostName ?? "").toLowerCase().includes(q),
-      );
-      if (projects.length === 0) {
-        const empty = document.createElement("div");
-        empty.className = "remu-popover-empty";
-        empty.textContent = tr(this.locale, "noMatchingItems");
-        list.append(empty);
-        return;
-      }
-      for (const proj of projects) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "remu-popover-item";
-        const iconStyle = this.callbacks.resolveProjectIcon(proj.key);
-        if (iconStyle) {
-          btn.append(createIconTileElement(iconStyle, { size: 17, shape: "squircle", isDark: this.isDark }));
-        }
-        const lbl = document.createElement("span");
-        lbl.className = "remu-popover-item-label";
-        lbl.textContent = proj.label;
-        btn.append(lbl);
-        if (proj.hostName) {
-          const meta = document.createElement("span");
-          meta.className = "remu-popover-item-meta";
-          meta.textContent = this.resolveHostLabel(proj.hostName) ?? proj.hostName;
-          btn.append(meta);
-        }
-        btn.addEventListener("click", () => {
-          this.closePopover();
-          if (startChat) this.startProjectChat(anchor, paneId, proj.key);
-          else this.handleSelectProjectTab(paneId, proj.key, anchor);
-        });
-        list.append(btn);
-      }
-    };
-
-    search.addEventListener("input", renderItems);
-    renderItems();
-    pop.append(search, list);
+    const controller = new AbortController();
+    let catalog: ProjectCatalog | undefined;
+    let pending: string | undefined = tr(this.locale, "checkingProjects");
+    const { pop, search, refresh } = createTabPicker({
+      anchor,
+      close: () => this.closePopover(),
+      placeholder: tr(this.locale, "searchProjects"),
+      empty: tr(this.locale, "noMatchingProjects"),
+      noMatches: tr(this.locale, "noMatchingProjects"),
+      pendingMessage: () => pending,
+      items: () => pickerProjects(this.index.projects, catalog).map((project) => ({
+        key: project.key,
+        label: project.label,
+        meta: this.resolveHostLabel(project.hostName),
+        alias: project.hostName,
+        icon: () => {
+          const style = this.callbacks.resolveProjectIcon(project.key);
+          return style && createIconTileElement(style, { size: 17, shape: "squircle", isDark: this.isDark });
+        },
+        select: () => {
+          if (startChat) this.startProjectChat(anchor, paneId, project.key);
+          else this.handleSelectProjectTab(paneId, project.key, anchor);
+        },
+      })),
+    });
+    this.tabPicker = { refresh, controller };
     this.mountPopover(pop, anchor);
-    search.focus();
+    search.focus({ preventScroll: true });
+    void readProjectCatalog(controller.signal).then((snapshot) => {
+      catalog = snapshot;
+      pending = undefined;
+    }, () => {
+      pending = tr(this.locale, "projectCheckUnavailable");
+    }).finally(() => {
+      if (this.popoverEl === pop) refresh();
+    });
   }
 
   private openThreadPickerPopover(anchor: HTMLElement, paneId: string, projectKey?: string): void {
     this.closePopover();
     if (!this.overlayMount) return;
 
-    const pop = document.createElement("div");
-    pop.className = "remu-popover";
-
-    const list = document.createElement("div");
-    list.className = "remu-popover-list";
-
-    const sessions =
-      projectKey && projectKey !== UNGROUPED_PROJECT_KEY
-        ? (this.index.projects.get(projectKey)?.sessionIds ?? [])
-            .filter((id) => !this.index.isArchived(id))
-            .map((id) => this.index.sessions.get(id))
-            .filter((s): s is IndexedSession => {
-              if (!s) return false;
-              if (
-                isUnclassifiedProjectKey(projectKey, this.index.projects) &&
-                !isUnclassifiedProjectKey(s.projectKey, this.index.projects)
-              ) {
-                return false;
-              }
-              return true;
-            })
-        : [...this.index.sessions.values()]
-            .filter(
-              (s) =>
-                !this.index.isArchived(s.id) &&
-                (projectKey === UNGROUPED_PROJECT_KEY
-                  ? isUnclassifiedProjectKey(s.projectKey, this.index.projects)
-                  : true),
-            )
-            .slice(0, 30);
-
-    if (!sessions.some((s) => !s.isBlank)) list.textContent = tr(this.locale, "noProjectChats");
-    for (const sess of sessions) {
-      if (sess.isBlank) continue;
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "remu-popover-item";
-      const customIcon = this.settings.threadIcons[sess.id];
-      if (customIcon) {
-        btn.append(createIconTileElement(customIcon, { size: 16, shape: "circle", isDark: this.isDark }));
-      }
-      const lbl = document.createElement("span");
-      lbl.className = "remu-popover-item-label";
-      lbl.textContent = sess.title || tr(this.locale, "untitledThread");
-      btn.append(lbl);
-      if (sess.status) {
-        const dot = document.createElement("span");
-        dot.className = `remu-status-dot is-${sess.status}`;
-        btn.append(dot);
-      }
-      btn.addEventListener("click", () => {
-        this.closePopover();
-        this.navigatePaneToThread(paneId, sess.projectKey || projectKey || UNGROUPED_PROJECT_KEY, sess.id);
-      });
-      list.append(btn);
-    }
-
-    pop.append(list);
+    const scoped = projectKey && projectKey !== UNGROUPED_PROJECT_KEY;
+    const candidates = () => pickerSessions(this.index, projectKey);
+    const cached = candidates().filter((s) => s.cacheOnly).map((s) => s.id);
+    const controller = new AbortController();
+    let confirmed = new Set<string>();
+    let pending = cached.length ? tr(this.locale, "checkingThreads") : undefined;
+    const { pop, search, refresh } = createTabPicker({
+      anchor,
+      close: () => this.closePopover(),
+      placeholder: tr(this.locale, projectKey ? "searchThreadTitles" : "searchAllThreads"),
+      empty: tr(this.locale, projectKey ? "noProjectChats" : "noMatchingThreads"),
+      noMatches: tr(this.locale, "noMatchingThreads"),
+      pendingMessage: () => pending,
+      initialLimit: scoped ? undefined : 30,
+      items: () => candidates().filter((s) => !s.cacheOnly || confirmed.has(s.id)).map((session) => ({
+        key: session.id,
+        label: session.title || tr(this.locale, "untitledThread"),
+        meta: !projectKey ? this.index.projects.get(session.projectKey)?.label : undefined,
+        status: session.status,
+        icon: () => {
+          const style = this.settings.threadIcons[session.id];
+          return style && createIconTileElement(style, { size: 16, shape: "circle", isDark: this.isDark });
+        },
+        select: () => this.navigatePaneToThread(paneId, session.projectKey || projectKey || UNGROUPED_PROJECT_KEY, session.id),
+      })),
+    });
+    this.tabPicker = { refresh, controller };
     this.mountPopover(pop, anchor);
+    search.focus({ preventScroll: true });
+    if (cached.length) {
+      const timeout = window.setTimeout(() => controller.abort(), 5000);
+      void confirmCachedSessions(cached, controller.signal).then((ids) => {
+        confirmed = ids;
+        pending = undefined;
+      }, () => {
+        pending = tr(this.locale, "threadCheckUnavailable");
+      }).finally(() => {
+        window.clearTimeout(timeout);
+        if (this.popoverEl === pop) refresh();
+      });
+    }
   }
 
   private openLayoutPresetPopover(anchor: HTMLElement): void {
@@ -2888,12 +2858,18 @@ export class WorkspaceTabsController {
       align === "right"
         ? Math.max(8, Math.min(rect.right - pr.width, window.innerWidth - pr.width - 8))
         : Math.max(8, Math.min(rect.left, window.innerWidth - pr.width - 8));
-    const top = Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - pr.height - 8));
+    // A picker may open with a single loading row and grow as cached titles are confirmed.
+    const picker = pop.classList.contains("remu-tab-picker");
+    const height = picker ? Math.max(pr.height, 180) : pr.height;
+    const top = Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - height - 8));
     pop.style.left = `${Math.round(left)}px`;
     pop.style.top = `${Math.round(top)}px`;
+    if (picker) pop.style.maxHeight = `calc(100dvh - ${Math.round(top) + 8}px)`;
   }
 
   private closePopover(): void {
+    this.tabPicker?.controller.abort();
+    this.tabPicker = null;
     this.popoverEl?.remove();
     this.popoverEl = null;
   }

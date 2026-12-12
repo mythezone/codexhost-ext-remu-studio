@@ -17,6 +17,8 @@ export interface IndexedProject {
   isRemoteFallback?: boolean;
   /** True when the project (collapsed or expanded) contains at least one finished-unread conversation or sub-thread. */
   hasUnread?: boolean;
+  /** Known only from this device's metadata, not a current workspace row or active workspace. */
+  cacheOnly?: boolean;
   expanded: boolean;
   sessionIds: string[];
   rowEl?: HTMLElement;
@@ -38,6 +40,8 @@ export interface IndexedSession {
   hasUnreadSubthreads?: boolean;
   isRemote: boolean;
   isBlank?: boolean;
+  /** Search must verify cached titles that have no current sidebar, active session or tree entry. */
+  cacheOnly?: boolean;
   updatedAtMs?: number;
   rowEl?: HTMLElement;
 }
@@ -317,6 +321,12 @@ function readSelectedHostTabName(sidebar: HTMLElement): string | undefined {
 
 const MANUAL_ARCHIVE_GRACE_MS = 2500;
 
+export function archivedRow(row?: HTMLElement): boolean {
+  if (!row) return false;
+  return row.matches('.archived, [class*="_archived_"], [data-archived="true"]') ||
+    /已归档|\barchived\b/i.test(row.getAttribute("aria-description") ?? "");
+}
+
 export class SidebarIndex {
   readonly projects = new Map<string, IndexedProject>();
   readonly sessions = new Map<string, IndexedSession>();
@@ -378,6 +388,12 @@ export class SidebarIndex {
     return this.manualArchivedAt.has(sessionId);
   }
 
+  // A pending archive can precede the next tree update. Keep this extra check
+  // local to navigation suggestions, which must never prune pins or task packs.
+  isPendingArchive(sessionId: string): boolean {
+    return this.manualArchivedAt.has(sessionId);
+  }
+
   /**
    * Immediately mark a session as archived (e.g. after clicking native Archive, observing an
    * expanded-project disappearance, or catching CodexHost's archived-thread error toast).
@@ -407,6 +423,7 @@ export class SidebarIndex {
 
   updateTree(snapshot: ThreadTreeData | null | undefined): void {
     if (!snapshot) return;
+    const previous = this.rawTree;
     this.rawTree = {
       parents: snapshot.parents && typeof snapshot.parents === "object" ? snapshot.parents : {},
       handoffs: snapshot.handoffs && typeof snapshot.handoffs === "object" ? snapshot.handoffs : {},
@@ -419,8 +436,8 @@ export class SidebarIndex {
           delete this.cache.sessions[sid];
           cacheDirty = true;
         }
-      } else if (node.archived === false && this.manualArchivedAt.has(sid)) {
-        // Thread was explicitly unarchived -> restore immediately!
+      } else if (node.archived === false && previous.nodes[sid]?.archived === true) {
+        // An actual restore, not another copy of the pre-archive snapshot.
         this.manualArchivedAt.delete(sid);
       }
     }
@@ -456,6 +473,7 @@ export class SidebarIndex {
       if (hostId && meta.hostName) hostNameByHostId.set(hostId, meta.hostName);
       nextProjects.set(key, {
         key,
+        cacheOnly: true,
         label: meta.label,
         hostId,
         hostName: meta.hostName,
@@ -478,6 +496,7 @@ export class SidebarIndex {
       const prevLive = this.sessions.get(id);
       nextSessions.set(id, {
         id,
+        cacheOnly: true,
         title: meta.title,
         projectKey: meta.projectKey || UNGROUPED_PROJECT_KEY,
         harnessId: meta.harnessId,
@@ -804,6 +823,7 @@ export class SidebarIndex {
       const status: SessionLiveStatus =
         node.status === "waiting" ? "waiting" : node.status === "running" ? "running" : "";
       if (existing) {
+        if (node.archived === false) existing.cacheOnly = false;
         if (!existing.title && node.title) existing.title = node.title;
         if (!existing.harnessId && node.harnessId) existing.harnessId = node.harnessId;
         if (isUnclassifiedProjectKey(existing.projectKey, nextProjects)) {
@@ -930,6 +950,7 @@ export class SidebarIndex {
           if (inferredHostName && !proj.hostName) proj.hostName = inferredHostName;
         }
 
+        if (activeSession.workspaceId === projectKey) proj.cacheOnly = false;
         const prevProjCache = this.cache.projects[projectKey];
         if (
           !prevProjCache ||
@@ -1142,6 +1163,7 @@ export class SidebarIndex {
   }
 
   private syncSessionCache(session: IndexedSession): boolean {
+    if (archivedRow(session.rowEl)) return false;
     const prev = this.cache.sessions[session.id];
     // Never downgrade a previously classified session back into UNGROUPED or remote fallback ("未归类") in cache.
     const nextProjectKey =

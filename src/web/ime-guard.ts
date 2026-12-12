@@ -11,6 +11,7 @@ const POST_COMPOSITION_GUARD_MS = 140;
 export interface ImeEnterGuardOptions {
   readonly onCommit: () => void;
   readonly onCancel?: () => void;
+  readonly onStep?: (step: -1 | 1) => void;
   readonly stopPropagation?: boolean;
 }
 
@@ -35,6 +36,13 @@ export function attachImeInputKeys(
     const isActivelyComposing = composing || e.isComposing || e.keyCode === 229;
     const justEndedComposition =
       !isActivelyComposing && lastCompositionEndAt > 0 && performance.now() - lastCompositionEndAt < POST_COMPOSITION_GUARD_MS;
+
+    if (opts.onStep && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      if (isActivelyComposing || justEndedComposition) return;
+      e.preventDefault();
+      opts.onStep(e.key === "ArrowUp" ? -1 : 1);
+      return;
+    }
 
     if (e.key === "Enter") {
       if (isActivelyComposing) {

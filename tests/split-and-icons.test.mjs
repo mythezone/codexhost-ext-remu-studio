@@ -30,6 +30,9 @@ const subthreadsMod = await importTs("src/web/subthreads.ts");
 const contextPillMod = await importTs("src/web/context-length-pill.ts");
 const enterGuardMod = await importTs("src/web/composer-enter-guard.ts");
 const tabSortingMod = await importTs("src/web/tab-sorting.ts");
+const { confirmCachedSessions, filterPickerItems, pickerSessions } = await importTs("src/web/tab-picker.ts");
+const { pickerProjects, readProjectCatalog } = await importTs("src/web/project-catalog.ts");
+const { attachImeInputKeys } = await importTs("src/web/ime-guard.ts");
 const taskPacksMod = await importTs("src/shared/task-packs.ts");
 const { TabActivity } = await importTs("src/web/tab-activity.ts");
 
@@ -716,6 +719,190 @@ test("classifyComposerEnterKey enforces Enter=newline and Cmd+Enter(macOS)/Ctrl+
   assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, isComposing: true }), "pass");
   assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, hasHighlightedTriggerMenu: true }), "pass");
   assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, key: "a" }), "pass");
+});
+
+test("picker search matches titles, host aliases and project names across the entire list", () => {
+  const items = Array.from({ length: 32 }, (_, i) => ({ label: "记录 " + i }));
+  const last = { label: "RM003  标定结果", meta: "远程工作区", alias: "DevBox" };
+  items.push(last);
+  assert.deepEqual(filterPickerItems(items, " ", 30), items.slice(0, 30));
+  assert.deepEqual(filterPickerItems(items, "标定 ｒＭ００３ ", 30), [last]);
+  assert.deepEqual(filterPickerItems(items, "远程   devbox"), [last]);
+  assert.deepEqual(filterPickerItems(items, "记录", 30), items.slice(0, 32));
+  assert.deepEqual(filterPickerItems(items, "记录 远程"), []);
+  assert.deepEqual(filterPickerItems(items, ""), items);
+});
+
+test("picker keyboard navigation gives IME candidates priority over moving or opening a tab", () => {
+  const input = new EventTarget();
+  const actions = [];
+  const detach = attachImeInputKeys(input, {
+    onStep: (step) => actions.push(step),
+    onCommit: () => actions.push("open"),
+    onCancel: () => actions.push("cancel"),
+  });
+  const send = (key, keyCode = 0) =>
+    input.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key, keyCode }));
+  send("ArrowDown");
+  send("ArrowUp");
+  send("Enter");
+  send("Escape");
+  assert.deepEqual(actions, [1, -1, "open", "cancel"]);
+  actions.length = 0;
+  assert.equal(send("ArrowDown", 229), true);
+  input.dispatchEvent(new Event("compositionstart"));
+  for (const key of ["ArrowDown", "ArrowUp", "Enter", "Escape"]) assert.equal(send(key), true);
+  input.dispatchEvent(new Event("compositionend"));
+  assert.equal(send("Enter"), false);
+  assert.deepEqual(actions, []);
+  detach();
+});
+
+test("project picker requires live IDs for cached names, preserves empty projects and skips archives", () => {
+  const projects = new Map();
+  const add = (key, extras = {}) => projects.set(key, { key, label: "same", sessionIds: [], cacheOnly: true, ...extras });
+  add("visible", { cacheOnly: false });
+  add("obsolete");
+  add("empty");
+  add("archived");
+  add("archivedRow", { cacheOnly: false, rowEl: { matches: () => true } });
+  add("fallback", { isRemoteFallback: true, label: "未归类", hostName: "old" });
+  const catalog = new Map([
+    ["empty", { title: "renamed" }],
+    ["archived", { title: "same", archived: true }],
+    ["fallback", { title: "host", remote: { displayName: "new" } }],
+  ]);
+  assert.deepEqual(pickerProjects(projects).map((p) => p.key), ["visible"]);
+  const visible = pickerProjects(projects, catalog);
+  assert.deepEqual(visible.map((p) => p.key), ["visible", "empty", "fallback"]);
+  assert.deepEqual(visible.map((p) => p.label), ["same", "renamed", "未归类"]);
+  assert.equal(visible[2].hostName, "new");
+  assert.equal(projects.get("fallback").hostName, "old");
+});
+
+test("project snapshot uses one same-origin stream and fails closed on cancellation or a bad baseline", async () => {
+  const base = "https://example.org/codex/";
+  const original = { window: globalThis.window, WebSocket: globalThis.WebSocket };
+  const sockets = [];
+  globalThis.window = { location: new URL(base), setTimeout, clearTimeout };
+  globalThis.WebSocket = class {
+    constructor(url) {
+      assert.equal(url.href, "wss://example.org/codex/api/remote.mux");
+      sockets.push(this);
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(data) {
+      this.frame = JSON.parse(data);
+      assert.equal(this.frame.endpoint, "workspace/follow");
+      assert.equal(this.frame.type, "open");
+    }
+    baseline(items, streamId = this.frame.streamId) {
+      this.onmessage({ data: JSON.stringify({ type: "item", streamId, value: { type: "baseline", value: { items } } }) });
+    }
+    close() { this.closed = true; }
+  };
+  try {
+    const controller = new AbortController();
+    const request = () => readProjectCatalog(controller.signal, base);
+    await assert.rejects(readProjectCatalog(controller.signal, "https://other.test/"), /origin/);
+    assert.equal(sockets.length, 0);
+    const ready = request();
+    await Promise.resolve();
+    sockets[0].baseline([], "another-stream");
+    sockets[0].baseline([{ workspaceId: "codex-project:a", title: "first" }]);
+    assert.equal((await ready).get("codex-project:a").title, "first");
+    for (const items of [[], [{ title: "missing ID" }], [{ workspaceId: "remote-workspace:bad", title: "bad" }]]) {
+      const invalid = request();
+      await Promise.resolve();
+      sockets.at(-1).baseline(items);
+      await assert.rejects(invalid, /workspace list/);
+    }
+    const disconnected = request();
+    sockets.at(-1).onclose();
+    await assert.rejects(disconnected, /unavailable/);
+    const pending = request();
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    await assert.rejects(request(), { name: "AbortError" });
+    assert.ok(sockets.every((socket) => socket.closed));
+  } finally {
+    Object.assign(globalThis, original);
+  }
+});
+
+test("thread picker respects project membership, fallback buckets, archives and blank sessions", () => {
+  const { UNGROUPED_PROJECT_KEY } = sidebarMod;
+  const index = {
+    projects: new Map([
+      ["a", { sessionIds: ["b", "gone", "draft", "a", "archived", "pending", "hidden", "restorable"] }],
+      ["remote", { sessionIds: ["fallback", "a"], isRemoteFallback: true }],
+    ]),
+    sessions: new Map([
+      ["a", { id: "a", projectKey: "a" }],
+      ["b", { id: "b", projectKey: "a" }],
+      ["draft", { id: "draft", projectKey: "a", isBlank: true }],
+      ["archived", { id: "archived", projectKey: "a" }],
+      ["pending", { id: "pending", projectKey: "a" }],
+      ["hidden", { id: "hidden", projectKey: "a", rowEl: { matches: () => true } }],
+      ["restorable", { id: "restorable", projectKey: "a", rowEl: {
+        matches: () => false, getAttribute: () => "已归档的对话无法打开",
+      } }],
+      ["fallback", { id: "fallback", projectKey: "remote" }],
+      ["other", { id: "other", projectKey: UNGROUPED_PROJECT_KEY }],
+    ]),
+    isArchived: (id) => id === "archived",
+    isPendingArchive: (id) => id === "pending",
+  };
+  const ids = (key) => pickerSessions(index, key).map((s) => s.id);
+  assert.deepEqual(ids("a"), ["b", "a"]);
+  assert.deepEqual(ids("missing"), []);
+  assert.deepEqual(ids("remote"), ["fallback"]);
+  assert.deepEqual(ids(UNGROUPED_PROJECT_KEY), ["fallback", "other"]);
+  assert.deepEqual(ids(), ["a", "b", "fallback", "other"]);
+});
+
+test("cache-only picker candidates need positive confirmation, even for a later remote page", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url.href, "https://example.org/codex/api/session/list");
+    assert.equal(init.mode, "same-origin");
+    const { method, payload } = JSON.parse(init.body);
+    assert.equal(method, "session/list");
+    const { includeArchived, cursor } = payload.args._request;
+    assert.equal(includeArchived, false);
+    const value = cursor ? {
+      items: [{ sessionId: "web-remote:live" }, { sessionId: "restored", archived: true }],
+      nextCursor: "next",
+    } : {
+      items: [{ sessionId: "live" }, { sessionId: "archived" }, { sessionId: "draft", blank: true }],
+      archivedSessionIds: ["archived"],
+      nextCursor: "next",
+    };
+    return Response.json({ result: { ok: true, value } });
+  });
+  const abort = new AbortController();
+  const ids = ["live", "stale", "draft", "archived", "restored", "web-remote:live"];
+  const base = "https://example.org/codex/";
+  assert.deepEqual([...await confirmCachedSessions(ids, abort.signal, base)], ["live", "web-remote:live"]);
+  assert.equal(request.mock.callCount(), 2, "stop on a repeated cursor");
+  await confirmCachedSessions(["live"], abort.signal, base);
+  assert.equal(request.mock.callCount(), 3, "stop when all candidates are confirmed");
+  abort.abort();
+  await confirmCachedSessions(ids, abort.signal, base);
+  assert.equal(request.mock.callCount(), 3, "a closed picker should not start a request");
+});
+
+test("an old live tree cannot undo a pending archive, and an explicit restore reappears", () => {
+  const index = new sidebarMod.SidebarIndex();
+  const scan = (archived) => {
+    index.updateTree({ nodes: { thread: { archived, title: "example" } }, parents: {}, handoffs: {} });
+    index.scan({ querySelector: () => null }, null);
+    return pickerSessions(index).map((s) => s.id);
+  };
+  assert.deepEqual(scan(false), ["thread"]);
+  index.markArchived("thread");
+  assert.deepEqual(scan(false), []);
+  assert.deepEqual(scan(true), []);
+  assert.deepEqual(scan(false), ["thread"]);
 });
 
 test("buildOrderedTabEntries groups tabs into Pinned | Newest Unread | Running | Viewed segments", () => {

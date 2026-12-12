@@ -3509,6 +3509,48 @@ html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="composer-dock"] [data-c
   min-width: 176px;
 }
 
+.remu-tab-picker {
+  box-sizing: border-box;
+  width: min(300px, 100vw - 16px);
+  min-width: 0;
+  max-height: calc(100dvh - 16px);
+}
+
+.remu-tab-search {
+  position: relative;
+  flex: none;
+}
+
+.remu-tab-search > svg {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--remu-ink-3);
+  pointer-events: none;
+}
+
+.remu-tab-search .remu-text-input {
+  padding-left: 31px;
+}
+
+.remu-tab-picker .remu-popover-item {
+  box-sizing: border-box;
+  flex: none;
+}
+
+.remu-tab-picker .remu-popover-item-meta {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remu-tab-picker .remu-popover-item[aria-selected="true"] {
+  background: var(--remu-accent-soft);
+  color: var(--remu-accent);
+}
+
 .remu-popover-list {
   max-height: 290px;
   overflow-y: auto;
