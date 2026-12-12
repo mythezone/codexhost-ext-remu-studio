@@ -24,11 +24,13 @@ import {
   isUnclassifiedProjectKey,
   type IndexedProject,
   type IndexedSession,
+  type SessionLiveStatus,
   type SidebarIndex,
   type WebActiveSessionInfo,
 } from "./sidebar-index.js";
 import { buildSquadMembers, buildThreadRelations } from "./subthreads.js";
 import type { TabActivity } from "./tab-activity.js";
+import { isRemoteTab, RemoteTabActivity } from "./remote-tab-activity.js";
 import { confirmCachedSessions, createTabPicker, pickerSessions } from "./tab-picker.js";
 import { pickerProjects, readProjectCatalog, type ProjectCatalog } from "./project-catalog.js";
 import { applyConversationTabColors, applyProjectTabColors, createTabLight, type ProjectTabAppearance, type TabLightState } from "./tab-appearance.js";
@@ -174,6 +176,15 @@ export class WorkspaceTabsController {
   private settings!: RemuStudioSettings;
   private index!: SidebarIndex;
   private tabActivity!: TabActivity;
+  private remoteFrame?: number;
+  private readonly remoteActivity = new RemoteTabActivity(() => {
+    if (this.remoteFrame !== undefined) return;
+    this.remoteFrame = requestAnimationFrame(() => {
+      this.remoteFrame = undefined;
+      this.syncActivity("host");
+      this.tabPicker?.refresh();
+    });
+  });
   private visibleThreadId?: string;
   private isDark = false;
   private locale: StudioLocale = "zh-CN";
@@ -756,8 +767,41 @@ export class WorkspaceTabsController {
     return leaves.length > 1 && !this.state.maximizedPaneId;
   }
 
+  private syncRemoteTabs(leaves: PaneLeafNode[], rel: ReturnType<typeof buildThreadRelations>): void {
+    const ids = new Set<string>();
+    const viewed = new Set<string>();
+    const roots = new Set<string>();
+    const add = (id: string): void => {
+      if (isRemoteTab(id) && !this.index.isArchived(id) && !this.index.isPendingArchive(id)) ids.add(id);
+    };
+    for (const leaf of leaves) {
+      for (const project of leaf.projects) {
+        for (const id of project.threadIds) {
+          if (!isRemoteTab(id)) continue;
+          add(id);
+          const root = rel.rootOf(id);
+          if (roots.has(root)) continue;
+          roots.add(root);
+          add(root);
+          for (const child of rel.descendantsOf(root)) add(child.id);
+        }
+      }
+      if (document.hidden || this.draftProjects.has(leaf.id)) continue;
+      if (this.state.maximizedPaneId && leaf.id !== this.state.maximizedPaneId) continue;
+      const active = leaf.id === this.state.primaryPaneId ? this.visibleThreadId : getActiveThreadOfLeaf(leaf);
+      if (active) viewed.add(active);
+    }
+    this.remoteActivity.sync(ids, viewed);
+  }
+
+  private sessionStatus(id: string): SessionLiveStatus {
+    const native = this.index.sessions.get(id)?.status;
+    if (native === "waiting" || native === "running") return native;
+    return this.remoteActivity.status(id) ?? native ?? "";
+  }
+
   private conversationTabThreadStatus(id: string) {
-    const sessionStatus = this.index.sessions.get(id)?.status;
+    const sessionStatus = this.sessionStatus(id);
     const treeStatus = this.index.tree.nodes[id]?.status;
     const hostStatus = this.tabActivity.status(id);
     if (sessionStatus === "waiting" || treeStatus === "waiting" || hostStatus === "waiting") return "waiting";
@@ -767,7 +811,7 @@ export class WorkspaceTabsController {
 
   private conversationTabThreadUnread(id: string): boolean {
     return id !== this.visibleThreadId && (
-      this.index.sessions.get(id)?.status === "done" || this.tabActivity.isUnread(id)
+      this.sessionStatus(id) === "done" || this.tabActivity.isUnread(id)
     );
   }
 
@@ -810,6 +854,7 @@ export class WorkspaceTabsController {
 
     // Build a lightweight fingerprint so we don't thrash DOM on unrelated mutations.
     const rel = buildThreadRelations(this.index.tree);
+    this.syncRemoteTabs(leaves, rel);
     const tabMetaFingerprint = leaves
       .map((l) => {
         const activeTid = getActiveThreadOfLeaf(l) ?? "";
@@ -1257,7 +1302,7 @@ export class WorkspaceTabsController {
 
       const considerSession = (tid: string): void => {
         const s = this.index.sessions.get(tid);
-        const st = s?.status ?? "";
+        const st = this.sessionStatus(tid);
         const ts = this.getSessionActivityMs(tid);
         if (ts > latestActivityMs) latestActivityMs = ts;
         if (st === "waiting") {
@@ -1277,7 +1322,7 @@ export class WorkspaceTabsController {
           const ts = this.getSessionActivityMs(tid);
           if (ts > latestActivityMs) latestActivityMs = ts;
           if (!projStatus) {
-            const st = this.index.sessions.get(tid)?.status ?? "";
+            const st = this.sessionStatus(tid);
             if (st === "waiting" || st === "running" || st === "done") {
               projStatus = st;
             }
@@ -2774,7 +2819,7 @@ export class WorkspaceTabsController {
         key: session.id,
         label: session.title || tr(this.locale, "untitledThread"),
         meta: !projectKey ? this.index.projects.get(session.projectKey)?.label : undefined,
-        status: session.status,
+        status: this.sessionStatus(session.id),
         icon: () => {
           const style = this.settings.threadIcons[session.id];
           return style && createIconTileElement(style, { size: 16, shape: "circle", isDark: this.isDark });
@@ -2944,7 +2989,7 @@ export class WorkspaceTabsController {
       const title = sess?.title || node?.title || fallbackMeta?.title || tr(this.locale, "untitledThread");
       const harnessId = sess?.harnessId || node?.harnessId || fallbackMeta?.harnessId;
       let status: string =
-        sess?.status ||
+        this.sessionStatus(id) ||
         (node?.status === "waiting" ? "waiting" : node?.status === "running" ? "running" : "");
       if (!status && sess?.awaitingSubthreads) status = "awaiting-subs";
       out.push({ id, title, harnessId, status });
@@ -3587,6 +3632,7 @@ export class WorkspaceTabsController {
   }
 
   private hideChrome(): void {
+    this.remoteActivity.pause();
     if (this.singleMount) this.singleMount.container.hidden = true;
     if (this.splitMount) this.splitMount.container.hidden = true;
     if (this.iframeMount) this.iframeMount.container.hidden = true;
@@ -3608,6 +3654,9 @@ export class WorkspaceTabsController {
   }
 
   private teardownMounts(): void {
+    this.remoteActivity.pause();
+    if (this.remoteFrame !== undefined) cancelAnimationFrame(this.remoteFrame);
+    this.remoteFrame = undefined;
     this.closePopover();
     this.closeContextMenu();
     this.finishTabDrag(false);

@@ -1,3 +1,4 @@
+import { sessionPages } from "./session-list.js";
 import { createUiIconSvg } from "../shared/ui-icons.js";
 import { attachImeInputKeys } from "./ime-guard.js";
 import { UNGROUPED_PROJECT_KEY, archivedRow, isUnclassifiedProjectKey, type IndexedSession, type SidebarIndex } from "./sidebar-index.js";
@@ -30,41 +31,6 @@ export function pickerSessions(
   ));
 }
 
-interface SessionPage {
-  items: Array<{ sessionId: string; blank?: boolean; archived?: boolean }>;
-  archivedSessionIds?: string[];
-  nextCursor?: string | null;
-}
-
-async function* sessionPages(signal: AbortSignal, baseUrl: string): AsyncGenerator<SessionPage> {
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  while (!signal.aborted) {
-    const response = await fetch(new URL("./api/session/list", baseUrl), {
-      method: "POST",
-      mode: "same-origin",
-      credentials: "same-origin",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        type: "client-request",
-        rpcId: crypto.randomUUID?.() ?? "remu-picker-" + Date.now(),
-        method: "session/list",
-        payload: { args: { _request: { includeArchived: false, cursor } } },
-      }),
-      signal,
-    });
-    if (!response.ok) throw new Error("Session list unavailable");
-    const { result } = await response.json();
-    const page = result?.value;
-    if (!result?.ok || !Array.isArray(page?.items)) throw new Error("Invalid session list");
-    yield page;
-    cursor = page.nextCursor;
-    if (!cursor) break;
-    if (typeof cursor !== "string" || seen.has(cursor)) break;
-    seen.add(cursor);
-  }
-}
-
 /** Only confirm cached titles against the live, paginated local + remote list. */
 export async function confirmCachedSessions(
   ids: readonly string[],
@@ -74,7 +40,7 @@ export async function confirmCachedSessions(
   const pending = new Set(ids);
   const confirmed = new Set<string>();
   if (!pending.size) return confirmed;
-  for await (const page of sessionPages(signal, baseUrl)) {
+  for await (const page of sessionPages(false, signal, baseUrl)) {
     for (const { sessionId, blank, archived } of page.items) {
       if (!blank && !archived && pending.delete(sessionId)) confirmed.add(sessionId);
     }
