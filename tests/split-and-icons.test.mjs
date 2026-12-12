@@ -203,6 +203,50 @@ test("sub-thread relation builder folds nested children and handoff chains safel
   assert.equal(rel.rootOf("gc1"), "root");
 });
 
+test("open sub-tabs keep Main, follow opening order and ignore missing or archived branches", () => {
+  const index = {
+    sessions: new Map(),
+    tree: {
+      parents: { first: "root", next: "root", nested: "first", old: "root" },
+      handoffs: {},
+      nodes: {
+        root: { title: "Parent" },
+        first: { updatedAtMs: 10 },
+        next: { updatedAtMs: 50 },
+        nested: { updatedAtMs: 20 },
+        old: { archived: true },
+      },
+    },
+  };
+  const ids = (current, opened) => subthreadsMod.visibleSubthreadTabs(
+    subthreadsMod.buildSquadMembers(current, index),
+    opened && new Set(opened),
+  ).map((item) => item.id);
+  assert.deepEqual(ids("root"), []);
+  assert.deepEqual(ids("root", ["old", "missing"]), []);
+  assert.deepEqual(ids("nested"), ["root", "nested"]);
+  assert.deepEqual(ids("root", ["first", "next"]), ["root", "first", "next"]);
+  assert.deepEqual(ids("next", ["first", "old", "next"]), ["root", "first", "next"]);
+  assert.deepEqual(ids("nested", ["next"]), ["root", "next", "nested"]);
+});
+
+test("project status gives pending input priority across open and background conversations", () => {
+  const sessions = new Map([
+    ["review", { status: "waiting" }],
+    ["work", { status: "running" }],
+    ["parent", { status: "", awaitingSubthreads: true }],
+    ["finished", { status: "done" }],
+    ["unread", { status: "", hasUnreadSubthreads: true }],
+  ]);
+  const status = (open, background) => tabSortingMod.projectTabStatus(open, { sessionIds: background }, sessions);
+  assert.equal(status(["work"], ["finished", "review"]), "waiting");
+  assert.equal(status(["review"], ["work"]), "waiting");
+  assert.equal(status(["finished"], ["work"]), "running");
+  assert.equal(status(["parent"], ["finished"]), "awaiting-subs");
+  assert.equal(status([], ["unread"]), "done");
+  assert.equal(status(["unknown"], []), "");
+});
+
 test("remote workspace/session decoders, linked row keys, and Windows paths classify accurately", () => {
   const b64u = (obj) =>
     Buffer.from(JSON.stringify(obj), "utf8")

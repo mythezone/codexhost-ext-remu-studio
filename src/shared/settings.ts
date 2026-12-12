@@ -77,9 +77,9 @@ export interface RemuStudioSettings {
   hostTagStyles: Record<string, HostTagStyle>;
   /** Host tab keys hidden from the sidebar HostScopeTabBar (`local` or remote host display name). */
   hiddenHosts: string[];
-  /** Safari-style pinned top-row Project Tab keys (compact icon + merged status/count badge). */
+  /** Pinned project keys, displayed as compact icons with an optional status marker. */
   pinnedProjects: string[];
-  /** Safari-style pinned second-row Conversation Tab IDs (compact avatar + merged status/count badge). */
+  /** Pinned conversation IDs, with the same branch picker as regular conversation tabs. */
   pinnedThreads: string[];
   /** Custom project task-pack folders ("任务包") grouping conversations inside each project. */
   taskPacks: TaskPack[];

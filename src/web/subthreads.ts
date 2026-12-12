@@ -165,7 +165,25 @@ export function buildSquadMembers(
   return [toItem(rootId, 0), ...descendants.map((d) => toItem(d.id, d.depth))];
 }
 
-function summarizeStatus(ids: readonly string[], index: SidebarIndex): DescendantStats {
+/** Keep open tabs in opening order, even when activity changes the tree's sort order. */
+export function visibleSubthreadTabs(
+  members: readonly SquadMemberItem[],
+  opened: ReadonlySet<string> | undefined,
+): SquadMemberItem[] {
+  const main = members.find((member) => member.isRoot);
+  if (!main) return [];
+  const children = new Map(members.filter((member) => !member.isRoot).map((member) => [member.id, member]));
+  const visible = [main];
+  for (const id of opened ?? []) {
+    const child = children.get(id);
+    if (child) visible.push(child);
+  }
+  const current = members.find((member) => member.isCurrent && !member.isRoot);
+  if (current && !opened?.has(current.id)) visible.push(current);
+  return visible.length > 1 ? visible : [];
+}
+
+export function summarizeStatus(ids: readonly string[], index: SidebarIndex): DescendantStats {
   let waiting = 0;
   let running = 0;
   let unread = 0;
