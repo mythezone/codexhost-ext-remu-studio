@@ -29,6 +29,7 @@ export type UiIconId =
   | "terminal"
   | "return"
   | "branch"
+  | "branches"
   | "chevronRight"
   | "chevronDown"
   | "ellipsis"
@@ -98,6 +99,8 @@ const UI_ICON_PATHS: Readonly<Record<UiIconId, string>> = {
     '<path d="M9 7L4 12l5 5"/><path d="M4 12h11a5 5 0 0 1 0 10h-2"/>',
   branch:
     '<path d="M6 4v9a3 3 0 0 0 3 3h10"/><path d="M15 12l4 4-4 4"/>',
+  branches:
+    '<path d="M6 6v12M6 8c0 4 3 4 6 4h3a3 3 0 0 0 3-3V6"/><circle cx="6" cy="4" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="18" cy="4" r="2"/>',
   chevronRight:
     '<path d="M9 6l6 6-6 6"/>',
   chevronDown:

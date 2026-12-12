@@ -128,9 +128,9 @@ export function buildThreadRelations(tree: ThreadTreeData): {
 export function buildSquadMembers(
   activeThreadId: string | undefined,
   index: SidebarIndex,
+  rel = buildThreadRelations(index.tree),
 ): SquadMemberItem[] {
   if (!activeThreadId) return [];
-  const rel = buildThreadRelations(index.tree);
   const rootId = rel.rootOf(activeThreadId);
   const descendants = rel.descendantsOf(rootId);
   if (descendants.length === 0) return [];
@@ -153,6 +153,24 @@ export function buildSquadMembers(
   };
 
   return [toItem(rootId, 0), ...descendants.map((d) => toItem(d.id, d.depth))];
+}
+
+/** Keep open tabs in opening order, even when activity changes the tree's sort order. */
+export function visibleSubthreadTabs(
+  members: readonly SquadMemberItem[],
+  opened: ReadonlySet<string> | undefined,
+): SquadMemberItem[] {
+  const main = members.find((member) => member.isRoot);
+  if (!main) return [];
+  const children = new Map(members.filter((member) => !member.isRoot).map((member) => [member.id, member]));
+  const visible = [main];
+  for (const id of opened ?? []) {
+    const child = children.get(id);
+    if (child) visible.push(child);
+  }
+  const current = members.find((member) => member.isCurrent && !member.isRoot);
+  if (current && !opened?.has(current.id)) visible.push(current);
+  return visible.length > 1 ? visible : [];
 }
 
 function summarizeStatus(ids: readonly string[], index: SidebarIndex): DescendantStats {

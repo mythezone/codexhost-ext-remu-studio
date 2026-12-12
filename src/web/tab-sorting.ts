@@ -11,8 +11,30 @@
  * so groups visibly separate instead of packing tight left-to-right.
  */
 
+import type { IndexedProject, IndexedSession } from "./sidebar-index.js";
+
 export type TabStatusKind = "waiting" | "running" | "awaiting-subs" | "done" | "";
 export type TabSegmentKind = "pinned" | "unread" | "running" | "read";
+
+/** A project has a single status marker. A request for input must win even in a background chat. */
+export function projectTabStatus(
+  openIds: readonly string[],
+  project: IndexedProject | undefined,
+  sessions: ReadonlyMap<string, IndexedSession>,
+): TabStatusKind {
+  let status: TabStatusKind = project?.hasUnread ? "done" : "";
+  for (const ids of [openIds, project?.sessionIds ?? []]) {
+    for (const id of ids) {
+      const session = sessions.get(id);
+      if (!session) continue;
+      if (session.status === "waiting") return "waiting";
+      if (session.status === "running") status = "running";
+      else if (session.awaitingSubthreads && status !== "running") status = "awaiting-subs";
+      else if ((session.status === "done" || session.hasUnreadSubthreads) && !status) status = "done";
+    }
+  }
+  return status;
+}
 
 export interface SortableTabItem<T> {
   readonly key: string;
