@@ -24,6 +24,7 @@ body {
   --remu-space-1: 4px;
   --remu-space-2: 8px;
   --remu-space-3: 12px;
+  --remu-space-5: 20px;
   --remu-tab-control: 24px;
   --remu-project-row-height: 32px;
   --remu-thread-row-height: 36px;
@@ -2272,6 +2273,37 @@ html[data-windows-titlebar] .remu-proj-row {
   background: color-mix(in srgb, var(--remu-tab-accent) 16%, transparent);
 }
 
+.remu-proj-tab.has-remote-host {
+  max-width: 260px;
+}
+
+.remu-tab-host,
+.remu-tab-host-icon {
+  color: var(--remu-tab-muted);
+}
+
+.remu-tab-host {
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  font-weight: 450;
+}
+
+.remu-tab-host-icon + .remu-tab-host {
+  margin-inline-start: calc(-1 * var(--remu-space-1));
+}
+
+@container remu-tabs (max-width: 720px) {
+  .remu-tab-host {
+    display: none;
+  }
+
+  .remu-proj-tab.has-remote-host {
+    max-width: min(196px, 64cqi);
+  }
+}
+
 /* Keep custom artwork and colors, without a second tile around a small project glyph. */
 .remu-proj-tab .remu-icon-tile:is([data-remu-icon-mode="duotone"], [data-remu-icon-mode="multicolor"]) {
   background: none !important;
@@ -2340,13 +2372,12 @@ html[data-windows-titlebar] .remu-proj-row {
   display: inline-flex;
   align-items: center;
   height: 100%;
-  max-width: 248px;
+  max-width: clamp(288px, 36cqi, 416px);
   border-radius: var(--remu-radius-sm) var(--remu-radius-sm) 0 0;
   -webkit-app-region: no-drag;
 }
 
 .remu-thread-tab.is-active {
-  max-width: 304px;
   color: var(--remu-ink);
   background: var(--remu-subtab-connected-bg);
   box-shadow: inset 1px 0 var(--remu-tab-line), inset -1px 0 var(--remu-tab-line), inset 0 1px var(--remu-tab-line);
@@ -2391,6 +2422,21 @@ html[data-windows-titlebar] .remu-proj-row {
 
 .remu-thread-subcount[aria-expanded="true"] svg:last-child {
   transform: rotate(180deg);
+}
+
+.remu-thread-subcount > span:first-of-type {
+  min-width: 2ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.remu-thread-subcount.has-waiting {
+  color: var(--remu-ink);
+  background: color-mix(in srgb, var(--remu-waiting) 12%, transparent);
+}
+
+.remu-thread-subcount.has-waiting:hover {
+  background: color-mix(in srgb, var(--remu-waiting) 20%, transparent);
 }
 
 /* Main stays outside the scrolling strip, including when a long branch is selected. */
@@ -2464,6 +2510,25 @@ html[data-windows-titlebar] .remu-proj-row {
   text-align: start;
 }
 
+/* Size for the selected type weight so switching tabs does not shift adjacent click targets. */
+.remu-tab-label::after {
+  content: attr(data-remu-label);
+  display: block;
+  height: 0;
+  visibility: hidden;
+  font-weight: 600;
+}
+
+/* Status changes must never move the next tab, including across pinned and normal strips. */
+.remu-tabs-chrome :is(.remu-proj-tab, .remu-thread-select, .remu-sub-tab:not(.is-root)) {
+  padding-inline-end: var(--remu-space-5);
+}
+
+.remu-tabs-chrome :is(.remu-proj-tab, .remu-thread-select, .remu-sub-tab) > .remu-tab-status {
+  position: absolute;
+  inset-inline-end: var(--remu-space-1);
+}
+
 /* Keep state legible by shape as well as color, separately from branch counts. */
 .remu-tab-status {
   display: inline-grid;
@@ -2530,8 +2595,7 @@ html[data-windows-titlebar] .remu-proj-row {
     max-width: min(196px, 64cqi);
   }
 
-  .remu-thread-tab,
-  .remu-thread-tab.is-active {
+  .remu-thread-tab {
     max-width: min(248px, 80cqi);
   }
 }

@@ -27,7 +27,7 @@ import {
   type SidebarIndex,
   type WebActiveSessionInfo,
 } from "./sidebar-index.js";
-import { buildSquadMembers, buildThreadRelations, visibleSubthreadTabs } from "./subthreads.js";
+import { buildSquadMembers, buildThreadRelations, summarizeStatus, visibleSubthreadTabs } from "./subthreads.js";
 import {
   buildOrderedTabEntries,
   projectTabStatus,
@@ -140,6 +140,8 @@ export class WorkspaceTabsController {
   private popoverEl: HTMLElement | null = null;
   private contextMenuEl: HTMLElement | null = null;
   private branchTrigger: HTMLButtonElement | null = null;
+  private pressedHeaderPointer: number | null = null;
+  private pendingHeaderRefresh = false;
   private ghostEl: HTMLElement | null = null;
   private dropOverlayEl: HTMLElement | null = null;
   private activeDrag: {
@@ -263,6 +265,9 @@ export class WorkspaceTabsController {
       "pointerdown",
       (event: PointerEvent) => {
         const target = event.target as Node | null;
+        if (event.isPrimary && target instanceof Element && target.closest(".remu-tabs-chrome")) {
+          this.pressedHeaderPointer = event.pointerId;
+        }
         if (this.popoverEl && target && !this.popoverEl.contains(target)) {
           this.closePopover();
         }
@@ -287,6 +292,9 @@ export class WorkspaceTabsController {
 
     // Global drag tracking for tab-to-pane drag-and-split.
     window.addEventListener("pointermove", this.onGlobalPointerMove, { signal: this.abort.signal });
+    window.addEventListener("pointerup", this.releaseHeaderPress, { capture: true, signal: this.abort.signal });
+    window.addEventListener("pointercancel", this.releaseHeaderPress, { capture: true, signal: this.abort.signal });
+    window.addEventListener("blur", this.releaseHeaderPress, { signal: this.abort.signal });
     window.addEventListener("pointerup", this.onGlobalPointerUp, { signal: this.abort.signal });
     window.addEventListener("pointercancel", () => this.finishTabDrag(false), { signal: this.abort.signal });
     window.addEventListener("resize", () => this.syncPaneRects(), { signal: this.abort.signal });
@@ -728,7 +736,12 @@ export class WorkspaceTabsController {
     const leaves = collectLeaves(this.state.root);
     const multiPane = this.isMultiPaneVisible();
 
-    // Keep the menu under the pointer while background tasks update. Closing it flushes the latest state.
+    // Replacing a button between pointerdown and click loses the click in both Chromium and WebKit.
+    if (!this.forceRender && this.pressedHeaderPointer !== null) {
+      this.pendingHeaderRefresh = true;
+      return;
+    }
+    this.pendingHeaderRefresh = false;
     if (this.branchTrigger && !this.forceRender) return;
 
     // Build a lightweight fingerprint so we don't thrash DOM on unrelated mutations.
@@ -754,7 +767,8 @@ export class WorkspaceTabsController {
               })
               .join(",");
             const tint = this.settings.workspaceColors[p.projectKey] ?? "";
-            return `${p.projectKey}:${proj?.label ?? ""}:${proj?.hostName ?? ""}:${status}:${icon?.preset ?? ""}:${icon?.color ?? ""}:${tint}:${p.activeThreadId ?? ""}[${tMeta}]`;
+            const host = this.resolveHostLabel(proj?.hostName) ?? proj?.hostId ?? "";
+            return `${p.projectKey}:${proj?.label ?? ""}:${proj?.isRemote ? "remote" : "local"}:${host}:${status}:${icon?.preset ?? ""}:${icon?.color ?? ""}:${tint}:${p.activeThreadId ?? ""}[${tMeta}]`;
           })
           .join("|");
         // Every visible conversation has a live picker, including inactive and pinned tabs.
@@ -1176,6 +1190,14 @@ export class WorkspaceTabsController {
     return marker;
   }
 
+  private makeTabLabel(value: string): HTMLSpanElement {
+    const label = document.createElement("span");
+    label.className = "remu-tab-label";
+    label.textContent = value;
+    label.dataset.remuLabel = value;
+    return label;
+  }
+
   private makeTabButton(
     label: string,
     selected: boolean,
@@ -1212,6 +1234,8 @@ export class WorkspaceTabsController {
     const wrap = document.createElement("div");
     wrap.className = "remu-tabs-chrome";
     wrap.dataset.remuHeaderPane = leaf.id;
+    const activeTid = getActiveThreadOfLeaf(leaf);
+    wrap.dataset.remuActiveThread = activeTid ?? "";
     wrap.addEventListener("keydown", (e) => {
       if (!(e.target instanceof HTMLButtonElement)) return;
       const row = e.target.closest(".remu-proj-row, .remu-thread-row, .remu-subthread-row");
@@ -1270,6 +1294,10 @@ export class WorkspaceTabsController {
     });
 
     const orderedProjEntries = buildOrderedTabEntries(projItems, projSegmented);
+    // The sidebar's host filter does not limit the set of already-open project tabs.
+    const mixedHosts = new Set(projItems.map(({ data: { projMeta } }) =>
+      projMeta?.isRemote ? projMeta.hostId || projMeta.hostName || "remote" : ""
+    )).size > 1;
 
     for (const entry of orderedProjEntries) {
       if (entry.kind === "divider") {
@@ -1292,10 +1320,12 @@ export class WorkspaceTabsController {
       const colorTag = this.settings.workspaceColors[pTab.projectKey];
 
       const isProjUnread = this.settings.enableUnreadGlow && projStatus === "done";
-      const hostDisplay = this.resolveHostLabel(projMeta?.hostName);
+      const hostDisplay = this.resolveHostLabel(projMeta?.hostName) ||
+        (projMeta?.hostId && projMeta.isRemote ? formatRemoteHostFallbackName(projMeta.hostId) : undefined);
       const openCount = tr(this.locale, "openConversationCount", { count: pTab.threadIds.length });
       const tip = [projMeta?.label || label, hostDisplay, openCount].filter(Boolean).join(" · ");
       const tab = this.makeTabButton(tip, isActive, !isPinned, projStatus);
+      tab.dataset.remuFocus = `project:${pTab.projectKey}`;
       tab.className = `remu-proj-tab ${isActive ? "is-active" : ""}${isPinned ? " is-pinned" : ""}${isProjUnread ? " is-unread" : ""}`;
       tab.dataset.remuProjectKey = pTab.projectKey;
       tab.dataset.remuSegment = entry.segment;
@@ -1330,13 +1360,18 @@ export class WorkspaceTabsController {
         tab.append(folderDot);
       }
 
-      if (!isPinned) {
-        const text = document.createElement("span");
-        text.className = "remu-tab-label";
-        text.textContent = label;
-        tab.append(text);
+      if (!isPinned) tab.append(this.makeTabLabel(label));
+      if (mixedHosts && projMeta?.isRemote && !projMeta.isRemoteFallback) {
+        tab.classList.add("has-remote-host");
+        // The built-in remote folder fallback is already a globe.
+        if (iconStyle) tab.append(createUiIconSvg("globe", 12, "remu-tab-host-icon"));
+        if (!isPinned && hostDisplay) {
+          const host = document.createElement("span");
+          host.className = "remu-tab-host";
+          host.textContent = hostDisplay;
+          tab.append(host);
+        }
       }
-
       if (projStatus) tab.append(this.makeTabStatus(projStatus));
 
       tab.addEventListener("pointerdown", (e) => {
@@ -1606,9 +1641,10 @@ export class WorkspaceTabsController {
 
     // ── ROW 2: Conversation tabs and independent branch pickers ──
     const activeProjTab = leaf.projects.find((p) => p.projectKey === leaf.activeProjectKey);
-    const activeTid = getActiveThreadOfLeaf(leaf);
     const rel = buildThreadRelations(this.index.tree);
     const activeRootId = activeTid ? rel.rootOf(activeTid) : undefined;
+    const branchStripKey = (rootId: string) => `${leaf.id}:sub:${rootId}`;
+    const threadStripKey = `${leaf.id}:thread:${leaf.activeProjectKey ?? ""}`;
     const allSubMembers =
       this.settings.enableSquadBar && activeTid ? buildSquadMembers(activeTid, this.index, rel) : [];
     const openedForActiveRoot = activeRootId ? this.openedSubTabs.get(activeRootId) : undefined;
@@ -1630,7 +1666,7 @@ export class WorkspaceTabsController {
     threadList.className = `remu-tab-strip remu-thread-strip${threadSegmented ? " is-segmented" : ""}`;
     threadList.setAttribute("role", "tablist");
     threadList.setAttribute("aria-label", tr(this.locale, "conversationTabRow"));
-    this.enableWheelScroll(threadList, `${leaf.id}:thread`);
+    this.enableWheelScroll(threadList, threadStripKey);
 
     if (activeProjTab) {
       // Group open tabs by Root conversation so Row 2 stays clean and Row 3 manages its sub-threads!
@@ -1652,54 +1688,35 @@ export class WorkspaceTabsController {
       const threadItems: SortableTabItem<{
         rootEntry: { rootId: string; memberThreadIds: string[] };
         descendants: ReturnType<typeof rel.descendantsOf>;
-        aggStatus: TabStatusKind;
+        labelStatus: TabStatusKind;
+        waitingBranches: number;
       }>[] = rootEntries.map((rootEntry, originalIndex) => {
         const rid = rootEntry.rootId;
         const sess = this.index.sessions.get(rid);
         const node = this.index.tree.nodes[rid];
         const descendants = rel.descendantsOf(rid);
+        const stats = summarizeStatus(descendants.map((d) => d.id), this.index);
 
-        // Aggregate live status across root + its descendants (distinguishing self-running vs awaiting sub-threads)
-        let aggStatus: TabStatusKind =
-          (sess?.status as TabStatusKind) ||
-          (node?.status === "waiting" ? "waiting" : node?.status === "running" ? "running" : "");
-        let latestActivityMs = this.getSessionActivityMs(rid);
-
-        if (aggStatus !== "waiting" && aggStatus !== "running") {
-          let hasRunningDesc = Boolean(sess?.awaitingSubthreads);
-          let hasUnreadDesc = Boolean(sess?.hasUnreadSubthreads);
-          for (const d of descendants) {
-            const dTs = this.getSessionActivityMs(d.id);
-            if (dTs > latestActivityMs) latestActivityMs = dTs;
-            const ds = this.index.sessions.get(d.id)?.status || this.index.tree.nodes[d.id]?.status || "";
-            if (ds === "waiting") {
-              aggStatus = "waiting";
-              break;
-            }
-            if (ds === "running") hasRunningDesc = true;
-            else if (ds === "done") hasUnreadDesc = true;
-          }
-          if (aggStatus !== "waiting" && hasRunningDesc) {
-            aggStatus = "awaiting-subs";
-          } else if (!aggStatus && hasUnreadDesc) {
-            aggStatus = "done";
-          }
-        } else {
-          for (const d of descendants) {
-            const dTs = this.getSessionActivityMs(d.id);
-            if (dTs > latestActivityMs) latestActivityMs = dTs;
-          }
+        // A running parent and a child asking for input can coexist. Keep their signals separate.
+        let labelStatus: TabStatusKind = sess?.status ||
+          (node?.status === "waiting" || node?.status === "running" ? node.status : "");
+        if (labelStatus !== "running" && labelStatus !== "waiting") {
+          if (stats.running || sess?.awaitingSubthreads) labelStatus = "awaiting-subs";
+          else if (stats.unread || sess?.hasUnreadSubthreads) labelStatus = "done";
         }
-
+        let latestActivityMs = this.getSessionActivityMs(rid);
+        if (threadSegmented) {
+          for (const d of descendants) latestActivityMs = Math.max(latestActivityMs, this.getSessionActivityMs(d.id));
+        }
         const isPinned = pinnedThreadSet.has(rid);
         return {
           key: rid,
           isPinned,
           pinIndex: isPinned ? pinnedThreadOrder.indexOf(rid) : -1,
-          status: aggStatus,
+          status: stats.waiting ? "waiting" : labelStatus,
           activityAtMs: latestActivityMs,
           originalIndex,
-          data: { rootEntry, descendants, aggStatus },
+          data: { rootEntry, descendants, labelStatus, waitingBranches: stats.waiting },
         };
       });
 
@@ -1715,7 +1732,7 @@ export class WorkspaceTabsController {
           continue;
         }
 
-        const { rootEntry: entry, descendants, aggStatus } = sorted.item.data;
+        const { rootEntry: entry, descendants, labelStatus, waitingBranches } = sorted.item.data;
         const isPinned = sorted.item.isPinned;
         const rid = entry.rootId;
         const isCurrent = rid === activeRootId;
@@ -1725,7 +1742,7 @@ export class WorkspaceTabsController {
         const customIcon = this.settings.threadIcons[rid];
         const deco = this.settings.threadDecorations[rid];
 
-        const isThreadUnread = this.settings.enableUnreadGlow && aggStatus === "done";
+        const isThreadUnread = this.settings.enableUnreadGlow && labelStatus === "done";
         // Keep selection and the menu as siblings so opening the picker never selects or drags a tab.
         const group = document.createElement("div");
         group.className = `remu-thread-tab ${isCurrent ? "is-active" : ""}${isPinned ? " is-pinned" : ""}${isThreadUnread ? " is-unread" : ""}`;
@@ -1738,8 +1755,22 @@ export class WorkspaceTabsController {
           group.dataset.tinted = "1";
         }
 
-        const tab = this.makeTabButton(title, isCurrent, !isPinned, aggStatus);
+        // The active strip item is pane-local. Never revive a closed, moved, or archived branch.
+        const last = this.lastActiveStripItem.get(branchStripKey(rid));
+        const target = this.settings.enableSquadBar && !isCurrent && last &&
+          entry.memberThreadIds.includes(last) && this.openedSubTabs.get(rid)?.has(last) &&
+          !this.index.isArchived(last) ? last : rid;
+        const tab = this.makeTabButton(title, isCurrent, !isPinned, labelStatus);
+        if (target !== rid) {
+          const branchTitle = this.index.sessions.get(target)?.title || this.index.tree.nodes[target]?.title;
+          if (branchTitle) {
+            const hint = tr(this.locale, "resumeSubthread", { title: branchTitle });
+            tab.title += `\n${hint}`;
+            tab.setAttribute("aria-description", hint);
+          }
+        }
         tab.className = "remu-thread-select";
+        tab.dataset.remuFocus = `conversation:${rid}`;
         group.append(tab);
         if (customIcon) {
           tab.append(createIconTileElement(customIcon, { size: 16, shape: "circle", isDark: this.isDark }));
@@ -1750,10 +1781,7 @@ export class WorkspaceTabsController {
         }
 
         if (!isPinned) {
-          const text = document.createElement("span");
-          text.className = "remu-tab-label";
-          text.textContent = title;
-          tab.append(text);
+          tab.append(this.makeTabLabel(title));
 
           if (this.settings.showStickersOnTabs && deco?.sticker) {
             const st = document.createElement("span");
@@ -1762,7 +1790,7 @@ export class WorkspaceTabsController {
             tab.append(st);
           }
         }
-        if (aggStatus) tab.append(this.makeTabStatus(aggStatus));
+        if (labelStatus) tab.append(this.makeTabStatus(labelStatus));
 
         // Build the list on demand for both the picker and the existing right-click menu.
         const subthreadItems = (showHarness = true): ContextMenuListItem[] => {
@@ -1791,11 +1819,19 @@ export class WorkspaceTabsController {
           const trigger = document.createElement("button");
           trigger.type = "button";
           trigger.className = "remu-thread-subcount";
+          trigger.dataset.remuFocus = `picker:${rid}`;
           trigger.title = tr(this.locale, "chooseSubthread", { count: descendants.length });
+          if (waitingBranches) {
+            trigger.classList.add("has-waiting");
+            trigger.title += ` · ${tr(this.locale, "subthreadsWaiting", { n: waitingBranches })}`;
+          }
           trigger.setAttribute("aria-label", `${title} · ${trigger.title}`);
           trigger.setAttribute("aria-haspopup", "menu");
           trigger.setAttribute("aria-expanded", "false");
-          trigger.append(createUiIconSvg("branches", 14), String(descendants.length), createUiIconSvg("chevronDown", 10));
+          const count = document.createElement("span");
+          count.textContent = String(descendants.length);
+          trigger.append(createUiIconSvg("branches", 14), count,
+            waitingBranches ? this.makeTabStatus("waiting") : createUiIconSvg("chevronDown", 10));
           trigger.addEventListener("keydown", (event) => {
             if (event.key === "ArrowDown") {
               event.preventDefault();
@@ -1809,6 +1845,8 @@ export class WorkspaceTabsController {
               return;
             }
             const items = subthreadItems(false);
+            // Only the picker prioritizes requests for input. Open tabs retain their positions.
+            items.sort((a, b) => Number(b.status === "waiting") - Number(a.status === "waiting"));
             const main: ContextMenuListItem = {
               label: tr(this.locale, "squadMain"),
               current: activeTid === rid,
@@ -1863,7 +1901,7 @@ export class WorkspaceTabsController {
             closeRootGroup();
             return;
           }
-          this.navigatePaneToThread(leaf.id, activeProjTab.projectKey, rid);
+          this.navigatePaneToThread(leaf.id, activeProjTab.projectKey, target);
         });
 
         tab.addEventListener("auxclick", (e) => {
@@ -2024,7 +2062,7 @@ export class WorkspaceTabsController {
 
     if (threadPinnedList.childElementCount > 0) {
       threadList.classList.add("has-pinned-sibling");
-      this.enableWheelScroll(threadPinnedList, `${leaf.id}:thread:pinned`);
+      this.enableWheelScroll(threadPinnedList, `${threadStripKey}:pinned`);
       threadRow.append(threadPinnedList);
       if (threadPinnedDivider) {
         if (threadSegmented) threadPinnedDivider.classList.add("is-segmented");
@@ -2044,7 +2082,7 @@ export class WorkspaceTabsController {
 
       const subList = document.createElement("div");
       subList.className = "remu-tab-strip remu-subthread-strip";
-      this.enableWheelScroll(subList, `${leaf.id}:sub`);
+      this.enableWheelScroll(subList, branchStripKey(activeRootId));
 
       for (const member of subMembers) {
         const mainLabel = tr(this.locale, "squadMain");
@@ -2053,15 +2091,13 @@ export class WorkspaceTabsController {
         const isSubUnread = this.settings.enableUnreadGlow && member.status === "done";
         subTab.className = `remu-sub-tab ${member.isCurrent ? "is-active" : ""} ${member.isRoot ? "is-root" : ""}${isSubUnread ? " is-unread" : ""}`;
         subTab.dataset.remuThreadId = member.id;
+        subTab.dataset.remuFocus = `branch:${member.id}`;
         subTab.dataset.remuSubDepth = String(member.depth);
         if (!member.isRoot) {
           subTab.append(createUiIconSvg(member.depth > 1 ? "branches" : "branch", 14, "remu-sub-depth-glyph"));
         }
-        const label = document.createElement("span");
-        label.className = "remu-tab-label";
-        label.textContent = member.isRoot ? mainLabel : member.title;
-        subTab.append(label);
-        if (member.status) subTab.append(this.makeTabStatus(member.status));
+        subTab.append(this.makeTabLabel(member.isRoot ? mainLabel : member.title));
+        if (!member.isRoot && member.status) subTab.append(this.makeTabStatus(member.status));
 
         const deco = this.settings.threadDecorations[member.id];
         if (!member.isRoot && this.settings.showStickersOnTabs && deco?.sticker) {
@@ -2190,6 +2226,7 @@ export class WorkspaceTabsController {
           const close = document.createElement("button");
           close.type = "button";
           close.className = "remu-sub-close-btn";
+          close.dataset.remuFocus = `close:${member.id}`;
           close.title = `${tr(this.locale, "closeSubtab")} · ${member.title}`;
           close.setAttribute("aria-label", close.title);
           close.append(createUiIconSvg("close", 12));
@@ -2201,23 +2238,27 @@ export class WorkspaceTabsController {
 
       subRow.append(subList);
       wrap.append(subRow);
-      this.restoreStripScroll(subList, `${leaf.id}:sub`, activeTid ?? "");
+      this.restoreStripScroll(subList, branchStripKey(activeRootId), activeTid ?? "");
     }
 
     this.restoreStripScroll(projPinnedList, `${leaf.id}:proj:pinned`, leaf.activeProjectKey ?? "");
-    this.restoreStripScroll(threadPinnedList, `${leaf.id}:thread:pinned`, activeRootId ?? "");
+    this.restoreStripScroll(threadPinnedList, `${threadStripKey}:pinned`, activeRootId ?? "");
     this.restoreStripScroll(projList, `${leaf.id}:proj`, leaf.activeProjectKey ?? "");
-    this.restoreStripScroll(threadList, `${leaf.id}:thread`, activeRootId ?? "");
+    this.restoreStripScroll(threadList, threadStripKey, activeRootId ?? "");
 
     // A render replaces the header. Keep keyboard focus in this pane without stealing it from the editor.
     const focused = document.activeElement;
-    if (focused?.closest<HTMLElement>(".remu-tabs-chrome")?.dataset.remuHeaderPane === leaf.id) {
+    const previous = focused?.closest<HTMLElement>(".remu-tabs-chrome");
+    if (focused instanceof HTMLButtonElement && previous?.dataset.remuHeaderPane === leaf.id) {
+      const focusKey = previous.dataset.remuActiveThread === wrap.dataset.remuActiveThread
+        ? focused.dataset.remuFocus : undefined;
       const target = focused.closest(".remu-proj-row") ? ".remu-proj-tab.is-active"
         : focused.closest(".remu-subthread-row") || focused.matches(".remu-thread-subcount")
           ? ".remu-sub-tab.is-active" : ".remu-thread-tab.is-active .remu-thread-select";
       requestAnimationFrame(() => {
         if (!wrap.isConnected || document.activeElement !== document.body) return;
-        const button = wrap.querySelector<HTMLButtonElement>(target) ??
+        const sameButton = focusKey && wrap.querySelector<HTMLButtonElement>(`[data-remu-focus="${CSS.escape(focusKey)}"]`);
+        const button = sameButton || wrap.querySelector<HTMLButtonElement>(target) ||
           wrap.querySelector<HTMLButtonElement>(".remu-thread-tab.is-active .remu-thread-select");
         button?.focus({ preventScroll: true });
       });
@@ -2916,10 +2957,10 @@ export class WorkspaceTabsController {
               b.textContent = item.badge;
               btn.append(b);
             }
-            if (trigger && item.checked && !item.current) {
+            if (trigger && (item.status === "waiting" || (item.checked && !item.current))) {
               const meta = document.createElement("span");
               meta.className = "remu-popover-item-meta";
-              meta.textContent = tr(this.locale, "tabAlreadyOpen");
+              meta.textContent = tr(this.locale, item.status === "waiting" ? "squadWaiting" : "tabAlreadyOpen");
               btn.append(meta);
             }
             if (trigger ? item.current : item.checked) {
@@ -2967,7 +3008,8 @@ export class WorkspaceTabsController {
     menu.style.left = `${Math.max(6, Math.min(x, window.innerWidth - mr.width - 6))}px`;
     menu.style.top = `${Math.max(6, Math.min(y, window.innerHeight - mr.height - 6))}px`;
     if (trigger) {
-      const current = menu.querySelector<HTMLButtonElement>('[aria-current="true"]') ?? menu.querySelector("button");
+      const current = menu.querySelector(".remu-tab-status.is-waiting")?.closest("button") ??
+        menu.querySelector<HTMLButtonElement>('[aria-current="true"]') ?? menu.querySelector("button");
       current?.focus({ preventScroll: true });
       current?.scrollIntoView({ block: "nearest" });
     }
@@ -2996,6 +3038,7 @@ export class WorkspaceTabsController {
   }
 
   private readonly onGlobalPointerMove = (event: PointerEvent): void => {
+    if (!event.buttons && this.pressedHeaderPointer === event.pointerId) this.releaseHeaderPress(event);
     const drag = this.activeDrag;
     if (!drag || event.pointerId !== drag.pointerId) return;
     if (!(event.buttons & 1)) {
@@ -3017,6 +3060,13 @@ export class WorkspaceTabsController {
     }
 
     this.updateDropTargetAt(event.clientX, event.clientY);
+  };
+
+  private readonly releaseHeaderPress = (event: PointerEvent | FocusEvent): void => {
+    if (this.pressedHeaderPointer === null) return;
+    if ("pointerId" in event && event.pointerId !== this.pressedHeaderPointer) return;
+    this.pressedHeaderPointer = null;
+    if (this.pendingHeaderRefresh) requestAnimationFrame(() => this.renderCurrent());
   };
 
   private readonly onGlobalPointerUp = (event: PointerEvent): void => {
@@ -3480,6 +3530,8 @@ export class WorkspaceTabsController {
   }
 
   private teardownMounts(): void {
+    this.pressedHeaderPointer = null;
+    this.pendingHeaderRefresh = false;
     this.stripObserver.disconnect();
     this.closePopover();
     this.closeContextMenu();

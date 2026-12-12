@@ -173,7 +173,7 @@ export function visibleSubthreadTabs(
   return visible.length > 1 ? visible : [];
 }
 
-function summarizeStatus(ids: readonly string[], index: SidebarIndex): DescendantStats {
+export function summarizeStatus(ids: readonly string[], index: SidebarIndex): DescendantStats {
   let waiting = 0;
   let running = 0;
   let unread = 0;
