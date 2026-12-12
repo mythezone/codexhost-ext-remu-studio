@@ -55,6 +55,7 @@ export interface ThreadTreeNodeInfo {
 }
 
 export interface ThreadTreeData {
+  revision?: number;
   parents: Record<string, string>;
   handoffs: Record<string, { sourceThreadId: string; createdAtMs?: number }>;
   nodes: Record<string, ThreadTreeNodeInfo>;
@@ -332,10 +333,11 @@ export class SidebarIndex {
   readonly sessions = new Map<string, IndexedSession>();
   tree: ThreadTreeData = { parents: {}, handoffs: {}, nodes: {} };
   private rawTree: ThreadTreeData = { parents: {}, handoffs: {}, nodes: {} };
+  private lastTreeSignature = "";
+  private lastActivitySignature = "";
   private readonly domParents = new Map<string, string>();
   private readonly manualArchivedAt = new Map<string, number>();
-  private readonly lastLiveProjectSessions = new Map<string, Set<string>>();
-  private lastHostTabKey = "";
+  private readonly history = new Map<string, IndexedSession>();
   private cache: PersistedMetaCache = { projects: {}, sessions: {} };
   private saveTimer: number | null = null;
 
@@ -395,8 +397,7 @@ export class SidebarIndex {
   }
 
   /**
-   * Immediately mark a session as archived (e.g. after clicking native Archive, observing an
-   * expanded-project disappearance, or catching CodexHost's archived-thread error toast).
+   * Called for an explicit Archive action or an archived-thread error.
    * Evicts the session from live maps and localStorage cache so it never resurfaces in tabs/packs.
    */
   markArchived(sessionId: string): boolean {
@@ -404,6 +405,7 @@ export class SidebarIndex {
     const wasArchived = this.isArchived(sessionId);
     this.manualArchivedAt.set(sessionId, Date.now());
     this.sessions.delete(sessionId);
+    this.history.delete(sessionId);
     let cacheDirty = false;
     if (Object.hasOwn(this.cache.sessions, sessionId)) {
       delete this.cache.sessions[sessionId];
@@ -414,35 +416,59 @@ export class SidebarIndex {
         proj.sessionIds = proj.sessionIds.filter((id) => id !== sessionId);
       }
     }
-    for (const liveSet of this.lastLiveProjectSessions.values()) {
-      liveSet.delete(sessionId);
-    }
     if (cacheDirty) this.scheduleSaveCache();
     return !wasArchived;
   }
 
-  updateTree(snapshot: ThreadTreeData | null | undefined): void {
-    if (!snapshot) return;
-    const previous = this.rawTree;
-    this.rawTree = {
+  // Older pages are supplemental. Don't evict the user's recent entries from the persistent cache.
+  rememberHistory(projectKey: string, sessions: IndexedSession[], members: Set<string>, archived: Set<string>): void {
+    for (const [id, item] of this.history) {
+      if (archived.has(id) || (item.projectKey === projectKey && !members.has(id))) this.history.delete(id);
+    }
+    for (const item of sessions) {
+      if (!this.isArchived(item.id)) this.history.set(item.id, item);
+    }
+  }
+
+  updateTree(snapshot: ThreadTreeData | null | undefined): "tree" | "activity" | false {
+    if (!snapshot) return false;
+    const next = {
+      revision: snapshot.revision,
       parents: snapshot.parents && typeof snapshot.parents === "object" ? snapshot.parents : {},
       handoffs: snapshot.handoffs && typeof snapshot.handoffs === "object" ? snapshot.handoffs : {},
       nodes: snapshot.nodes && typeof snapshot.nodes === "object" ? snapshot.nodes : {},
     };
+    const nodes = Object.entries(next.nodes);
+    const signature = JSON.stringify([
+      next.parents, next.handoffs,
+      nodes.map(([id, node]) => [id, node.title, node.status, node.harnessId, node.archived]),
+    ]);
+    const activity = JSON.stringify(nodes.map(([, node]) => node.updatedAtMs));
+    const sameTree = signature === this.lastTreeSignature;
+    if (sameTree && activity === this.lastActivitySignature) return false;
+    this.lastActivitySignature = activity;
+    this.rawTree = next;
+    if (sameTree) {
+      // Only the order of tabs can change. Don't rescan the native sidebar.
+      this.tree = { ...this.tree, nodes: next.nodes };
+      return "activity";
+    }
+    this.lastTreeSignature = signature;
     let cacheDirty = false;
-    for (const [sid, node] of Object.entries(this.rawTree.nodes)) {
+    for (const [sid, node] of nodes) {
       if (node.archived === true) {
+        // The host now confirms the archive. A later restore can appear in search again.
+        this.manualArchivedAt.delete(sid);
+        this.history.delete(sid);
         if (Object.hasOwn(this.cache.sessions, sid)) {
           delete this.cache.sessions[sid];
           cacheDirty = true;
         }
-      } else if (node.archived === false && previous.nodes[sid]?.archived === true) {
-        // An actual restore, not another copy of the pre-archive snapshot.
-        this.manualArchivedAt.delete(sid);
       }
     }
     if (cacheDirty) this.scheduleSaveCache();
     this.rebuildMergedTree();
+    return "tree";
   }
 
   private rebuildMergedTree(): void {
@@ -507,6 +533,10 @@ export class SidebarIndex {
       });
     }
 
+    for (const [id, item] of this.history) {
+      if (!this.isArchived(id)) nextSessions.set(id, { ...nextSessions.get(id), ...item, cacheOnly: true, status: "" });
+    }
+
     const pickBestProjectKey = (...candidates: Array<string | undefined>): string => {
       let firstFallback: string | undefined;
       for (const cand of candidates) {
@@ -520,29 +550,9 @@ export class SidebarIndex {
     if (sidebar) {
       const now = Date.now();
       const selectedRemoteTabName = readSelectedHostTabName(sidebar);
-      const activeHostTabEl = sidebar.querySelector<HTMLElement>(
-        '[role="tablist"] [role="tab"][aria-selected="true"]',
-      );
-      const hostTabKey =
-        activeHostTabEl?.dataset.remuHostOrigName?.trim() ||
-        activeHostTabEl?.textContent?.trim() ||
-        "__all__";
-      const hostFilterChanged = this.lastHostTabKey !== "" && this.lastHostTabKey !== hostTabKey;
-      this.lastHostTabKey = hostTabKey;
-      if (hostFilterChanged) {
-        this.lastLiveProjectSessions.clear();
-      }
-      const searchInput = sidebar.querySelector<HTMLInputElement>(
-        'input[type="search"], input[class*="search"], input[aria-label*="搜索"], input[aria-label*="Search"]',
-      );
-      const hasSearchFilter = Boolean(searchInput?.value?.trim());
-
-      const liveSidebarSessionIds = new Set<string>();
-      const expandedProjectSnapshots: Array<{
-        key: string;
-        currentTopIds: Set<string>;
-        hasShowMore: boolean;
-      }> = [];
+      // Native rows are a moving window. Filtered or paged-out sessions
+      // remain valid until an explicit archive signal arrives.
+      const projectRows = new Set<HTMLElement>();
 
       // 1. Scan all project (workspace) rows and their nested session groups.
       //    Process real projects BEFORE remote fallback ("未归类") buckets so real projects always win!
@@ -630,7 +640,6 @@ export class SidebarIndex {
         const section = findProjectSection(row);
         const groupSessions = findProjectGroupSessions(section);
         if (groupSessions) {
-          const currentTopIds = new Set<string>();
           const childRows = groupSessions.querySelectorAll<HTMLElement>(
             ':is([data-row-key^="session:"], [data-row-key^="linked:"])',
           );
@@ -648,10 +657,10 @@ export class SidebarIndex {
               // Session genuinely reappeared in sidebar (e.g. unarchived) -> clear manual archive!
               this.manualArchivedAt.delete(sid);
             }
-            liveSidebarSessionIds.add(sid);
-            if (!sRow.closest('[data-thread-branch] > [role="group"]')) {
-              currentTopIds.add(sid);
-            }
+            // A linked row projects a tree into a second workspace.
+            // Parse it later without assigning ownership to that workspace.
+            if (sRow.getAttribute("data-row-key")?.startsWith("linked:")) continue;
+            projectRows.add(sRow);
             const existing = nextSessions.get(sid);
             // Never let a remote fallback ("未归类") bucket hijack or duplicate a session already in a real project!
             if (
@@ -665,17 +674,6 @@ export class SidebarIndex {
             const parsed = this.parseSessionRow(sRow, sid, key, existing);
             nextSessions.set(sid, parsed);
             if (this.syncSessionCache(parsed)) cacheDirty = true;
-          }
-
-          if (expanded && !isRemoteFallback) {
-            const hasShowMore = Array.from(groupSessions.querySelectorAll<HTMLButtonElement>("button")).some(
-              (b) => {
-                if (b.closest(".remu-pack-list")) return false;
-                const txt = (b.textContent ?? "").trim();
-                return /^(?:显示更多|展开更多|加载更多|show\s+more|more|load\s+more)/i.test(txt);
-              },
-            );
-            expandedProjectSnapshots.push({ key, currentTopIds, hasShowMore });
           }
         }
       }
@@ -700,7 +698,7 @@ export class SidebarIndex {
         ':is([data-row-key^="session:"], [data-row-key^="recent:"], [data-row-key^="linked:"])',
       );
       for (const sRow of allSessionRows) {
-        if (sRow.closest(".remu-pack-list")) continue;
+        if (projectRows.has(sRow) || sRow.closest(".remu-pack-list")) continue;
         const owningSection = sRow.closest<HTMLElement>("[data-sidebar-group]");
         const owningGroupKey = owningSection?.getAttribute("data-sidebar-group") || "";
         const sid = extractSessionIdFromRowKey(sRow.getAttribute("data-row-key"), owningGroupKey || undefined);
@@ -711,84 +709,25 @@ export class SidebarIndex {
           if (now - manualAt < MANUAL_ARCHIVE_GRACE_MS) continue;
           this.manualArchivedAt.delete(sid);
         }
-        liveSidebarSessionIds.add(sid);
         const existing = nextSessions.get(sid);
         const cachedKey = this.cache.sessions[sid]?.projectKey;
-        const validOwningKey =
-          owningGroupKey && nextProjects.has(owningGroupKey) ? owningGroupKey : undefined;
-        const inferredProject = pickBestProjectKey(existing?.projectKey, validOwningKey, cachedKey);
+        const validOwningKey = owningGroupKey && nextProjects.has(owningGroupKey) &&
+          sRow.getAttribute("data-row-key")?.startsWith("session:") ? owningGroupKey : undefined;
+        const inferredProject = pickBestProjectKey(validOwningKey, existing?.projectKey, cachedKey);
         const parsed = this.parseSessionRow(sRow, sid, inferredProject, existing);
         nextSessions.set(sid, parsed);
         if (this.syncSessionCache(parsed)) cacheDirty = true;
       }
 
-      // 2a. Detect sessions archived/deleted from an expanded, unfiltered project (vital for remote
-      //     threads that do not emit local `threadTree` updates).
-      if (!hostFilterChanged && !hasSearchFilter) {
-        for (const snap of expandedProjectSnapshots) {
-          const prevLive = this.lastLiveProjectSessions.get(snap.key);
-          if (prevLive && prevLive.size > 0) {
-            const vanished: string[] = [];
-            for (const oldSid of prevLive) {
-              if (!snap.currentTopIds.has(oldSid) && !liveSidebarSessionIds.has(oldSid)) {
-                vanished.push(oldSid);
-              }
-            }
-            const addedCount = [...snap.currentTopIds].filter((id) => !prevLive.has(id)).length;
-            // Safe archiving inference:
-            // - Without "Show more", every vanished top-level session was archived/deleted.
-            // - With "Show more", only infer when a single session vanished without a new top session pushing it off.
-            const safeToPrune =
-              vanished.length > 0 &&
-              (!snap.hasShowMore || (vanished.length === 1 && addedCount === 0));
-            if (safeToPrune) {
-              for (const vid of vanished) {
-                if (activeSession?.id === vid && this.rawTree.nodes[vid]?.archived !== true) {
-                  continue;
-                }
-                this.manualArchivedAt.set(vid, now);
-                nextSessions.delete(vid);
-                if (Object.hasOwn(this.cache.sessions, vid)) {
-                  delete this.cache.sessions[vid];
-                  cacheDirty = true;
-                }
-              }
-            }
-          }
-          this.lastLiveProjectSessions.set(snap.key, snap.currentTopIds);
-        }
-      }
-
-      // 2b. Capture parent -> child edges from native `[data-thread-branch] > [role="group"]`
-      //     (crucial for remote sessions whose sub-threads are absent from `threadTree` RPC).
+      // The nearest enclosing branch owns this row, even at depth > 2.
+      // Keep known edges while the corresponding child group is collapsed.
       let domEdgesChanged = false;
-      const branches = sidebar.querySelectorAll<HTMLElement>("[data-thread-branch]");
-      for (const branch of branches) {
-        const parentId = branch.getAttribute("data-thread-branch");
-        if (!parentId) continue;
-        const childGroup = Array.from(branch.querySelectorAll<HTMLElement>('[role="group"]')).find(
-          (g) => g.closest("[data-thread-branch]") === branch,
-        );
-        if (!childGroup) continue;
-        for (const childRow of childGroup.querySelectorAll<HTMLElement>(
-          ':is([data-row-key^="session:"], [data-row-key^="linked:"])',
-        )) {
-          const owningBranch = childRow.closest<HTMLElement>("[data-thread-branch]");
-          const childId = extractSessionIdFromRowKey(childRow.getAttribute("data-row-key"));
-          if (!childId || childId === parentId) continue;
-          const immediateParent =
-            owningBranch && owningBranch !== branch
-              ? owningBranch.getAttribute("data-thread-branch") || parentId
-              : parentId;
-          if (childId === immediateParent) {
-            if (this.domParents.get(childId) !== parentId) {
-              this.domParents.set(childId, parentId);
-              domEdgesChanged = true;
-            }
-          } else if (this.domParents.get(childId) !== immediateParent) {
-            this.domParents.set(childId, immediateParent);
-            domEdgesChanged = true;
-          }
+      for (const branch of sidebar.querySelectorAll<HTMLElement>("[data-thread-branch]")) {
+        const childId = branch.getAttribute("data-thread-branch");
+        const parentId = branch.parentElement?.closest("[data-thread-branch]")?.getAttribute("data-thread-branch");
+        if (childId && parentId && childId !== parentId && this.domParents.get(childId) !== parentId) {
+          this.domParents.set(childId, parentId);
+          domEdgesChanged = true;
         }
       }
       if (domEdgesChanged) this.rebuildMergedTree();
@@ -1158,7 +1097,7 @@ export class SidebarIndex {
       ...(hasUnreadSubthreads ? { hasUnreadSubthreads: true } : {}),
       isRemote,
       updatedAtMs: existing?.updatedAtMs,
-      rowEl: row.getBoundingClientRect().width > 0 ? row : (existing?.rowEl ?? row),
+      rowEl: existing?.rowEl && row.getBoundingClientRect().width === 0 ? existing.rowEl : row,
     };
   }
 

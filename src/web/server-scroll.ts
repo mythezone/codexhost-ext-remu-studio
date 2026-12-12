@@ -58,6 +58,7 @@ interface PopoverVisibilityMount {
 function resolveHostTabIdentity(
   tab: HTMLElement,
   indexInList: number,
+  includeDotBackground: boolean,
 ): DiscoveredHostEntry | null {
   const labelEl = tab.querySelector<HTMLElement>('[class*="tabLabel"]') ?? tab;
   if (!tab.dataset.remuHostOrigName) {
@@ -74,7 +75,7 @@ function resolveHostTabIdentity(
   const dotEl = tab.querySelector<HTMLElement>('[class*="tabDot"]');
   const dotColor = dotEl?.getAttribute("data-color") || undefined;
   const dotState = dotEl?.getAttribute("data-state") || undefined;
-  const dotBg = dotEl ? window.getComputedStyle(dotEl).backgroundColor || undefined : undefined;
+  const dotBg = includeDotBackground && dotEl ? window.getComputedStyle(dotEl).backgroundColor : undefined;
   return {
     key,
     defaultName: origName,
@@ -115,6 +116,7 @@ export class ServerScrollEnhancer {
     isDark: boolean,
     hiddenHosts: readonly string[] = [],
   ): void {
+    const localeChanged = this.locale !== locale;
     this.enabled = enabled;
     this.locale = locale;
     this.hostTagStyles = hostTagStyles;
@@ -122,7 +124,7 @@ export class ServerScrollEnhancer {
     this.hiddenHostSet = new Set(hiddenHosts);
     if (!enabled) {
       this.detachScrollOnly();
-    } else if (this.bound) {
+    } else if (this.bound && localeChanged) {
       this.bound.leftBtn.title = tr(locale, "scrollLeft");
       this.bound.leftBtn.setAttribute("aria-label", tr(locale, "scrollLeft"));
       this.bound.rightBtn.title = tr(locale, "scrollRight");
@@ -140,9 +142,7 @@ export class ServerScrollEnhancer {
     }
 
     if (this.enabled) {
-      if (this.bound && this.bound.tablist === tablist) {
-        this.updateOverflowState(this.bound);
-      } else {
+      if (this.bound?.tablist !== tablist) {
         this.detachScrollOnly();
         this.attach(tablist);
       }
@@ -171,6 +171,8 @@ export class ServerScrollEnhancer {
     }
 
     const tabs = Array.from(tablist.querySelectorAll<HTMLElement>('[role="tab"]'));
+    const filterTrigger = row.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+    const popoverOpen = filterTrigger?.getAttribute("aria-expanded") === "true";
     const discovered: DiscoveredHostEntry[] = [];
     let allTabEl: HTMLElement | null = null;
     let firstVisibleHostTab: HTMLElement | null = null;
@@ -178,15 +180,17 @@ export class ServerScrollEnhancer {
 
     for (let i = 0; i < tabs.length; i += 1) {
       const tab = tabs[i];
-      const identity = resolveHostTabIdentity(tab, i);
+      const identity = resolveHostTabIdentity(tab, i, popoverOpen);
       if (!identity) {
         if (i === 0) allTabEl = tab;
         continue;
       }
       discovered.push(identity);
 
-      tab.dataset.remuHostKey = identity.key;
-      tab.dataset.remuHostDefaultName = identity.defaultName;
+      if (tab.dataset.remuHostKey !== identity.key) tab.dataset.remuHostKey = identity.key;
+      if (tab.dataset.remuHostDefaultName !== identity.defaultName) {
+        tab.dataset.remuHostDefaultName = identity.defaultName;
+      }
 
       // Apply host tab visibility mark (checked = visible, unchecked = hidden).
       const isHidden = this.hiddenHostSet.has(identity.key);
@@ -304,7 +308,6 @@ export class ServerScrollEnhancer {
     }
 
     // Show a subtle indicator on the funnel filter icon whenever any present host tab is hidden.
-    const filterTrigger = row.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
     const anyHidden = discovered.some((h) => this.hiddenHostSet.has(h.key));
     if (filterTrigger) {
       if (anyHidden) {
@@ -343,11 +346,14 @@ export class ServerScrollEnhancer {
     if (this.boundTrigger?.btn === trigger) return;
     this.boundTrigger?.abort.abort();
     const abort = new AbortController();
+    const refresh = (): void => {
+      if (!abort.signal.aborted) this.sync(doc);
+    };
     trigger.addEventListener(
       "click",
       () => {
-        requestAnimationFrame(() => this.syncFilterPopover(doc, row));
-        window.setTimeout(() => this.syncFilterPopover(doc, row), 45);
+        requestAnimationFrame(refresh);
+        window.setTimeout(refresh, 45);
       },
       { signal: abort.signal },
     );
@@ -724,7 +730,6 @@ export class ServerScrollEnhancer {
     state.resizeObserver.observe(row);
 
     this.bound = state;
-    this.updateOverflowState(state);
   }
 
   private updateOverflowState(state: BoundServerBar): void {
@@ -737,10 +742,10 @@ export class ServerScrollEnhancer {
     if (hasOverflow) safeMark(this.dom, tablist, "server-scrollable");
     else safeUnmark(this.dom, tablist, "server-scrollable");
 
-    if (leftMount) leftMount.container.hidden = !canLeft;
-    if (rightMount) rightMount.container.hidden = !canRight;
-    leftBtn.disabled = !canLeft;
-    rightBtn.disabled = !canRight;
+    if (leftMount && leftMount.container.hidden !== !canLeft) leftMount.container.hidden = !canLeft;
+    if (rightMount && rightMount.container.hidden !== !canRight) rightMount.container.hidden = !canRight;
+    if (leftBtn.disabled !== !canLeft) leftBtn.disabled = !canLeft;
+    if (rightBtn.disabled !== !canRight) rightBtn.disabled = !canRight;
 
     const fadeMark =
       canLeft && canRight

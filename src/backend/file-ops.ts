@@ -4,12 +4,13 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
-import { lstat, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { lstat, open, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const MAX_TEXT_FILE_BYTES = 12 * 1024 * 1024;
+export const MAX_RPC_BINARY_BYTES = 1_000_000;
 export const MAX_RPC_TEXT_BYTES = 1_350_000; // Leaves ample headroom under CodexHost's 2 MiB JSON IPC cap.
 
 export type TextFileEncoding = "utf-8" | "utf-16le" | "utf-16be";
@@ -87,6 +88,8 @@ export function sha256Hex(bytes: Uint8Array): string {
 }
 
 export function isProbablyBinary(bytes: Uint8Array): boolean {
+  // An uncompressed PDF may contain only printable ASCII characters.
+  if (Buffer.from(bytes.subarray(0, 5)).toString("latin1") === "%PDF-") return true;
   const sampleLen = Math.min(bytes.length, 8192);
   let suspicious = 0;
   for (let i = 0; i < sampleLen; i++) {
@@ -253,6 +256,35 @@ export async function readLocalTextFile(
     hasBom,
     encoding,
   };
+}
+
+/** Keep every response under the Host IPC cap, including JSON escaping and base64. */
+export async function readTextForRpc(rawPath: string, cwd?: string) {
+  const result = await readLocalTextFile(rawPath, cwd);
+  if (Buffer.byteLength(JSON.stringify(result)) <= MAX_RPC_TEXT_BYTES) return result;
+  const { content, ...metadata } = result;
+  return { ...metadata, chunked: true };
+}
+
+export async function readBinaryChunk(rawPath: string, offset: number, cwd?: string) {
+  const { resolvedPath, info } = await statWithUnicodeFallback(resolveLocalFilePath(rawPath, cwd));
+  if (!info.isFile()) throw new FileOpError("NOT_A_FILE", "Target path is not a regular file.");
+  if (info.size > 64 * 1024 * 1024) throw new FileOpError("TOO_LARGE", "File exceeds 64 MiB limit.");
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > info.size) {
+    throw new FileOpError("INVALID_OFFSET", "Invalid file offset.");
+  }
+  const file = await open(resolvedPath, "r");
+  try {
+    const bytes = Buffer.alloc(Math.min(MAX_RPC_BINARY_BYTES, info.size - offset));
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, offset);
+    const current = await file.stat();
+    if (current.size !== info.size || current.mtimeMs !== info.mtimeMs || bytesRead !== bytes.length) {
+      throw new FileOpError("FILE_CHANGED", "File changed during the read.");
+    }
+    return { size: info.size, mtimeMs: info.mtimeMs, base64: bytes.toString("base64") };
+  } finally {
+    await file.close();
+  }
 }
 
 export async function writeLocalTextFile(input: WriteTextInput): Promise<WriteTextResult> {
