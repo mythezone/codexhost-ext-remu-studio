@@ -207,8 +207,6 @@ export class QuotaOrbDockManager {
       if (this.abort.signal.aborted) return;
       if (res && typeof res === "object" && "available" in res) {
         this.copilotQuota = res;
-        this.lastRenderSig = "";
-        this.lastPopoverCopilotSig = "";
         this.scheduleSync();
       }
     } catch {
@@ -304,7 +302,7 @@ export class QuotaOrbDockManager {
       this.dockMount = mount;
       this.lastRenderSig = "";
     }
-    this.dockMount.container.hidden = false;
+    if (this.dockMount.container.hidden) this.dockMount.container.hidden = false;
 
     const sig = JSON.stringify({
       locale: this.locale,
@@ -318,7 +316,6 @@ export class QuotaOrbDockManager {
     }
 
     this.syncPopoverPosition(doc);
-    this.syncPopoverCopilotSection(doc);
   }
 
   private mergeCopilotIntoSnapshot(snap: QuotaOrbSnapshot): QuotaOrbSnapshot {
@@ -386,7 +383,7 @@ export class QuotaOrbDockManager {
 
     const accountList =
       pop.querySelector<HTMLElement>('[class*="accountList"]') ??
-      pop.querySelector<HTMLElement>("section")?.parentElement ??
+      nativeSections[0]?.parentElement ??
       pop;
 
     if (
@@ -402,7 +399,10 @@ export class QuotaOrbDockManager {
       this.lastPopoverCopilotSig = "";
     }
 
-    const sig = JSON.stringify([cp.fetchedAt, cp.remainingPercent, cp.planLabel, this.locale]);
+    const limited = cp.windows.filter((w) => !w.unlimited);
+    const displayWindows = limited.length > 0 ? limited : cp.windows.slice(0, 2);
+    const countdowns = displayWindows.map((w) => formatResetCountdown(w.resetsAt ?? cp.resetsAt, this.locale));
+    const sig = JSON.stringify([cp.planLabel, displayWindows, countdowns, this.locale]);
     if (sig === this.lastPopoverCopilotSig) return;
     this.lastPopoverCopilotSig = sig;
 
@@ -429,10 +429,7 @@ export class QuotaOrbDockManager {
     const winList = document.createElement("div");
     winList.className = "remu-copilot-quota-windows";
     // Show limited windows first (e.g. Premium Requests), plus compact unlimited badge if present.
-    const limited = cp.windows.filter((w) => !w.unlimited);
-    const displayWindows = limited.length > 0 ? limited : cp.windows.slice(0, 2);
-
-    for (const w of displayWindows) {
+    for (const [index, w] of displayWindows.entries()) {
       const row = document.createElement("div");
       row.className = `remu-copilot-quota-row is-${w.tone}`;
 
@@ -451,7 +448,7 @@ export class QuotaOrbDockManager {
           : w.label;
       leftGrp.append(lbl);
 
-      const countdown = formatResetCountdown(w.resetsAt ?? cp.resetsAt, this.locale);
+      const countdown = countdowns[index];
       if (countdown) {
         const rst = document.createElement("span");
         rst.className = "remu-copilot-quota-reset";
@@ -633,9 +630,14 @@ export class QuotaOrbDockManager {
     const maxHeight = Math.max(160, Math.min(440, Math.round(pr.top - 24)));
 
     safeMark(this.dom, pop, "quota-popover-anchored");
-    pop.style.setProperty("--remu-qpop-left", `${left}px`);
-    pop.style.setProperty("--remu-qpop-bottom", `${bottom}px`);
-    pop.style.setProperty("--remu-qpop-maxh", `${maxHeight}px`);
+    for (const [property, pixels] of [
+      ["--remu-qpop-left", left],
+      ["--remu-qpop-bottom", bottom],
+      ["--remu-qpop-maxh", maxHeight],
+    ] as const) {
+      const value = `${pixels}px`;
+      if (pop.style.getPropertyValue(property) !== value) pop.style.setProperty(property, value);
+    }
     this.anchoredPopoverEl = pop;
   }
 
@@ -651,10 +653,9 @@ export class QuotaOrbDockManager {
       this.anchoredPopoverEl.style.removeProperty("--remu-qpop-maxh");
       this.anchoredPopoverEl = null;
     }
-    if (this.dockMount) {
+    if (this.dockMount?.container.hidden === false) {
       this.dockMount.container.hidden = true;
     }
-    this.lastRenderSig = "";
   }
 
   private teardown(): void {

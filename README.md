@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.5.4-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.5.5-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -134,6 +134,10 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.5.5**
+  - 从侧栏项目菜单、顶部项目标签右键菜单或对话标签栏的「＋」打开「项目历史」。按 CH 当前项目归属分页查询，支持搜索已加载的对话标题和加载更早的记录。空白和已归档的对话不在列表中。
+  - 侧栏分页、筛选和折叠时保留任务包及置顶关联。仅在另一个可见入口存在时才隐藏重复项，子对话展开按钮不可替换时保留原生入口。
+  - 流式正文变化不再触发全界面扫描，单纯的时间戳变化不再重建顺序未变的标签栏。分屏先测量再定位，标签滚动限制在各自的标签栏内。
 - **v0.5.4**
   - 修复右侧浏览器忽略新网址、点「＋」后立即回车覆盖原标签、切回侧栏显示错误页面的问题。多标签时可横向滚动，保留弹窗标签的关闭按钮。
   - 修复回车无法换行或提交表单，跟踪单页应用的地址变化，关闭网页弹窗后回到来源标签。

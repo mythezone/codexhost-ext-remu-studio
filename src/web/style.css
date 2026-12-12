@@ -1841,9 +1841,8 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   opacity: 1;
 }
 
-/* Hide bulky native bottom `[data-thread-summary]` row & competing first-expand style prompt */
-[data-cx-ext-remu-studio-subthread-summary-hidden],
-[data-cx-region="sidebar"]:has(.remu-subcount-mount) [data-thread-style-prompt] {
+/* Only hide summaries with a working inline replacement. */
+[data-cx-ext-remu-studio-subthread-summary-hidden] {
   display: none !important;
 }
 
@@ -3559,6 +3558,29 @@ html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="composer-dock"] [data-c
   color: var(--remu-ink);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.34);
   overflow: hidden;
+}
+
+.remu-project-history {
+  margin: auto;
+  padding: 0;
+  pointer-events: auto;
+  height: min(76vh, 600px);
+  width: min(540px, calc(100vw - 32px));
+}
+
+.remu-project-history::backdrop {
+  background: rgba(15, 16, 20, 0.44);
+}
+
+.remu-project-history [hidden] {
+  display: none !important;
+}
+
+.remu-history-results {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .remu-modal-header {

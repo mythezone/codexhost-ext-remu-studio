@@ -44,6 +44,7 @@ export interface TaskPackCallbacks {
   describeHarness(harnessId: string): { name: string; icon?: string } | undefined;
   onCreatePack(projectKey: string, initialSessionId?: string): void;
   onManageProjectDirs?(projectKey: string): void;
+  onProjectHistory(projectKey: string): void;
   onNewChatInPack(projectKey: string, packId: string): void;
   onCustomizePack(packId: string): void;
   onRenamePack(packId: string, nextName: string): void;
@@ -595,6 +596,15 @@ export class TaskPackManager {
     frag.append(sep);
 
     if (ctx.kind === "project") {
+      frag.append(this.makeNativeMenuButton(
+        tr(locale, "projectHistory"),
+        "project-history",
+        () => {
+          closeNativeOpenMenu(nativeMenu);
+          this.callbacks.onProjectHistory(ctx.projectKey);
+        },
+        "search",
+      ));
       const btn = this.makeNativeMenuButton(
         tr(locale, "taskPackNew"),
         "new-task-pack",
@@ -746,6 +756,11 @@ export class TaskPackManager {
     const locale = this.latestLocale;
     const items: Array<{ label: string; icon?: UiIconId; run: () => void }> = [];
     if (ctx.kind === "project") {
+      items.push({
+        label: tr(locale, "projectHistory"),
+        icon: "search",
+        run: () => this.callbacks.onProjectHistory(ctx.projectKey),
+      });
       items.push({
         label: tr(locale, "taskPackNew"),
         icon: "folderPlus",

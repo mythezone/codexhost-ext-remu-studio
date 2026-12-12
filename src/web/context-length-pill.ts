@@ -114,6 +114,7 @@ export class ContextLengthPillManager {
   private inFlightThreadId: string | null = null;
   private fetchAbort: AbortController | null = null;
   private lastRenderSig = "";
+  private activeSession: WebActiveSessionInfo | null = null;
   private locale: StudioLocale = "zh-CN";
   private disposed = false;
 
@@ -122,6 +123,7 @@ export class ContextLengthPillManager {
   sync(doc: Document, activeSession: WebActiveSessionInfo | null, locale: StudioLocale): void {
     if (this.disposed) return;
     this.locale = locale;
+    this.activeSession = activeSession;
 
     const dock =
       doc.querySelector<HTMLElement>('[data-cx-region="conversation"] [data-cx-region="composer-dock"]') ??
@@ -193,7 +195,7 @@ export class ContextLengthPillManager {
       this.mount = created;
       this.lastRenderSig = "";
     }
-    this.mount.container.hidden = false;
+    if (this.mount.container.hidden) this.mount.container.hidden = false;
 
     const tone: "normal" | "warn" | "critical" =
       formatted.percent >= 82 ? "critical" : formatted.percent >= 62 ? "warn" : "normal";
@@ -265,7 +267,8 @@ export class ContextLengthPillManager {
         }),
         signal: ac.signal,
       });
-      if (!resp.ok || ac.signal.aborted || this.disposed) return;
+      if (ac.signal.aborted || this.disposed) return;
+      if (!resp.ok) throw new Error(`Context usage request failed (${resp.status})`);
       const data: unknown = await resp.json();
       if (ac.signal.aborted || this.disposed) return;
       const snapshot = parseUsageSnapshotFromRpc(data);
@@ -277,16 +280,8 @@ export class ContextLengthPillManager {
       };
       // Re-sync on next frame if the same thread is still active.
       requestAnimationFrame(() => {
-        if (!this.disposed && this.cache?.threadId === threadId) {
-          this.sync(doc, {
-            id: threadId,
-            title: "",
-            cwd: null,
-            workspaceId: null,
-            isBlank: false,
-            isRemote: false,
-            running: false,
-          }, this.locale);
+        if (!this.disposed && this.cache?.threadId === threadId && this.activeSession?.id === threadId) {
+          this.sync(doc, this.activeSession, this.locale);
         }
       });
     } catch {
@@ -307,7 +302,7 @@ export class ContextLengthPillManager {
   }
 
   private hidePill(): void {
-    if (this.mount) {
+    if (this.mount?.container.hidden === false) {
       this.mount.container.hidden = true;
     }
     if (this.replacedNativeEl) {

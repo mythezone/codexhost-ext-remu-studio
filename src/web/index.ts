@@ -46,11 +46,11 @@ import {
 import { safeMark, safeUnmark, setExclusiveMark, toKebab, type DomBridge } from "./dom-marks.js";
 import {
   SidebarIndex,
-  extractSessionIdFromRowKey,
   type SessionLiveStatus,
   type ThreadTreeData,
   type WebActiveSessionInfo,
 } from "./sidebar-index.js";
+import { openProjectHistory } from "./project-history.js";
 import { SidebarDedupManager } from "./sidebar-dedup.js";
 import { PanelBackBarManager } from "./panel-back-bar.js";
 import { SidebarHeaderFoldManager } from "./sidebar-header-fold.js";
@@ -129,6 +129,23 @@ function applyThemeMarks(dom: DomBridge, settings: RemuStudioSettings): void {
   } else {
     safeUnmark(dom, document.documentElement, "compact");
   }
+}
+
+// Chat rendering may replace many Markdown nodes per second. Only shell changes
+// (e.g. replacing the composer or the chat surface) need a new layout scan.
+function isContentMutation(record: MutationRecord): boolean {
+  const target = record.target;
+  if (!(target instanceof Element)) return false;
+  if (record.attributeName === "aria-busy") {
+    return !target.matches("[data-sidebar-browser-frame]") && !target.querySelector("[data-sidebar-browser-frame]");
+  }
+  if (!target.closest('[data-cx-region="conversation"]')) return false;
+  if (target.closest("[data-chat-flow], [data-chat-flow-key], [contenteditable=true]")) return true;
+  if (record.type !== "childList" || target.closest("[data-composer-dock], [data-cx-region=composer-dock]")) return false;
+  const shell = "[data-composer-dock], [data-cx-region], [data-sidebar-browser-frame], [data-document-preview], [data-files-state]";
+  return ![...record.addedNodes, ...record.removedNodes].some(
+    (node) => node instanceof Element && (node.matches(shell) || node.querySelector(shell)),
+  );
 }
 
 function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => void {
@@ -258,6 +275,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
 
   const paneDocObserver = new MutationObserver((records) => {
     for (const m of records) {
+      if (isContentMutation(m)) continue;
       const target = m.target as Element;
       if (
         target instanceof HTMLElement &&
@@ -404,6 +422,15 @@ export function activate(api: CodexHostWebApi): () => void {
     void api.storage
       .set(serializeSettings(settings))
       .catch((err) => console.error("[remu-studio] failed to persist settings:", err));
+  };
+
+  const showProjectHistory = (projectKey: string, navigate?: (id: string) => void): void => {
+    if (!modalHost || !api.navigate) return;
+    activeModalClose?.();
+    activeModalClose = openProjectHistory(modalHost.container, index, projectKey, locale, async (id) => {
+      if (navigate) navigate(id);
+      else if (!workspaceTabs.focusThreadIfOpen(id)) await api.navigate!.openThread(id);
+    });
   };
 
   const openProjectPicker = (projectKey: string): void => {
@@ -897,6 +924,7 @@ export function activate(api: CodexHostWebApi): () => void {
     onCreatePack: (projectKey, initialSessionId) =>
       openCreateTaskPackModal(projectKey, initialSessionId),
     onManageProjectDirs: (projectKey) => openManageProjectDirs(projectKey),
+    onProjectHistory: showProjectHistory,
     onNewChatInPack: (projectKey, packId) => startNewChatInPack(projectKey, packId),
     onCustomizePack: (packId) => openEditTaskPackModal(packId),
     onRenamePack: (packId, nextName) => {
@@ -1004,6 +1032,7 @@ export function activate(api: CodexHostWebApi): () => void {
     openThreadFloating,
     onCreateTaskPack: (projectKey) => openCreateTaskPackModal(projectKey),
     onManageProjectDirs: (projectKey) => openManageProjectDirs(projectKey),
+    onProjectHistory: showProjectHistory,
     onNewChatInProject: (projectKey) => {
       const btn = findProjectNewSessionButton(document, projectKey);
       if (btn) btn.click();
@@ -1192,13 +1221,12 @@ export function activate(api: CodexHostWebApi): () => void {
     serverScroll.sync(document);
 
     sidebarHeaderFold.sync(document, settings.collapseNewSessionRow, locale);
-    sidebarDedup.sync(document, index, settings, activeSession);
     decorations.sync(document, settings, index, isDark, locale);
 
+    taskPacks.sync(document, settings, index, activeSession?.id, isDark, locale);
     subthreads.setConfig(settings.enableSubthreadFolding, settings.openSubthreadsInFloatingWindow);
     subthreads.sync(document, index, activeSession?.id, locale, scheduleRefresh);
-
-    taskPacks.sync(document, settings, index, activeSession?.id, isDark, locale);
+    sidebarDedup.sync(document);
 
     floatingWindows.syncContext(settings.theme, isDark, locale);
 
@@ -1270,79 +1298,11 @@ export function activate(api: CodexHostWebApi): () => void {
   };
   window.addEventListener("remu-studio:exit-page", onExitExtensionPage);
 
-  // Immediately detect native sidebar Archive actions (inline Archive button or context/⋯ menu item)
-  // so both local and remote conversations vanish immediately from Task Packs and Tabs!
-  let lastMenuSessionTarget: { sid: string; at: number } | null = null;
-  const archiveClickAbort = new AbortController();
-  const isArchiveActionLabel = (text: string): boolean => {
-    const clean = text.trim();
-    if (!clean || clean.length > 48) return false;
-    if (/(?:取消归档|恢复|还原|unarchive|restore)/i.test(clean)) return false;
-    return /^(?:归档|archive)(?:\s|$)/i.test(clean) || /(?:归档对话|archive\s+(?:thread|chat|session|conversation))/i.test(clean);
-  };
-  const recordSessionMenuTarget = (target: HTMLElement | null): void => {
-    const sRow = target?.closest<HTMLElement>(
-      '[data-cx-region="sidebar"] :is([data-row-key^="session:"], [data-row-key^="recent:"], [data-row-key^="linked:"])',
-    );
-    if (!sRow) return;
-    const sid = extractSessionIdFromRowKey(sRow.getAttribute("data-row-key"));
-    if (sid) lastMenuSessionTarget = { sid, at: Date.now() };
-  };
-  document.addEventListener(
-    "contextmenu",
-    (e: MouseEvent) => recordSessionMenuTarget(e.target as HTMLElement | null),
-    { capture: true, signal: archiveClickAbort.signal },
-  );
-  document.addEventListener(
-    "click",
-    (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (target.closest('[data-cx-region="sidebar"] button[aria-haspopup="menu"]')) {
-        recordSessionMenuTarget(target);
-        return;
-      }
-      // 1. Inline sidebar Archive button inside a session row
-      const inlineBtn = target.closest<HTMLElement>(
-        '[data-cx-region="sidebar"] button:not(.remu-customize-trigger)',
-      );
-      if (inlineBtn) {
-        const label = `${inlineBtn.getAttribute("aria-label") ?? ""} ${inlineBtn.getAttribute("title") ?? ""} ${inlineBtn.textContent ?? ""}`;
-        if (isArchiveActionLabel(label)) {
-          const sRow = inlineBtn.closest<HTMLElement>(
-            ':is([data-row-key^="session:"], [data-row-key^="recent:"], [data-row-key^="linked:"])',
-          );
-          const sid = extractSessionIdFromRowKey(sRow?.getAttribute("data-row-key") ?? null);
-          if (sid && index.markArchived(sid)) {
-            scheduleRefresh();
-          }
-          return;
-        }
-      }
-      // 2. Native portal `[role="menuitem"]` Archive entry after opening a session menu
-      const menuItem = target.closest<HTMLElement>('[role="menuitem"]:not(.remu-native-menu-item)');
-      if (
-        menuItem &&
-        !menuItem.closest(".remu-context-menu") &&
-        lastMenuSessionTarget &&
-        Date.now() - lastMenuSessionTarget.at < 15_000
-      ) {
-        const label = `${menuItem.getAttribute("aria-label") ?? ""} ${menuItem.textContent ?? ""}`;
-        if (isArchiveActionLabel(label)) {
-          const sid = lastMenuSessionTarget.sid;
-          lastMenuSessionTarget = null;
-          if (index.markArchived(sid)) {
-            scheduleRefresh();
-          }
-        }
-      }
-    },
-    { capture: true, signal: archiveClickAbort.signal },
-  );
-
+  // A menu click may be cancelled or fail. Only act on confirmed archive state.
   const stopTree = api.threads?.watchTree((tree) => {
-    index.updateTree(tree);
-    scheduleRefresh();
+    const change = index.updateTree(tree);
+    if (change === "tree") scheduleRefresh();
+    else if (change === "activity" && refreshTimer === null) workspaceTabs.syncActivity();
   });
 
   // Watch DOM changes in sidebar, theme attributes, live status dots, and panel transitions.
@@ -1351,6 +1311,7 @@ export function activate(api: CodexHostWebApi): () => void {
 
   const domObserver = new MutationObserver((records) => {
     for (const m of records) {
+      if (isContentMutation(m)) continue;
       const target = m.target as Element;
       if (target instanceof HTMLElement && target.closest(OWN_CONTAINERS) !== null) {
         continue;
@@ -1399,7 +1360,12 @@ export function activate(api: CodexHostWebApi): () => void {
     ],
   });
 
-  const periodicTimer = window.setInterval(scheduleRefresh, 2000);
+  // Only usage counters age on a timer. Shell, session and tree changes are event-driven.
+  const periodicTimer = window.setInterval(() => {
+    if (disposed || document.hidden) return;
+    contextLenPill.sync(document, api.session.getActive(), locale);
+    quotaOrbDock.sync(document);
+  }, 4000);
 
   applyThemeMarks(api.dom, settings);
   scheduleRefresh();
@@ -1410,7 +1376,6 @@ export function activate(api: CodexHostWebApi): () => void {
     if (refreshTimer !== null) window.clearTimeout(refreshTimer);
     window.clearInterval(periodicTimer);
     domObserver.disconnect();
-    archiveClickAbort.abort();
     window.removeEventListener("remu-studio:exit-page", onExitExtensionPage);
     stopStorage();
     stopSession();
