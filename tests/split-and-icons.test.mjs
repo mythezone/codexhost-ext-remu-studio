@@ -218,6 +218,57 @@ test("settings normalizer preserves valid customizations, iPad hostTagStyles, an
   assert.equal(clean.hostTagStyles.invalid, undefined);
 });
 
+test("close looks right then left in visual order, skipping pin and status separators", () => {
+  const items = ["idle", "running", "pin", "unread"].map((key, i) => ({
+    key, originalIndex: i, isPinned: key === "pin", pinIndex: 0, activityAtMs: 0,
+    status: key === "running" ? "running" : key === "unread" ? "done" : "",
+  }));
+  const sorted = tabSortingMod.buildOrderedTabEntries(items, true);
+  assert.equal(tabSortingMod.adjacentTab(sorted, "pin").key, "unread");
+  assert.equal(tabSortingMod.adjacentTab(sorted, "unread").key, "running");
+  assert.equal(tabSortingMod.adjacentTab(sorted, "idle").key, "running");
+  assert.equal(tabSortingMod.adjacentTab(sorted, "absent"), undefined);
+  assert.equal(tabSortingMod.adjacentTab(tabSortingMod.buildOrderedTabEntries(items.slice(0, 1), false), "idle"), undefined);
+});
+
+test("closing a conversation removes the whole group only from its own pane", () => {
+  let state = splitMod.createInitialWorkspaceState();
+  for (const threadId of ["root", "second", "sub1", "third", "sub2"]) {
+    state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "a", threadId });
+  }
+  const split = splitMod.splitPane(state, "pane-1", "right", { projectKey: "a", threadId: "root" });
+  const close = (ids) => splitMod.closeThreadGroupInPane(split.state, "pane-1", "a", ids, { nextThreadId: "third" });
+  const background = close(["second"]);
+  assert.equal(splitMod.getActiveThreadOfLeaf(splitMod.findLeaf(background.root, "pane-1")), "sub2");
+  const current = close(["root", "sub1", "sub2"]);
+  const primary = splitMod.findLeaf(current.root, "pane-1");
+  assert.deepEqual(primary.projects[0].threadIds, ["second", "third"]);
+  assert.equal(splitMod.getActiveThreadOfLeaf(primary), "third");
+  assert.equal(current.focusedPaneId, split.newPaneId);
+  assert.equal(splitMod.getActiveThreadOfLeaf(splitMod.findLeaf(current.root, split.newPaneId)), "root");
+  assert.equal(close(["missing"]), split.state);
+});
+
+test("closing a project or its last chat follows the visible neighbor and preserves active drafts", () => {
+  let state = splitMod.createInitialWorkspaceState();
+  for (const projectKey of ["a", "b", "c", "a"]) {
+    state = splitMod.openThreadInPane(state, "pane-1", { projectKey, threadId: "t-" + projectKey });
+  }
+  const background = splitMod.closeProjectInPane(state, "pane-1", "b", "c");
+  assert.equal(splitMod.getActiveThreadOfLeaf(background.root), "t-a");
+  const project = splitMod.closeProjectInPane(state, "pane-1", "a", "c");
+  assert.equal(splitMod.getActiveThreadOfLeaf(project.root), "t-c");
+  assert.deepEqual(splitMod.closeThreadGroupInPane(state, "pane-1", "a", ["t-a"], { nextProjectKey: "c" }), project);
+  const draft = splitMod.closeThreadGroupInPane(state, "pane-1", "a", ["t-a"], { keepProject: true });
+  assert.equal(draft.root.activeProjectKey, "a");
+  assert.deepEqual(draft.root.projects[0].threadIds, []);
+  const last = splitMod.closeProjectInPane(background, "pane-1", "c");
+  const empty = splitMod.closeThreadInPane(last, "pane-1", "a", "t-a");
+  assert.equal(empty.root.activeProjectKey, "a");
+  assert.equal(splitMod.getActiveThreadOfLeaf(empty.root), undefined);
+  assert.deepEqual(splitMod.closeProjectInPane(empty, "pane-1", "a").root.projects, []);
+});
+
 test("split-model handles two-level Project/Conversation tabs, recursive splits, presets, and drag-drop", () => {
   let state = splitMod.createInitialWorkspaceState();
   state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "codex-host", threadId: "t1" });

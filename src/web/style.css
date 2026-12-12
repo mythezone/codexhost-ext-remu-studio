@@ -2154,6 +2154,7 @@ html[data-windows-titlebar] .remu-proj-row {
 }
 
 .remu-tabs-chrome {
+  container: remu-tabs / inline-size;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -2631,6 +2632,19 @@ html[data-windows-titlebar] .remu-proj-row {
   min-width: 34px;
 }
 
+/* The title yields first. Keep the close target inside the scrollable strip. */
+.remu-proj-strip > .remu-proj-tab {
+  max-width: min(164px, 100%);
+}
+
+.remu-thread-strip > .remu-thread-tab {
+  max-width: min(184px, 100%);
+}
+
+.remu-tabs-chrome :is(.remu-proj-tab, .remu-thread-tab) > .remu-tab-label {
+  min-width: 0;
+}
+
 .remu-sub-tab .remu-tab-label {
   min-width: 28px;
 }
@@ -2797,33 +2811,53 @@ body[data-ds-dark-theme] .is-unread .remu-proj-count.is-done {
 
 .remu-tab-close {
   flex: none;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
+  margin-inline: -2px -5px;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: 50%;
   background: transparent;
-  color: var(--remu-ink-3);
-  font-size: 13px;
+  color: inherit;
   line-height: 1;
-  opacity: 0;
+  opacity: 0.72;
   cursor: pointer;
+  -webkit-app-region: no-drag;
 }
 
-.remu-proj-tab:hover .remu-tab-close,
-.remu-proj-tab.is-active .remu-tab-close,
-.remu-thread-tab:hover .remu-tab-close,
-.remu-thread-tab.is-active .remu-tab-close {
-  opacity: 0.78;
+.is-pinned > .remu-tab-close {
+  width: 18px;
+  height: 18px;
+  margin-inline-end: -4px;
 }
 
-.remu-tab-close:hover {
-  opacity: 1 !important;
-  background: color-mix(in srgb, var(--remu-ink) 10%, transparent);
-  color: var(--remu-ink);
+:is(.remu-proj-tab, .remu-thread-tab):is(.is-active, :hover, :focus-within) > .remu-tab-close {
+  opacity: 1;
+}
+
+.remu-tab-close:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.remu-tab-close:focus-visible {
+  outline: 1.5px solid currentColor;
+  outline-offset: -1px;
+}
+
+.remu-tab-close:active {
+  background: color-mix(in srgb, currentColor 24%, transparent);
+}
+
+@media (pointer: coarse) {
+  :is(.remu-proj-tab, .remu-thread-tab) > .remu-tab-close {
+    width: 24px;
+    height: 100%;
+    margin-inline-start: 0;
+  }
 }
 
 .remu-strip-sort-btn,
@@ -2867,6 +2901,36 @@ body[data-ds-dark-theme] .is-unread .remu-proj-count.is-done {
   padding-inline-start: 4px;
   border-inline-start: 1px solid color-mix(in srgb, var(--remu-border) 70%, transparent);
   -webkit-app-region: no-drag;
+}
+
+/* A split pane can be phone-sized even in a wide desktop window. */
+@container remu-tabs (max-width: 480px) {
+  .remu-proj-row, .remu-thread-row {
+    gap: 1px;
+    padding-inline: 3px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .remu-pane-actions {
+    gap: 0;
+    padding-inline-start: 1px;
+  }
+
+  .remu-pinned-strip {
+    min-width: 58px;
+    padding-inline: 2px;
+  }
+
+  .remu-tabs-chrome :is(.remu-proj-strip, .remu-thread-strip):not(:empty) {
+    min-width: 104px;
+    padding-inline: 4px;
+  }
+
+  .remu-tabs-chrome :is(.remu-proj-tab, .remu-thread-tab) {
+    gap: 3px;
+    padding-inline: 5px;
+  }
 }
 
 /* Status Dots */

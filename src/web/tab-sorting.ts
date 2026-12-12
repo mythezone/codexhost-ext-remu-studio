@@ -32,6 +32,13 @@ export type SegmentedTabEntry<T> =
       readonly beforeSegment: TabSegmentKind;
     };
 
+/** Follow the visible order, including pins and status sorting, skipping dividers. */
+export function adjacentTab<T>(entries: readonly SegmentedTabEntry<T>[], key: string): SortableTabItem<T> | undefined {
+  const tabs = entries.filter((entry) => entry.kind === "tab");
+  const index = tabs.findIndex((tab) => tab.item.key === key);
+  return index < 0 ? undefined : (tabs[index + 1] ?? tabs[index - 1])?.item;
+}
+
 export function classifyTabSegment(isPinned: boolean, status: TabStatusKind): TabSegmentKind {
   if (isPinned) return "pinned";
   if (status === "done") return "unread";
