@@ -186,6 +186,11 @@ test(
         res.end(`<!doctype html><html><head><title>Second Tab</title></head><body><h1>Tab Two</h1></body></html>`);
         return;
       }
+      if (url.pathname === "/confirm-on-load") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(`<!doctype html><body><script>document.body.textContent = confirm("Continue?") ? "Accepted" : "Declined"</script>`);
+        return;
+      }
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(`<!doctype html>
 <html>
@@ -396,7 +401,7 @@ test(
       // F2. Click directly into #user-input via human mouse coords + verify live cursor sync ('text') + type ASCII + Chinese IME text!
       const seenCursors = [];
       browser.on("cursor", (c) => seenCursors.push(c));
-      await browser.agentEvaluate(undefined, `window.__m = []; document.addEventListener('mousedown', e => window.__m.push({x:e.clientX,y:e.clientY,t:e.target.id||e.target.tagName})); 'ok'`);
+      await browser.agentEvaluate(undefined, `window.__m = []; document.addEventListener('mousedown', e => window.__m.push({x:e.clientX,y:e.clientY,t:e.target.id||e.target.tagName,buttons:e.buttons})); 'ok'`);
       const inputCenter = await browser.agentEvaluate(
         undefined,
         `(() => { const r = document.getElementById('user-input').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`,
@@ -412,6 +417,24 @@ test(
         "({ val: document.getElementById('user-input').value, active: document.activeElement?.id, clicks: window.__m, x: " + inputCenter.x + ", y: " + inputCenter.y + " })",
       );
       assert.equal(typedDiag.val, "Hi中文", JSON.stringify(typedDiag));
+      assert.equal(typedDiag.clicks[0].buttons, 1);
+
+      // A raw Enter without its character event never inserts a line break or submits a form.
+      await browser.agentEvaluate(undefined, `(() => {
+        const editor = document.createElement('textarea');
+        document.body.append(editor);
+        editor.focus();
+        editor.oninput = () => { document.title = editor.value.length + ' edits'; };
+      })()`);
+      for (const action of ["down", "up"]) {
+        await browser.dispatchInput(undefined, {
+          kind: "key", action, key: "Enter", code: "Enter", keyCode: 13, modifiers: 0,
+        });
+      }
+      assert.deepEqual(
+        await browser.agentEvaluate(undefined, "[document.activeElement.value, document.title]"),
+        ["\n", "1 edits"],
+      );
 
       // F3. Open Tab 2 -> inherits 540x760 viewport & advances seq -> switch BACK to Tab 1 -> immediately emits higher seq frame!
       const tab1Id = (await browser.getStatus()).activeTabId;
@@ -437,6 +460,46 @@ test(
         );
       }
       wsViewer.close();
+
+      // Content opened by page JS is a real, separately navigable tab. Closing it returns to its opener.
+      await browser.agentEvaluate(tab1Id, "window.open('/tab2', '_blank'); true");
+      let popup;
+      for (let i = 0; i < 60; i++) {
+        const state = await browser.getStatus();
+        popup = state.tabs.find((tab) => tab.openerTabId === tab1Id && tab.id === state.activeTabId);
+        if (popup?.url === `${baseUrl}/tab2` && popup.title === "Second Tab") break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(popup?.url, `${baseUrl}/tab2`);
+      assert.equal((await browser.getStatus()).tabs.length, 3);
+      await browser.navigate(popup.id, baseUrl);
+      assert.ok((await browser.agentWaitFor(popup.id, { selector: "#user-input", timeoutMs: 3000 })).matched);
+      await browser.agentEvaluate(popup.id, "history.pushState({}, '', '/routed'); true");
+      const routed = await browser.getStatus();
+      assert.equal(routed.tabs.length, 3);
+      assert.equal(routed.tabs.find((tab) => tab.id === popup.id)?.url, `${baseUrl}/routed`);
+      let frame;
+      for (let i = 0; i < 40 && !frame; i++) {
+        frame = await browser.pollFrame(undefined, latestAfterSwitchBack.seq);
+        if (!frame) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(frame?.tabId, popup.id);
+      assert.ok(frame.base64);
+      await browser.closeTab(popup.id);
+      assert.equal((await browser.getStatus()).activeTabId, tab1Id);
+      await browser.dispatchInput(popup.id, { kind: "text", text: "late input" });
+      assert.equal(await browser.agentEvaluate(tab1Id, "document.querySelector('textarea').value"), "\n");
+
+      // The first page script may block before load completes. Resolve it only on its own tab.
+      const blocked = await browser.openTab(`${baseUrl}/confirm-on-load`);
+      for (let i = 0; i < 40 && !(await browser.getStatus()).pendingDialog; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      await browser.handleDialog(popup.id, false);
+      assert.equal((await browser.getStatus()).pendingDialog?.tabId, blocked.id);
+      await browser.handleDialog(blocked.id, true);
+      assert.ok((await browser.agentWaitFor(blocked.id, { text: "Accepted", timeoutMs: 3000 })).matched);
+      await browser.closeTab(blocked.id);
 
       // G. Generated standalone CLI script works out of the box
       const cliOut = await execFileAsync(process.execPath, [bridge.getCliScriptPath(), "status"], {

@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.5.3-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.5.4-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -77,7 +77,8 @@
 ### 7. 跨项目共享 Agent 交互浏览器（持久化 Chrome + 内置 MCP / CDP / CLI）
 - **全面接管侧栏浏览器（支持一键切回原生）**：自动接管 CodexHost 桌面端（Tauri WKWebView/WebView2）与 Web 端内置侧栏浏览器，同时在顶部标签栏提供一键快捷展开入口；底层驱动本机 Chrome / Edge / Brave 持久化 Profile（`~/.codexhost/remu-browser/profiles/<name>`），跨项目、跨对话共享登录态与 Cookie，彻底免去每次让 Agent 重新登录的烦恼。
 - **人机协同实时画面与内置标准 MCP Server + CDP 端点**：
-  - 本地通过零依赖回环 WebSocket 推流 30–60fps 高清画面与键鼠/中文输入法/粘贴交互（远程 LAN / iPad 自动降级至宿主鉴权 RPC 轮询）。
+  - 点「＋」新建标签并聚焦地址栏，直接在地址栏回车则替换当前页。右侧栏的不同浏览器标签可以分别打开同一网址，切回时恢复各自的页面。
+  - 仅推送当前标签的画面。本地优先使用回环 WebSocket，无法直连时使用宿主鉴权 RPC。RPC 在输入、滚动和导航时加快取帧，空闲时降低频率，连续输入按序发送。
   - 内置标准 **Streamable HTTP MCP Server**（`http://127.0.0.1:9334/mcp`，18 项语义化 `@eN` 浏览器交互工具）、自动生成 **Stdio MCP 桥接**（`~/.codexhost/remu-browser/remu-browser-mcp.mjs`）与低 Token **独立 CLI**（`remu-browser-cli.mjs`），并同时暴露标准 **CDP 端点**（`http://127.0.0.1:9333`）供 `@playwright/mcp` / `chrome-devtools-mcp` 直接附着复用登录态。
   - 在浏览器 `Agent / MCP` 抽屉或「reMU 界面工坊」设置页，一键点击即可自动写入 **Codex (`~/.codex/config.toml`)**、**Claude Code (`~/.claude.json`)**、**Copilot (`~/.copilot/mcp-config.json`)** 的 MCP 配置（自动留存 `.remu-bak` 备份）。
 - **可视化 Cookie 与多 Profile 管理**：支持按域名搜索、查看/新增/删除/清空 Cookie、创建并切换多套持久化 Profile、以及一键导出 / 导入 Playwright 兼容的 `storageState.json` 与 Cookie JSON；亦支持一键「弹出真 Chrome 窗口」以完成扫码或 Passkey 验证。
@@ -133,6 +134,10 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.5.4**
+  - 修复右侧浏览器忽略新网址、点「＋」后立即回车覆盖原标签、切回侧栏显示错误页面的问题。多标签时可横向滚动，保留弹窗标签的关闭按钮。
+  - 修复回车无法换行或提交表单，跟踪单页应用的地址变化，关闭网页弹窗后回到来源标签。
+  - 复用 Chrome 当前页的画面流，避免旧页面截图阻塞新画面。按序传递键鼠事件，降低连续输入时的回显延迟。
 - **v0.5.3**
   - 将设置移到功能导航下方。点击左上角箭头可一起收起新会话、功能导航和设置，保留项目与会话列表。
   - 在 macOS 上完全隐藏侧栏后，展开侧栏和新建会话按钮在项目标签行内居中，不再压住第二行。

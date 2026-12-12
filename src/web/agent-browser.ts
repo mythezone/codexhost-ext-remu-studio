@@ -8,7 +8,7 @@
  *    when replaced (triggers `TauriWebViewPresentation`'s ResizeObserver -> `visible: false`),
  *    while preserving a 1-click "原生 / Native" fallback toggle.
  *  - Also provides a 1-click Quick Browser docked drawer from the top Workspace Tab bar.
- *  - Streams live 30–60fps binary JPEG frames over loopback WebSocket (`ws://127.0.0.1:<port>/ws/browser`)
+ *  - Streams binary JPEG frames over loopback WebSocket (`ws://127.0.0.1:<port>/ws/browser`)
  *    with automatic fallback to CodexHost authenticated RPC polling for remote/LAN/iPad clients.
  *  - Full interactive support for JS Dialogs (`alert`/`confirm`/`prompt`/`beforeunload`),
  *    File Chooser (`DOM.setFileInputFiles` + native OS picker), OAuth popups,
@@ -30,6 +30,7 @@ import { tr, type StudioLocale } from "../shared/i18n.js";
 import type { RemuStudioSettings } from "../shared/settings.js";
 import { createUiIconSvg } from "../shared/ui-icons.js";
 import { safeMark, safeUnmark, type DomBridge } from "./dom-marks.js";
+import { attachImeInputKeys } from "./ime-guard.js";
 
 export interface BrowserBackendApi {
   invoke(method: string, params?: unknown): Promise<unknown>;
@@ -42,6 +43,12 @@ export interface AgentBrowserManagerOptions {
 }
 
 type DrawerKind = "cookies" | "downloads" | "mcp" | null;
+
+interface SidebarPage {
+  url?: string;
+  tabId?: string;
+  manual?: boolean;
+}
 
 const FRAME_HEADER_BYTES = 12;
 
@@ -179,12 +186,20 @@ class AgentBrowserClient {
   private wsConnected = false;
   private wsReconnectTimer: number | null = null;
   private pollTimer: number | null = null;
+  private pollingFrame = false;
+  private interactiveUntil = 0;
+  private rpcInputPending = false;
+  private readonly rpcInputs: Array<{ tabId: string; event: BrowserInputEvent }> = [];
+  private tabCommands = Promise.resolve();
+  private initialTabClaimed = false;
   private statusPollTimer: number | null = null;
   private lastPolledSeq = 0;
+  private lastPolledRevision = -1;
   private lastActiveTabId: string | null = null;
   private activeViewCount = 0;
   private disposed = false;
   private lastConfigSig = "";
+  private frameGeneration = 0;
   private decodingFrame = false;
   private pendingBinaryBuf: ArrayBuffer | null = null;
   private lastViewport: { width: number; height: number; dpr: number } | null = null;
@@ -213,9 +228,7 @@ class AgentBrowserClient {
   retainView(): void {
     this.activeViewCount += 1;
     if (this.activeViewCount === 1) {
-      void this.refreshStatus().then(() => {
-        this.ensureTransport();
-      });
+      this.ensureTransport();
     }
   }
 
@@ -270,16 +283,12 @@ class AgentBrowserClient {
     }
   }
 
-  async ensureRunning(initialUrl?: string): Promise<BrowserStatusSnapshot | null> {
-    if (this.starting) return this.status;
+  private async ensureRunning(): Promise<BrowserStatusSnapshot | null> {
     this.starting = true;
     this.lastError = "";
     this.emitStatus();
     try {
-      const next = await this.invoke<BrowserStatusSnapshot>(
-        "browser.ensure",
-        initialUrl ? { initialUrl } : {},
-      );
+      const next = await this.invoke<BrowserStatusSnapshot>("browser.ensure", {});
       if (next) {
         this.applyStatus(next);
         this.ensureTransport();
@@ -297,26 +306,59 @@ class AgentBrowserClient {
     }
   }
 
-  sendWsOrRpc(wsMsg: Record<string, unknown>, rpcMethod: string, rpcParams?: unknown): void {
+  private sendWs(wsMsg: Record<string, unknown>): boolean {
     if (this.ws && this.wsConnected && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify(wsMsg));
-        return;
+        return true;
       } catch {
         // Fallback to RPC below.
       }
     }
+    return false;
+  }
+
+  private sendWsOrRpc(wsMsg: Record<string, unknown>, rpcMethod: string, rpcParams?: unknown): void {
+    if (this.sendWs(wsMsg)) return;
+    if (rpcMethod !== "browser.viewport") this.requestInteractiveFrames();
     void this.invoke<BrowserStatusSnapshot>(rpcMethod, rpcParams)
       .then((res) => {
         if (res && typeof res === "object" && "tabs" in res) {
           this.applyStatus(res);
         }
       })
-      .catch(() => undefined);
+      .catch((err) => this.reportError(err));
   }
 
   sendInput(event: BrowserInputEvent): void {
-    this.sendWsOrRpc({ type: "input", event }, "browser.input", { event });
+    void this.tabCommands.then(() => this.dispatchInput(event));
+  }
+
+  private dispatchInput(event: BrowserInputEvent): void {
+    if (this.disposed || !this.activeViewCount) return;
+    const tabId = this.status?.activeTabId;
+    if (!tabId) return;
+    if (!this.rpcInputPending && this.sendWs({ type: "input", event, tabId })) return;
+    this.requestInteractiveFrames();
+    this.rpcInputs.push({ tabId, event });
+    if (!this.rpcInputPending) void this.flushRpcInputs();
+  }
+
+  // One ordered request at a time. A burst of keystrokes must not exhaust the
+  // Host's 32 concurrent extension calls or let key-up overtake key-down.
+  private async flushRpcInputs(): Promise<void> {
+    this.rpcInputPending = true;
+    try {
+      while (this.rpcInputs.length && !this.disposed) {
+        const batch = this.rpcInputs.splice(0, 32);
+        await this.invoke("browser.input", batch.length === 1 ? batch[0] : { batch });
+      }
+    } catch (err) {
+      this.rpcInputs.length = 0;
+      this.reportError(err);
+    } finally {
+      this.rpcInputPending = false;
+    }
   }
 
   setViewport(width: number, height: number, dpr: number): void {
@@ -325,51 +367,102 @@ class AgentBrowserClient {
     this.sendWsOrRpc({ type: "viewport", ...payload }, "browser.viewport", payload);
   }
 
-  navigate(url: string): void {
-    if (!url.trim()) return;
-    if (!this.status?.running) {
-      void this.ensureRunning(url.trim());
-      return;
-    }
-    this.sendWsOrRpc({ type: "navigate", url: url.trim() }, "browser.navigate", { url: url.trim() });
+  private reportError(err: unknown): void {
+    this.lastError = err instanceof Error ? err.message : String(err);
+    this.emitStatus();
   }
 
-  newTab(url?: string): void {
-    if (!this.status?.running) {
-      void this.ensureRunning(url || "about:blank");
-      return;
-    }
-    this.sendWsOrRpc({ type: "openTab", url }, "browser.openTab", { url: url || "about:blank" });
+  // Wait for Chrome's target id before processing a subsequent address submission.
+  // Only changes of target are serialized. Frames and CDP input replies remain independent.
+  private enqueueTab(action: (status: BrowserStatusSnapshot) => Promise<void> | void): void {
+    this.tabCommands = this.tabCommands.then(async () => {
+      if (this.disposed) return;
+      this.lastError = "";
+      const status = this.status?.running ? this.status : await this.ensureRunning();
+      if (status?.running && !this.disposed) await action(status);
+    }).catch((err) => this.reportError(err));
   }
 
-  activateTab(tabId: string): void {
-    this.sendWsOrRpc({ type: "selectTab", tabId }, "browser.selectTab", { tabId });
+  private async changeTab(method: "browser.selectTab" | "browser.closeTab", tabId: string): Promise<void> {
+    const status = await this.invoke<BrowserStatusSnapshot>(method, { tabId });
+    if (status) this.applyStatus(status);
+    this.requestInteractiveFrames();
   }
 
-  closeTab(tabId: string): void {
-    this.sendWsOrRpc({ type: "closeTab", tabId }, "browser.closeTab", { tabId });
+  private async openTab(): Promise<string | undefined> {
+    const tab = await this.invoke<BrowserTabInfo>("browser.openTab", { url: "about:blank" });
+    if (!tab) return;
+    await this.refreshStatus();
+    this.requestInteractiveFrames();
+    return tab.id;
   }
 
-  back(): void {
-    this.sendWsOrRpc({ type: "history", action: "back" }, "browser.history", { action: "back" });
-  }
-
-  forward(): void {
-    this.sendWsOrRpc({ type: "history", action: "forward" }, "browser.history", {
-      action: "forward",
+  showPage(page?: SidebarPage): void {
+    this.enqueueTab(async (status) => {
+      if (!page) return;
+      if (page.tabId && status.tabs.some((tab) => tab.id === page.tabId)) {
+        await this.changeTab("browser.selectTab", page.tabId);
+        return;
+      }
+      const active = status.tabs.find((tab) => tab.id === status.activeTabId);
+      // A new host tab can arrive before Chrome reports the first navigation.
+      // Only the first request may claim the startup blank tab.
+      const reuseBlank = !this.initialTabClaimed && active?.url === "about:blank" && !active.loading;
+      this.initialTabClaimed = true;
+      if (reuseBlank) {
+        page.tabId = active.id;
+      } else {
+        page.tabId = await this.openTab();
+      }
+      if (page.tabId && page.url && !page.manual) this.navigateTo(page.tabId, page.url);
     });
   }
 
-  reload(): void {
-    this.sendWsOrRpc({ type: "history", action: "reload" }, "browser.history", {
-      action: "reload",
+  private navigateTo(tabId: string | undefined, url: string): void {
+    this.sendWsOrRpc({ type: "navigate", tabId, url }, "browser.navigate", { tabId, url });
+  }
+
+  navigate(url: string, tabId?: string): void {
+    if (!url.trim()) return;
+    this.enqueueTab((status) => this.navigateTo(tabId ?? status.activeTabId ?? undefined, url.trim()));
+  }
+
+  newTab(page?: SidebarPage): void {
+    this.enqueueTab(async () => {
+      const id = await this.openTab();
+      if (page && id) page.tabId = id;
+    });
+  }
+
+  activateTab(tabId: string, page?: SidebarPage): void {
+    this.enqueueTab(async () => {
+      await this.changeTab("browser.selectTab", tabId);
+      if (page) page.tabId = tabId;
+    });
+  }
+
+  closeTab(tabId: string, page?: SidebarPage): void {
+    this.enqueueTab(async () => {
+      await this.changeTab("browser.closeTab", tabId);
+      if (page?.tabId === tabId) page.tabId = this.status?.activeTabId ?? undefined;
+    });
+  }
+
+  history(action: "back" | "forward" | "reload"): void {
+    this.enqueueTab((status) => {
+      const tabId = status.activeTabId;
+      if (tabId) this.sendWsOrRpc({ type: "history", action, tabId }, "browser.history", { action, tabId });
     });
   }
 
   private applyStatus(next: BrowserStatusSnapshot): void {
+    if (this.disposed) return;
     if (next.activeTabId !== this.lastActiveTabId) {
       this.lastActiveTabId = next.activeTabId;
       this.lastPolledSeq = 0;
+    }
+    if (!next.running || this.status?.bridgeWsUrl !== next.bridgeWsUrl) {
+      this.resetFrames();
     }
     this.status = next;
     this.emitStatus();
@@ -407,7 +500,7 @@ class AgentBrowserClient {
     }
     if (this.statusPollTimer === null) {
       this.statusPollTimer = window.setInterval(() => {
-        if (!this.wsConnected && this.activeViewCount > 0) {
+        if (!this.wsConnected && this.activeViewCount > 0 && (!this.status?.running || this.lastPolledRevision < 0)) {
           void this.refreshStatus();
         }
       }, 2500);
@@ -439,7 +532,12 @@ class AgentBrowserClient {
               snapshot?: BrowserStatusSnapshot;
               status?: BrowserStatusSnapshot;
               cursor?: string;
+              message?: string;
             };
+            if (parsed.type === "error" && parsed.message) {
+              this.reportError(parsed.message);
+              return;
+            }
             if (parsed.type === "cursor" && typeof parsed.cursor === "string") {
               for (const cb of this.cursorListeners) {
                 try {
@@ -502,15 +600,16 @@ class AgentBrowserClient {
     const width = view.getUint32(4, false);
     const height = view.getUint32(8, false);
     if (this.latestFrame && seq < this.latestFrame.seq) return;
-    const jpegBlob = new Blob([buf.slice(FRAME_HEADER_BYTES)], { type: "image/jpeg" });
+    const jpegBlob = new Blob([new Uint8Array(buf, FRAME_HEADER_BYTES)], { type: "image/jpeg" });
     this.decodeBlobFrame(seq, width, height, jpegBlob);
   }
 
   private decodeBlobFrame(seq: number, width: number, height: number, blob: Blob): void {
     this.decodingFrame = true;
+    const generation = this.frameGeneration;
     const done = (bitmap: ImageBitmap | HTMLImageElement | null): void => {
       this.decodingFrame = false;
-      if (bitmap && !this.disposed) {
+      if (bitmap && generation === this.frameGeneration && !this.disposed) {
         const prev = this.latestFrame?.bitmap;
         this.latestFrame = { seq, width, height, bitmap };
         this.emitFrame();
@@ -521,7 +620,7 @@ class AgentBrowserClient {
             // Ignore close errors.
           }
         }
-      }
+      } else if (bitmap && "close" in bitmap) bitmap.close();
       if (this.pendingBinaryBuf && !this.disposed) {
         const nextBuf = this.pendingBinaryBuf;
         this.pendingBinaryBuf = null;
@@ -550,39 +649,84 @@ class AgentBrowserClient {
     img.src = url;
   }
 
-  private startRpcPolling(): void {
-    if (this.pollTimer !== null || !this.backend) return;
-    this.pollTimer = window.setInterval(() => {
-      if (this.wsConnected || this.activeViewCount === 0 || !this.status?.running) return;
-      void this.invoke<{
+  private resetFrames(): void {
+    this.frameGeneration += 1;
+    this.pendingBinaryBuf = null;
+    const bitmap = this.latestFrame?.bitmap;
+    if (bitmap && "close" in bitmap) bitmap.close();
+    this.latestFrame = null;
+    this.lastPolledSeq = 0;
+    this.lastPolledRevision = -1;
+  }
+
+  private requestInteractiveFrames(): void {
+    if (this.wsConnected) return;
+    const now = performance.now();
+    if (now >= this.interactiveUntil) {
+      this.stopRpcPolling();
+      this.startRpcPolling(12);
+    }
+    this.interactiveUntil = now + 850;
+  }
+
+  private startRpcPolling(delay = 0): void {
+    if (this.disposed || this.pollTimer !== null || this.pollingFrame || !this.backend || this.wsConnected || !this.activeViewCount) return;
+    this.pollTimer = window.setTimeout(() => {
+      this.pollTimer = null;
+      void this.pollFrame();
+    }, delay);
+  }
+
+  private async pollFrame(): Promise<void> {
+    this.pollingFrame = true;
+    const generation = this.frameGeneration;
+    const started = performance.now();
+    try {
+      if (!this.status?.running || this.decodingFrame || document.hidden) return;
+      const frame = await this.invoke<{
+        revision?: number;
+        snapshot?: BrowserStatusSnapshot;
         tabId: string;
         seq: number;
         width: number;
         height: number;
         base64?: string;
-      } | null>("browser.pollFrame", { afterSeq: this.lastPolledSeq })
-        .then((frame) => {
-          if (!frame || !frame.base64 || frame.seq <= this.lastPolledSeq) return;
-          this.lastPolledSeq = frame.seq;
-          const bin = atob(frame.base64);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-          const blob = new Blob([bytes], { type: "image/jpeg" });
-          this.decodeBlobFrame(frame.seq, frame.width, frame.height, blob);
-        })
-        .catch(() => undefined);
-    }, 340);
+      }>("browser.pollFrame", { afterSeq: this.lastPolledSeq, revision: this.lastPolledRevision });
+      if (!frame || this.wsConnected || generation !== this.frameGeneration) return;
+      if (frame.snapshot && frame.revision !== undefined) {
+        this.applyStatus(frame.snapshot);
+        this.lastPolledRevision = frame.revision;
+      }
+      if (!frame.base64 || frame.seq <= this.lastPolledSeq) return;
+      if (frame.tabId !== this.status.activeTabId) {
+        await this.refreshStatus();
+        if (frame.tabId !== this.status.activeTabId || this.wsConnected) return;
+      }
+      this.lastPolledSeq = frame.seq;
+      const bin = atob(frame.base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      this.decodeBlobFrame(frame.seq, frame.width, frame.height, new Blob([bytes], { type: "image/jpeg" }));
+    } catch {
+      this.lastPolledRevision = -1;
+    } finally {
+      this.pollingFrame = false;
+      const interval = performance.now() < this.interactiveUntil ? 33 : 250;
+      this.startRpcPolling(Math.max(8, interval - (performance.now() - started)));
+    }
   }
 
   private stopRpcPolling(): void {
     if (this.pollTimer !== null) {
-      window.clearInterval(this.pollTimer);
+      window.clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
   }
 
   private stopTransport(): void {
     this.stopRpcPolling();
+    this.rpcInputs.length = 0;
+    this.resetFrames();
     if (this.statusPollTimer !== null) {
       window.clearInterval(this.statusPollTimer);
       this.statusPollTimer = null;
@@ -642,7 +786,7 @@ class AgentBrowserView {
   private lastRenderedBannerSig = "";
   private lastRenderedStandbySig = "";
   private lastRenderedDrawerSig = "";
-  private initialUrlHandled = false;
+  private displayedError = "";
   private wasRunning = false;
   private composingText = false;
   private pointerDown = false;
@@ -680,7 +824,6 @@ class AgentBrowserView {
   private readonly shelfEl: HTMLDivElement;
   private readonly toastEl: HTMLDivElement;
 
-  private paintRaf: number | null = null;
   private readonly stopStatus: () => void;
   private readonly stopFrame: () => void;
   private readonly stopCursor: () => void;
@@ -690,7 +833,7 @@ class AgentBrowserView {
     private readonly client: AgentBrowserClient,
     private readonly callbacks: ViewCallbacks,
     locale: StudioLocale,
-    private readonly initialUrl?: string,
+    private readonly page?: SidebarPage,
   ) {
     this.locale = locale;
 
@@ -720,7 +863,12 @@ class AgentBrowserView {
     newTabBtn.className = "remu-ab-icon-btn remu-ab-newtab-btn";
     newTabBtn.title = tr(locale, "browserNewTab");
     newTabBtn.append(createUiIconSvg("plus", 13));
-    newTabBtn.addEventListener("click", () => this.client.newTab("about:blank"), {
+    newTabBtn.addEventListener("click", () => {
+      if (this.page) this.page.manual = true;
+      this.client.newTab(this.page);
+      this.urlInputEl.value = "";
+      this.urlInputEl.focus({ preventScroll: true });
+    }, {
       signal: this.abort.signal,
     });
 
@@ -766,12 +914,12 @@ class AgentBrowserView {
     const navBar = document.createElement("div");
     navBar.className = "remu-ab-toolbar";
 
-    const backBtn = this.makeIconBtn("arrowLeft", tr(locale, "browserBack"), () => this.client.back());
+    const backBtn = this.makeIconBtn("arrowLeft", tr(locale, "browserBack"), () => this.client.history("back"));
     const fwdBtn = this.makeIconBtn("arrowRight", tr(locale, "browserForward"), () =>
-      this.client.forward(),
+      this.client.history("forward"),
     );
     const reloadBtn = this.makeIconBtn("reload", tr(locale, "browserReload"), () =>
-      this.client.reload(),
+      this.client.history("reload"),
     );
 
     const urlForm = document.createElement("form");
@@ -803,6 +951,7 @@ class AgentBrowserView {
         e.preventDefault();
         const val = this.urlInputEl.value.trim();
         if (val) {
+          if (this.page) this.page.manual = true;
           this.client.navigate(val);
           this.urlInputEl.blur();
           this.imeSinkEl.focus({ preventScroll: true });
@@ -810,6 +959,11 @@ class AgentBrowserView {
       },
       { signal: this.abort.signal },
     );
+    const detachAddressKeys = attachImeInputKeys(this.urlInputEl, {
+      onCommit: () => urlForm.requestSubmit(),
+      stopPropagation: true,
+    });
+    this.abort.signal.addEventListener("abort", detachAddressKeys, { once: true });
     urlForm.append(this.urlInputEl);
 
     const tools = document.createElement("div");
@@ -903,7 +1057,7 @@ class AgentBrowserView {
     this.observeResize();
 
     this.stopStatus = this.client.onStatus(() => this.renderStatus());
-    this.stopFrame = this.client.onFrame(() => this.schedulePaintFrame());
+    this.stopFrame = this.client.onFrame(() => this.paintLatestFrame());
     this.stopCursor = this.client.onCursor((cursor) => {
       this.canvasEl.style.cursor = cursor || "default";
     });
@@ -913,45 +1067,19 @@ class AgentBrowserView {
     this.paintLatestFrame();
 
     // Auto-start persistent Chrome when mounted inside a sidebar browser or quick drawer!
-    window.requestAnimationFrame(() => this.syncViewportSize(true));
-    void this.bootstrapBrowser();
+    window.requestAnimationFrame(() => this.syncViewportSize());
+    this.client.showPage(this.page);
   }
 
   setLocale(locale: StudioLocale): void {
     if (this.locale === locale) return;
     this.locale = locale;
+    this.lastRenderedTabsSig = "";
     this.lastRenderedStandbySig = "";
     this.lastRenderedModalSig = "";
     this.lastRenderedShelfSig = "";
     this.lastRenderedDrawerSig = "";
     this.renderStatus();
-  }
-
-  private async bootstrapBrowser(): Promise<void> {
-    const status = await this.client.refreshStatus();
-    if (this.abort.signal.aborted) return;
-    const cleanInit =
-      this.initialUrl &&
-      /^https?:\/\//iu.test(this.initialUrl) &&
-      !this.initialUrl.startsWith("about:")
-        ? this.initialUrl
-        : undefined;
-
-    if (!status?.running) {
-      this.syncViewportSize(true);
-      await this.client.ensureRunning(cleanInit);
-      this.initialUrlHandled = true;
-      this.syncViewportSize(true);
-      return;
-    }
-    if (cleanInit && !this.initialUrlHandled) {
-      this.initialUrlHandled = true;
-      const active = status.tabs.find((t) => t.id === status.activeTabId);
-      if (!active || !active.url || active.url === "about:blank") {
-        this.client.navigate(cleanInit);
-      }
-    }
-    this.syncViewportSize(true);
   }
 
   private makeIconBtn(icon: Parameters<typeof createUiIconSvg>[0], title: string, onClick: () => void): HTMLButtonElement {
@@ -1032,6 +1160,7 @@ class AgentBrowserView {
         if (!this.client.status?.running) return;
         e.preventDefault();
         e.stopPropagation();
+        if (this.page) this.page.manual = true;
         if (this.addressFocused) this.urlInputEl.blur();
         this.imeSinkEl.focus({ preventScroll: true });
         this.pointerDown = true;
@@ -1257,7 +1386,9 @@ class AgentBrowserView {
 
   private observeResize(): void {
     if (typeof ResizeObserver !== "function") return;
-    this.resizeObserver = new ResizeObserver(() => {
+    this.resizeObserver = new ResizeObserver((entries) => {
+      if (entries.some((entry) => entry.target === this.tabListEl)) this.revealActiveTab();
+      if (!entries.some((entry) => entry.target === this.stageEl)) return;
       if (this.resizeTimer !== null) window.clearTimeout(this.resizeTimer);
       this.resizeTimer = window.setTimeout(() => {
         this.resizeTimer = null;
@@ -1265,6 +1396,7 @@ class AgentBrowserView {
       }, 110);
     });
     this.resizeObserver.observe(this.stageEl);
+    this.resizeObserver.observe(this.tabListEl);
   }
 
   private syncViewportSize(force = false): void {
@@ -1281,14 +1413,6 @@ class AgentBrowserView {
       this.lastViewportSig = sig;
     }
     this.client.setViewport(width, height, dpr);
-  }
-
-  private schedulePaintFrame(): void {
-    if (this.paintRaf !== null) return;
-    this.paintRaf = window.requestAnimationFrame(() => {
-      this.paintRaf = null;
-      this.paintLatestFrame();
-    });
   }
 
   private paintLatestFrame(): void {
@@ -1361,7 +1485,12 @@ class AgentBrowserView {
     }
 
     // Profile chip
-    this.profileChipEl.textContent = st?.activeProfile || "default";
+    const profile = st?.activeProfile || "default";
+    if (this.profileChipEl.textContent !== profile) this.profileChipEl.textContent = profile;
+    if (isNowRunning && this.client.lastError && this.client.lastError !== this.displayedError) {
+      this.flashToast(this.client.lastError);
+    }
+    this.displayedError = this.client.lastError;
 
     // Address bar (do not stomp user typing)
     if (!this.addressFocused && activeTab) {
@@ -1414,7 +1543,11 @@ class AgentBrowserView {
         agentActive && tab.id === agentTabId ? " is-agent-active" : ""
       }`;
       item.title = tab.url || tab.title;
-      item.addEventListener("click", () => this.client.activateTab(tab.id));
+      item.addEventListener("click", () => {
+        if (this.page) this.page.manual = true;
+        this.client.activateTab(tab.id, this.page);
+        this.imeSinkEl.focus({ preventScroll: true });
+      });
 
       const icon = document.createElement("span");
       icon.className = "remu-ab-tab-icon";
@@ -1424,14 +1557,14 @@ class AgentBrowserView {
 
       const label = document.createElement("span");
       label.className = "remu-ab-tab-title";
-      label.textContent = tab.title || tab.url || "New Tab";
+      label.textContent = tab.url === "about:blank" ? tr(this.locale, "browserNewTab") : tab.title || tab.url;
 
       item.append(icon, label);
 
       if (tab.isPopup) {
         const popBadge = document.createElement("span");
         popBadge.className = "remu-ab-tab-popup";
-        popBadge.textContent = "OAuth";
+        popBadge.textContent = tr(this.locale, "browserPopup");
         item.append(popBadge);
       }
 
@@ -1443,12 +1576,20 @@ class AgentBrowserView {
         closeBtn.append(createUiIconSvg("close", 10));
         closeBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          this.client.closeTab(tab.id);
+          this.client.closeTab(tab.id, this.page);
         });
         item.append(closeBtn);
       }
 
       this.tabListEl.append(item);
+    }
+    this.revealActiveTab();
+  }
+
+  private revealActiveTab(): void {
+    const selected = this.tabListEl.querySelector<HTMLElement>(".is-active");
+    if (selected && this.tabListEl.scrollWidth > this.tabListEl.clientWidth) {
+      selected.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }
 
@@ -1514,7 +1655,7 @@ class AgentBrowserView {
       ? tr(this.locale, "browserStarting")
       : tr(this.locale, "browserStartBtn");
     startBtn.addEventListener("click", () => {
-      void this.client.ensureRunning(this.initialUrl);
+      this.client.showPage(this.page);
     });
     card.append(startBtn);
 
@@ -1577,7 +1718,7 @@ class AgentBrowserView {
         cancelBtn.className = "remu-ab-btn";
         cancelBtn.textContent = tr(this.locale, "browserDialogCancel");
         cancelBtn.addEventListener("click", () => {
-          void this.client.invoke("browser.handleDialog", { accept: false });
+          void this.client.invoke("browser.handleDialog", { tabId: dialog.tabId, accept: false });
         });
         footer.append(cancelBtn);
       }
@@ -1588,6 +1729,7 @@ class AgentBrowserView {
       okBtn.textContent = tr(this.locale, "browserDialogOk");
       okBtn.addEventListener("click", () => {
         void this.client.invoke("browser.handleDialog", {
+          tabId: dialog.tabId,
           accept: true,
           promptText: promptInput?.value,
         });
@@ -2405,7 +2547,6 @@ class AgentBrowserView {
     if (this.resizeTimer !== null) window.clearTimeout(this.resizeTimer);
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     if (this.wheelRaf !== null) window.cancelAnimationFrame(this.wheelRaf);
-    if (this.paintRaf !== null) window.cancelAnimationFrame(this.paintRaf);
     this.client.releaseView();
     this.el.remove();
   }
@@ -2425,6 +2566,8 @@ interface ReplacedSlotRecord {
 export class AgentBrowserManager {
   private readonly client: AgentBrowserClient;
   private readonly replacedSlots = new Map<HTMLElement, ReplacedSlotRecord>();
+  // Dockkit keeps the section when Web unmounts a background BrowserBody.
+  private readonly sidebarPages = new WeakMap<HTMLElement, SidebarPage>();
   private readonly preferNativeRoots = new WeakSet<HTMLElement>();
 
   private quickDrawerMount: { container: HTMLElement; dispose(): void } | null = null;
@@ -2493,7 +2636,7 @@ export class AgentBrowserManager {
         onUpdateSettings: this.opts.onUpdateSettings,
       },
       this.locale,
-      initialUrl,
+      initialUrl ? { url: initialUrl } : undefined,
     );
     mount.container.append(sash, view.el);
     this.quickDrawerMount = mount;
@@ -2514,7 +2657,7 @@ export class AgentBrowserManager {
   sync(doc: Document): void {
     // Cleanup detached slots first
     for (const [root, rec] of this.replacedSlots) {
-      if (!root.isConnected || !this.enabled) {
+      if (!root.isConnected || !this.enabled || (rec.view && root.closest("[hidden], [inert]"))) {
         this.teardownSlot(root, rec);
       }
     }
@@ -2525,7 +2668,7 @@ export class AgentBrowserManager {
     for (const frame of frames) {
       if (frame.closest(".remu-browser-shell, .remu-browser-mount")) continue;
       const root = this.findNativeBrowserRoot(frame);
-      if (!root) continue;
+      if (!root || root.closest("[hidden], [inert]")) continue;
 
       const existing = this.replacedSlots.get(root);
       const preferNative = this.preferNativeRoots.has(root);
@@ -2552,21 +2695,25 @@ export class AgentBrowserManager {
         continue;
       }
 
+      const nativeUrl = root.querySelector<HTMLInputElement>(":scope > form input")?.value.trim();
+      const url = nativeUrl && /^https?:\/\//iu.test(nativeUrl) && !root.querySelector(":scope > [aria-busy] > section")
+        ? nativeUrl
+        : undefined;
+      const slot = root.closest<HTMLElement>("[data-dockkit-content]") ?? root;
+      const page = this.sidebarPages.get(slot) ?? { url };
+      const changed = !page.manual && url && url !== page.url;
+      if (changed) page.url = url;
+
       if (existing?.view) {
         existing.view.setLocale(this.locale);
+        if (changed && page.tabId) this.client.navigate(url, page.tabId);
         continue;
       }
 
-      // Extract initial URL from native address bar input if present
-      const nativeUrlInput = root.querySelector<HTMLInputElement>("form input");
-      const initialUrl = nativeUrlInput?.value?.trim() || undefined;
-
-      // Mark native root FIRST -> CSS collapses native toolbar & `[data-sidebar-browser-frame]` to 0x0,
-      // which triggers `TauriWebViewPresentation`'s ResizeObserver to immediately hide native WKWebView/WebView2!
-      safeMark(this.opts.dom, root, "browser-replaced");
-
       const mount = existing?.mount ?? this.opts.dom.mount(root, "append");
       if (!mount) continue;
+      this.sidebarPages.set(slot, page);
+      safeMark(this.opts.dom, root, "browser-replaced");
       mount.container.className = "remu-browser-mount";
       mount.container.replaceChildren();
 
@@ -2581,9 +2728,10 @@ export class AgentBrowserManager {
           onUpdateSettings: this.opts.onUpdateSettings,
         },
         this.locale,
-        initialUrl,
+        page,
       );
       mount.container.append(view.el);
+      if (changed && page.tabId) this.client.navigate(url, page.tabId);
 
       this.replacedSlots.set(root, {
         root,
@@ -2595,21 +2743,14 @@ export class AgentBrowserManager {
   }
 
   private findNativeBrowserRoot(frame: HTMLElement): HTMLElement | null {
-    // CodexHost BrowserBody structure:
-    //   div.root > (form.toolbar + div.content[aria-busy] > div.viewport[data-sidebar-browser-frame])
-    const content = frame.parentElement;
-    const candidateRoot = content?.parentElement;
-    if (candidateRoot && candidateRoot.querySelector(":scope > form")) {
-      return candidateRoot;
-    }
-    if (content && content.hasAttribute("aria-busy") && candidateRoot) {
-      return candidateRoot;
-    }
-    return content;
+    // Tauri marks the viewport, Web and Electron mark a nested canvas, iframe or webview.
+    const root = frame.closest<HTMLElement>("[aria-busy]")?.parentElement;
+    return root?.querySelector(":scope > form input") ? root : null;
   }
 
   private teardownSlot(root: HTMLElement, rec: ReplacedSlotRecord): void {
     rec.view?.dispose();
+    this.preferNativeRoots.delete(root);
     rec.mount.dispose();
     safeUnmark(this.opts.dom, root, "browser-replaced");
     this.replacedSlots.delete(root);

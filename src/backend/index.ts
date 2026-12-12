@@ -527,20 +527,36 @@ export async function activate(ctx: BackendContext): Promise<() => Promise<void>
     return await browserManager.closeTab(String(p.tabId ?? ""));
   });
 
+  // A slow response or beforeunload prompt can outlive the Host's 10s RPC budget.
+  // The viewer keeps receiving navigation and dialog changes via pollFrame.
+  async function navigationStatus(navigation: ReturnType<CdpBrowserManager["getStatus"]>) {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        navigation,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(browserManager.getStatus()), 6000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   ctx.handle("browser.navigate", async (params) => {
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
     await browserBridge.ensureStarted();
-    return await browserManager.navigate(
+    return navigationStatus(browserManager.navigate(
       typeof p.tabId === "string" ? p.tabId : undefined,
       String(p.url ?? ""),
-    );
+    ));
   });
 
   ctx.handle("browser.history", async (params) => {
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
     const action = p.action === "back" || p.action === "forward" ? p.action : "reload";
-    await browserManager.historyAction(typeof p.tabId === "string" ? p.tabId : undefined, action);
-    return await browserManager.getStatus();
+    return navigationStatus(browserManager.historyAction(typeof p.tabId === "string" ? p.tabId : undefined, action)
+      .then(() => browserManager.getStatus()));
   });
 
   ctx.handle("browser.viewport", async (params) => {
@@ -556,21 +572,30 @@ export async function activate(ctx: BackendContext): Promise<() => Promise<void>
 
   ctx.handle("browser.input", async (params) => {
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
-    if (p.event && typeof p.event === "object") {
-      await browserManager.dispatchInput(
-        typeof p.tabId === "string" ? p.tabId : undefined,
-        p.event as BrowserInputEvent,
-      );
+    const inputs = Array.isArray(p.batch) ? p.batch : [p];
+    for (const input of inputs) {
+      if (!input?.event || typeof input.event !== "object") continue;
+      // Dispatch in wire order. A JS dialog can defer the CDP reply until the user responds.
+      void browserManager.dispatchInput(
+        typeof input.tabId === "string" ? input.tabId : undefined,
+        input.event as BrowserInputEvent,
+      ).catch(() => undefined);
     }
     return { ok: true };
   });
 
+  let browserRevision = 0;
+  browserManager.on("stateChanged", () => { browserRevision += 1; });
   ctx.handle("browser.pollFrame", async (params) => {
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
-    return await browserManager.pollFrame(
+    const frame = await browserManager.pollFrame(
       typeof p.tabId === "string" ? p.tabId : undefined,
       typeof p.afterSeq === "number" ? p.afterSeq : 0,
     );
+    // Deliver tab changes and JS dialogs even when the page has stopped painting.
+    const revision = browserRevision;
+    if (typeof p.revision !== "number" || p.revision === revision) return frame;
+    return { ...frame, revision, snapshot: await browserManager.getStatus() };
   });
 
   ctx.handle("browser.handleDialog", async (params) => {

@@ -66,6 +66,7 @@ export interface ScreencastFramePacket {
 interface InternalTab {
   readonly targetId: string;
   sessionId: string;
+  mainFrameId: string;
   url: string;
   title: string;
   loading: boolean;
@@ -84,6 +85,7 @@ interface InternalTab {
   screencastActive: boolean;
   viewport: { width: number; height: number; deviceScaleFactor: number };
   latestFrame: ScreencastFramePacket | null;
+  capturing?: Promise<void>;
   frameSeq: number;
 }
 
@@ -421,10 +423,12 @@ export class CdpBrowserManager extends EventEmitter {
   private cdpCallId = 0;
   private readonly pendingCalls = new Map<number, PendingCdpCall>();
   private readonly tabs = new Map<string, InternalTab>(); // targetId -> tab
+  private readonly attaching = new Map<string, Promise<InternalTab | null>>();
   private readonly sessionToTarget = new Map<string, string>(); // sessionId -> targetId
   private readonly downloads = new Map<string, InternalDownload>();
   private activeTabId: string | null = null;
   private viewerCount = 0;
+  private pollViewerTimer: ReturnType<typeof setTimeout> | null = null;
   private globalFrameSeq = 0;
   private desiredViewport: { width: number; height: number; deviceScaleFactor: number } = {
     ...DEFAULT_VIEWPORT,
@@ -832,6 +836,9 @@ export class CdpBrowserManager extends EventEmitter {
       pending.reject(new Error("CDP connection closed"));
     }
     this.pendingCalls.clear();
+    this.attaching.clear();
+    if (this.pollViewerTimer) clearTimeout(this.pollViewerTimer);
+    this.pollViewerTimer = null;
     this.tabs.clear();
     this.sessionToTarget.clear();
     this.activeTabId = null;
@@ -926,44 +933,20 @@ export class CdpBrowserManager extends EventEmitter {
       const targetId = typeof info?.targetId === "string" ? info.targetId : "";
       const tab = this.tabs.get(targetId);
       if (tab && info) {
-        if (typeof info.url === "string" && info.url) tab.url = info.url;
-        if (typeof info.title === "string") tab.title = info.title;
-        this.broadcastState();
+        const url = typeof info.url === "string" && info.url ? info.url : tab.url;
+        const title = typeof info.title === "string" ? info.title : tab.title;
+        if (tab.url !== url || tab.title !== title) {
+          tab.url = url;
+          tab.title = title;
+          this.broadcastState();
+        }
       }
       return;
     }
 
     if (method === "Target.targetDestroyed") {
       const targetId = typeof params.targetId === "string" ? params.targetId : "";
-      const removed = this.tabs.get(targetId);
-      if (removed) {
-        this.tabs.delete(targetId);
-        this.sessionToTarget.delete(removed.sessionId);
-        if (this.activeTabId === targetId) {
-          // If an OAuth popup closed, smoothly return focus to its opener tab!
-          const opener = removed.openerTargetId && this.tabs.has(removed.openerTargetId)
-            ? removed.openerTargetId
-            : [...this.tabs.keys()].at(-1) ?? null;
-          this.activeTabId = opener;
-          if (opener && this.viewerCount > 0) {
-            const openerTab = this.tabs.get(opener);
-            if (openerTab) {
-              if (
-                openerTab.viewport.width !== this.desiredViewport.width ||
-                openerTab.viewport.height !== this.desiredViewport.height ||
-                openerTab.viewport.deviceScaleFactor !== this.desiredViewport.deviceScaleFactor
-              ) {
-                openerTab.viewport = { ...this.desiredViewport };
-                await this.applyViewport(openerTab);
-                openerTab.screencastActive = false;
-              }
-              await this.ensureScreencastForActiveTab();
-              await this.pushImmediateFrame(openerTab);
-            }
-          }
-        }
-        this.broadcastState();
-      }
+      await this.removeTab(targetId);
       return;
     }
 
@@ -1029,7 +1012,7 @@ export class CdpBrowserManager extends EventEmitter {
         ? params.metadata
         : {}) as Record<string, unknown>;
       this.fireCdp("Page.screencastFrameAck", { sessionId: ackId }, sessionId);
-      if (!b64 || tab.targetId !== this.activeTabId) return;
+      if (!b64 || !tab.screencastActive || tab.targetId !== this.activeTabId) return;
       const jpeg = Buffer.from(b64, "base64");
       const width =
         typeof meta.deviceWidth === "number" && meta.deviceWidth > 0
@@ -1061,32 +1044,31 @@ export class CdpBrowserManager extends EventEmitter {
       return;
     }
 
-    if (method === "Page.frameStartedLoading") {
-      tab.loading = true;
-      this.broadcastState();
-      return;
-    }
-
-    if (method === "Page.frameStoppedLoading" || method === "Page.loadEventFired") {
-      tab.loading = false;
-      await this.refreshTabNavState(tab);
-      this.broadcastState();
-      // Only push a manual screenshot if screencast hasn't delivered any frame yet;
-      // avoid calling Page.captureScreenshot on every subframe load (which stalls Chrome's compositor!).
-      if (this.viewerCount > 0 && tab.targetId === this.activeTabId && !tab.latestFrame) {
-        void this.pushImmediateFrame(tab);
-      }
-      return;
-    }
-
-    if (method === "Page.frameNavigated") {
-      const frame = params.frame as Record<string, unknown> | undefined;
-      if (frame && !frame.parentId && typeof frame.url === "string") {
-        tab.url = frame.url;
-        tab.snapshotRefs.clear();
-        await this.refreshTabNavState(tab);
+    if (method === "Page.frameStartedLoading" || method === "Page.frameStoppedLoading") {
+      if (params.frameId !== tab.mainFrameId) return;
+      const loading = method === "Page.frameStartedLoading";
+      if (tab.loading !== loading) {
+        tab.loading = loading;
         this.broadcastState();
       }
+      return;
+    }
+
+    if (method === "Page.frameNavigated" || method === "Page.navigatedWithinDocument") {
+      const frame = params.frame as Record<string, unknown> | undefined;
+      if (method === "Page.navigatedWithinDocument") {
+        if (params.frameId !== tab.mainFrameId || typeof params.url !== "string") return;
+        tab.url = params.url;
+      } else if (frame && !frame.parentId && typeof frame.id === "string" && typeof frame.url === "string") {
+        tab.mainFrameId = frame.id;
+        tab.url = frame.url;
+        tab.snapshotRefs.clear();
+        tab.latestFrame = null;
+      } else {
+        return;
+      }
+      await this.refreshTabNavState(tab);
+      this.broadcastState();
       return;
     }
 
@@ -1300,21 +1282,37 @@ export class CdpBrowserManager extends EventEmitter {
   private async attachTarget(info: Record<string, unknown>): Promise<InternalTab | null> {
     const targetId = typeof info.targetId === "string" ? info.targetId : "";
     if (!targetId) return null;
+    const attaching = this.attaching.get(targetId);
+    if (attaching) return attaching;
     const existing = this.tabs.get(targetId);
     if (existing) return existing;
+    const pending: Promise<InternalTab | null> = this.attachPage(
+      targetId, info, () => this.attaching.get(targetId) === pending,
+    );
+    this.attaching.set(targetId, pending);
+    try {
+      return await pending;
+    } finally {
+      if (this.attaching.get(targetId) === pending) this.attaching.delete(targetId);
+    }
+  }
 
+  private async attachPage(
+    targetId: string, info: Record<string, unknown>, stillPresent: () => boolean,
+  ): Promise<InternalTab | null> {
     try {
       const attached = await this.sendCdp("Target.attachToTarget", {
         targetId,
         flatten: true,
       });
       const sessionId = typeof attached.sessionId === "string" ? attached.sessionId : "";
-      if (!sessionId) return null;
+      if (!sessionId || !stillPresent()) return null;
 
       const openerTargetId = typeof info.openerId === "string" && info.openerId ? info.openerId : undefined;
       const tab: InternalTab = {
         targetId,
         sessionId,
+        mainFrameId: targetId,
         url: typeof info.url === "string" ? info.url : "about:blank",
         title: typeof info.title === "string" ? info.title : "",
         loading: false,
@@ -1335,6 +1333,10 @@ export class CdpBrowserManager extends EventEmitter {
       };
       this.tabs.set(targetId, tab);
       this.sessionToTarget.set(sessionId, targetId);
+      if (!this.activeTabId || tab.openerTargetId === this.activeTabId) {
+        this.activeTabId = targetId;
+      }
+      this.broadcastState();
 
       // Enable required domains, stealth ordinary UA, cursor sync & blinking caret bridge on every page!
       const cursorCaretBridgeScript = `(() => {
@@ -1397,34 +1399,25 @@ export class CdpBrowserManager extends EventEmitter {
         }, { passive: true, capture: true });
       })();`;
 
-      await Promise.all([
-        this.sendCdp("Page.enable", {}, sessionId).catch(() => undefined),
-        this.sendCdp("Runtime.enable", {}, sessionId).catch(() => undefined),
-        this.sendCdp("Network.enable", {}, sessionId).catch(() => undefined),
-        this.sendCdp("DOM.enable", {}, sessionId).catch(() => undefined),
-        this.sendCdp("Page.setInterceptFileChooserDialog", { enabled: true }, sessionId).catch(() => undefined),
-        this.sendCdp("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId).catch(() => undefined),
-        this.sendCdp("Runtime.addBinding", { name: "__remuCursor" }, sessionId).catch(() => undefined),
-        this.sendCdp("Page.addScriptToEvaluateOnNewDocument", { source: cursorCaretBridgeScript }, sessionId).catch(() => undefined),
-        this.sendCdp("Runtime.evaluate", { expression: cursorCaretBridgeScript }, sessionId).catch(() => undefined),
-        this.ordinaryUserAgent
-          ? this.sendCdp(
-              "Emulation.setUserAgentOverride",
-              { userAgent: this.ordinaryUserAgent },
-              sessionId,
-            ).catch(() => undefined)
-          : Promise.resolve(),
-      ]);
-
-      // Apply viewport immediately and auto-focus newly opened OAuth/popup tabs!
-      await this.applyViewport(tab);
-      if (!this.activeTabId || tab.isPopup) {
-        this.activeTabId = targetId;
-        if (this.viewerCount > 0) {
-          await this.ensureScreencastForActiveTab();
-        }
+      // Chrome can defer session replies while a JavaScript dialog is open.
+      // Send setup in order and let the tab and dialog controls become usable immediately.
+      this.fireCdp("Page.enable", {}, sessionId);
+      this.fireCdp("Runtime.enable", {}, sessionId);
+      this.fireCdp("Network.enable", {}, sessionId);
+      this.fireCdp("DOM.enable", {}, sessionId);
+      this.fireCdp("Page.setInterceptFileChooserDialog", { enabled: true }, sessionId);
+      this.fireCdp("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+      this.fireCdp("Runtime.addBinding", { name: "__remuCursor" }, sessionId);
+      this.fireCdp("Page.addScriptToEvaluateOnNewDocument", { source: cursorCaretBridgeScript }, sessionId);
+      if (this.ordinaryUserAgent) {
+        this.fireCdp("Emulation.setUserAgentOverride", { userAgent: this.ordinaryUserAgent }, sessionId);
       }
-      await this.refreshTabNavState(tab);
+      this.fireCdp("Runtime.evaluate", { expression: cursorCaretBridgeScript }, sessionId);
+      void this.applyViewport(tab);
+      if (this.activeTabId === targetId) void this.ensureScreencastForActiveTab();
+      void this.refreshTabNavState(tab).then(() => {
+        if (this.tabs.get(targetId) === tab) this.broadcastState();
+      });
       return tab;
     } catch {
       return null;
@@ -1432,8 +1425,10 @@ export class CdpBrowserManager extends EventEmitter {
   }
 
   private async refreshTabNavState(tab: InternalTab): Promise<void> {
+    const url = tab.url;
     try {
       const hist = await this.sendCdp("Page.getNavigationHistory", {}, tab.sessionId);
+      if (tab.url !== url) return;
       const currentIndex = typeof hist.currentIndex === "number" ? hist.currentIndex : 0;
       const entries = Array.isArray(hist.entries) ? (hist.entries as Array<Record<string, unknown>>) : [];
       const cur = entries[currentIndex];
@@ -1464,11 +1459,12 @@ export class CdpBrowserManager extends EventEmitter {
         screenHeight: tab.viewport.height,
       },
       tab.sessionId,
+      2000,
     ).catch(() => undefined);
   }
 
   getActiveTab(preferredTabId?: string): InternalTab | undefined {
-    if (preferredTabId && this.tabs.has(preferredTabId)) {
+    if (preferredTabId) {
       return this.tabs.get(preferredTabId);
     }
     if (this.activeTabId && this.tabs.has(this.activeTabId)) {
@@ -1488,36 +1484,51 @@ export class CdpBrowserManager extends EventEmitter {
 
   async ensureScreencastForActiveTab(): Promise<void> {
     const active = this.getActiveTab();
-    for (const tab of this.tabs.values()) {
-      const want = this.viewerCount > 0 && tab === active;
+    await Promise.all([...this.tabs.values()].map(async (tab) => {
+      const want = (this.viewerCount > 0 || this.pollViewerTimer !== null) && tab === active;
       if (want && !tab.screencastActive) {
+        const previousSeq = tab.frameSeq;
         tab.screencastActive = true;
-        // Match native 2x Retina backing store cleanly with crisp compact JPEG quality (avoids CPU downscaling!).
         await this.sendCdp(
           "Page.startScreencast",
           {
             format: "jpeg",
             quality: 70,
-            maxWidth: Math.min(1800, Math.round(tab.viewport.width * 2)),
-            maxHeight: Math.min(1800, Math.round(tab.viewport.height * 2)),
+            maxWidth: Math.min(1800, Math.round(tab.viewport.width * tab.viewport.deviceScaleFactor)),
+            maxHeight: Math.min(1800, Math.round(tab.viewport.height * tab.viewport.deviceScaleFactor)),
             everyNthFrame: 1,
           },
           tab.sessionId,
         ).catch(() => {
           tab.screencastActive = false;
         });
-        if (tab.screencastActive) {
-          void this.pushImmediateFrame(tab);
+        // An idle page may not repaint immediately after switching tabs.
+        if (tab.screencastActive && tab.frameSeq === previousSeq) {
+          setTimeout(() => {
+            if (tab.screencastActive && tab.targetId === this.activeTabId && tab.frameSeq === previousSeq) {
+              void this.captureFrame(tab);
+            }
+          }, 160).unref();
         }
       } else if (!want && tab.screencastActive) {
         tab.screencastActive = false;
-        await this.sendCdp("Page.stopScreencast", {}, tab.sessionId).catch(() => undefined);
+        this.fireCdp("Page.stopScreencast", {}, tab.sessionId);
       }
+    }));
+  }
+
+  private async captureFrame(tab: InternalTab): Promise<void> {
+    if (tab.capturing) return tab.capturing;
+    tab.capturing = this.captureTabFrame(tab);
+    try {
+      await tab.capturing;
+    } finally {
+      tab.capturing = undefined;
     }
   }
 
-  private async pushImmediateFrame(tab: InternalTab): Promise<void> {
-    if (!this.isRunning() || this.viewerCount <= 0 || tab.targetId !== this.activeTabId) return;
+  private async captureTabFrame(tab: InternalTab): Promise<void> {
+    const { frameSeq, url, viewport } = tab;
     try {
       const res = await this.sendCdp(
         "Page.captureScreenshot",
@@ -1525,7 +1536,7 @@ export class CdpBrowserManager extends EventEmitter {
         tab.sessionId,
         5000,
       );
-      if (tab.targetId !== this.activeTabId) return;
+      if (tab.frameSeq !== frameSeq || tab.url !== url || tab.viewport !== viewport || this.tabs.get(tab.targetId) !== tab) return;
       const data = typeof res.data === "string" ? res.data : "";
       if (!data) return;
       this.globalFrameSeq += 1;
@@ -1538,7 +1549,7 @@ export class CdpBrowserManager extends EventEmitter {
         jpeg: Buffer.from(data, "base64"),
       };
       tab.latestFrame = packet;
-      this.emit("frame", packet);
+      if (tab.targetId === this.activeTabId) this.emit("frame", packet);
     } catch {
       // Screencast frames will follow shortly.
     }
@@ -1556,16 +1567,15 @@ export class CdpBrowserManager extends EventEmitter {
       tab.viewport.width !== w ||
       tab.viewport.height !== h ||
       tab.viewport.deviceScaleFactor !== scale;
-    tab.viewport = { width: w, height: h, deviceScaleFactor: scale };
     if (!changed) return;
+    tab.viewport = { width: w, height: h, deviceScaleFactor: scale };
+    tab.latestFrame = null;
     await this.applyViewport(tab);
     if (tab.screencastActive) {
       tab.screencastActive = false;
-      await this.sendCdp("Page.stopScreencast", {}, tab.sessionId).catch(() => undefined);
-      await this.ensureScreencastForActiveTab();
-    } else if (this.viewerCount > 0) {
-      await this.pushImmediateFrame(tab);
+      this.fireCdp("Page.stopScreencast", {}, tab.sessionId);
     }
+    void this.ensureScreencastForActiveTab();
   }
 
   async pollFrame(
@@ -1575,6 +1585,22 @@ export class CdpBrowserManager extends EventEmitter {
     if (!this.isRunning()) return null;
     const tab = this.getActiveTab(tabId);
     if (!tab) return null;
+    if (tab.targetId === this.activeTabId) {
+      if (this.pollViewerTimer) {
+        this.pollViewerTimer.refresh();
+      } else {
+        this.pollViewerTimer = setTimeout(() => {
+          this.pollViewerTimer = null;
+          void this.ensureScreencastForActiveTab();
+        }, 2000);
+        this.pollViewerTimer.unref();
+      }
+      // The viewer polls again shortly. Do not hold a poll open on a previous
+      // tab's compositor or a page blocked by a JavaScript dialog.
+      if (!tab.screencastActive) void this.ensureScreencastForActiveTab();
+    } else {
+      await this.captureFrame(tab);
+    }
     if (tab.latestFrame && tab.latestFrame.seq > afterSeq) {
       return {
         tabId: tab.targetId,
@@ -1584,23 +1610,7 @@ export class CdpBrowserManager extends EventEmitter {
         base64: tab.latestFrame.jpeg.toString("base64"),
       };
     }
-    // Capture a fresh frame on demand when polling (remote/iPad fallback mode).
-    try {
-      const res = await this.sendCdp("Page.captureScreenshot", { format: "jpeg", quality: 74 }, tab.sessionId);
-      const data = typeof res.data === "string" ? res.data : "";
-      if (!data) return null;
-      this.globalFrameSeq += 1;
-      tab.frameSeq = this.globalFrameSeq;
-      return {
-        tabId: tab.targetId,
-        seq: this.globalFrameSeq,
-        width: tab.viewport.width,
-        height: tab.viewport.height,
-        base64: data,
-      };
-    } catch {
-      return null;
-    }
+    return null;
   }
 
   // ── Tab & Navigation Controls ──
@@ -1608,26 +1618,33 @@ export class CdpBrowserManager extends EventEmitter {
   async openTab(url = "about:blank"): Promise<BrowserTabInfo> {
     await this.ensureRunning();
     const normalized = normalizeAddressUrl(url);
-    const created = await this.sendCdp("Target.createTarget", { url: normalized });
+    const created = await this.sendCdp("Target.createTarget", { url: "about:blank" });
     const targetId = typeof created.targetId === "string" ? created.targetId : "";
     if (!targetId) throw new Error("Chrome failed to create new tab.");
-    let tab = this.tabs.get(targetId);
-    if (!tab) {
-      tab = (await this.attachTarget({ targetId, url: normalized, title: "" })) ?? undefined;
-    }
+    const tab = await this.attachTarget({ targetId, url: "about:blank", title: "" });
     if (!tab) throw new Error("Failed to attach to newly created Chrome tab.");
-    await this.selectTab(tab.targetId);
-    return (await this.getStatus()).tabs.find((t) => t.id === tab!.targetId)!;
+    await this.activateTab(tab);
+    const status = normalized === "about:blank"
+      ? await this.getStatus()
+      : await this.navigate(targetId, normalized);
+    const opened = status.tabs.find((t) => t.id === targetId);
+    if (!opened) throw new Error("Tab closed during navigation.");
+    return opened;
   }
 
   async selectTab(tabId: string): Promise<BrowserStatusSnapshot> {
     await this.ensureRunning();
     const tab = this.tabs.get(tabId);
     if (!tab) throw new Error(`Tab not found: ${tabId}`);
+    await this.activateTab(tab);
+    return this.getStatus();
+  }
+
+  private async activateTab(tab: InternalTab): Promise<void> {
     this.activeTabId = tab.targetId;
-    await this.sendCdp("Target.activateTarget", { targetId: tab.targetId }).catch(() => undefined);
-    await this.sendCdp("Page.bringToFront", {}, tab.sessionId).catch(() => undefined);
-    await this.sendCdp("Emulation.setFocusEmulationEnabled", { enabled: true }, tab.sessionId).catch(() => undefined);
+    this.broadcastState();
+    await this.sendCdp("Target.activateTarget", { targetId: tab.targetId }, undefined, 2000).catch(() => undefined);
+    if (this.activeTabId !== tab.targetId) return;
     // Keep every tab's viewport matched to the viewer's actual container size!
     if (
       tab.viewport.width !== this.desiredViewport.width ||
@@ -1635,17 +1652,14 @@ export class CdpBrowserManager extends EventEmitter {
       tab.viewport.deviceScaleFactor !== this.desiredViewport.deviceScaleFactor
     ) {
       tab.viewport = { ...this.desiredViewport };
+      tab.latestFrame = null;
       await this.applyViewport(tab);
       if (tab.screencastActive) {
         tab.screencastActive = false;
-        await this.sendCdp("Page.stopScreencast", {}, tab.sessionId).catch(() => undefined);
+        this.fireCdp("Page.stopScreencast", {}, tab.sessionId);
       }
     }
-    await this.ensureScreencastForActiveTab();
-    // Always push an immediate fresh frame on tab switch so idle tabs repaint instantaneously!
-    await this.pushImmediateFrame(tab);
-    this.broadcastState();
-    return this.getStatus();
+    void this.ensureScreencastForActiveTab();
   }
 
   async closeTab(tabId: string): Promise<BrowserStatusSnapshot> {
@@ -1657,38 +1671,34 @@ export class CdpBrowserManager extends EventEmitter {
       await this.navigate(tab.targetId, "about:blank");
       return this.getStatus();
     }
-    await this.sendCdp("Target.closeTarget", { targetId: tab.targetId }).catch(() => undefined);
+    const result = await this.sendCdp("Target.closeTarget", { targetId: tab.targetId });
+    if (result.success !== false) await this.removeTab(tabId);
+    return this.getStatus();
+  }
+
+  private async removeTab(tabId: string): Promise<void> {
+    this.attaching.delete(tabId);
+    const tab = this.tabs.get(tabId);
+    if (!tab) return;
     this.tabs.delete(tabId);
     this.sessionToTarget.delete(tab.sessionId);
     if (this.activeTabId === tabId) {
-      const nextId = [...this.tabs.keys()].at(-1) ?? null;
-      this.activeTabId = nextId;
-      if (nextId) {
-        const nextTab = this.tabs.get(nextId);
-        if (nextTab) {
-          await this.sendCdp("Target.activateTarget", { targetId: nextTab.targetId }).catch(() => undefined);
-          if (
-            nextTab.viewport.width !== this.desiredViewport.width ||
-            nextTab.viewport.height !== this.desiredViewport.height ||
-            nextTab.viewport.deviceScaleFactor !== this.desiredViewport.deviceScaleFactor
-          ) {
-            nextTab.viewport = { ...this.desiredViewport };
-            await this.applyViewport(nextTab);
-            nextTab.screencastActive = false;
-          }
-          await this.ensureScreencastForActiveTab();
-          await this.pushImmediateFrame(nextTab);
-        }
+      const next = (tab.openerTargetId ? this.tabs.get(tab.openerTargetId) : undefined)
+        ?? [...this.tabs.values()].at(-1);
+      if (next) {
+        await this.activateTab(next);
+        return;
       }
+      this.activeTabId = null;
     }
     this.broadcastState();
-    return this.getStatus();
   }
 
   async navigate(tabId: string | undefined, rawUrl: string): Promise<BrowserStatusSnapshot> {
     await this.ensureRunning();
-    let tab = this.getActiveTab(tabId);
+    const tab = this.getActiveTab(tabId);
     if (!tab) {
+      if (tabId) throw new Error(`Tab not found: ${tabId}`);
       await this.openTab(rawUrl);
       return this.getStatus();
     }
@@ -1696,9 +1706,24 @@ export class CdpBrowserManager extends EventEmitter {
     tab.loading = true;
     tab.url = url;
     this.broadcastState();
-    await this.sendCdp("Page.navigate", { url }, tab.sessionId);
-    await this.refreshTabNavState(tab);
-    this.broadcastState();
+    try {
+      const result = await this.sendCdp("Page.navigate", { url }, tab.sessionId);
+      if (typeof result.errorText === "string" && result.errorText && result.errorText !== "net::ERR_ABORTED") {
+        throw new Error(result.errorText);
+      }
+      if (tab.url === url && (!result.loaderId || result.isDownload || result.errorText)) {
+        tab.loading = false;
+        await this.refreshTabNavState(tab);
+        this.broadcastState();
+      }
+    } catch (err) {
+      if (tab.url === url) {
+        tab.loading = false;
+        await this.refreshTabNavState(tab);
+        this.broadcastState();
+      }
+      throw err;
+    }
     return this.getStatus();
   }
 
@@ -1739,6 +1764,8 @@ export class CdpBrowserManager extends EventEmitter {
         x: event.x,
         y: event.y,
         button: event.button,
+        buttons: event.action === "up" || event.button === "none" ? 0
+          : event.button === "left" ? 1 : event.button === "right" ? 2 : 4,
         clickCount: event.clickCount,
         modifiers: event.modifiers,
       };
@@ -1767,7 +1794,10 @@ export class CdpBrowserManager extends EventEmitter {
     }
 
     if (event.kind === "key") {
-      const type = event.action === "down" ? (event.text ? "keyDown" : "rawKeyDown") : "keyUp";
+      const text = event.action === "down"
+        ? event.text ?? (event.key === "Enter" && !(event.modifiers & 7) ? "\r" : undefined)
+        : undefined;
+      const type = event.action === "down" ? (text ? "keyDown" : "rawKeyDown") : "keyUp";
       // Map macOS / cross-platform editing shortcuts so Cmd+A / Cmd+Z / Cmd+X / Cmd+C work inside web inputs!
       const commands: string[] = [];
       if (event.action === "down" && (event.modifiers & 4 || event.modifiers & 2)) {
@@ -1787,7 +1817,7 @@ export class CdpBrowserManager extends EventEmitter {
           windowsVirtualKeyCode: event.keyCode,
           nativeVirtualKeyCode: event.keyCode,
           modifiers: event.modifiers,
-          ...(event.text ? { text: event.text, unmodifiedText: event.text } : {}),
+          ...(text ? { text, unmodifiedText: text } : {}),
           ...(commands.length > 0 ? { commands } : {}),
         },
         tab.sessionId,
@@ -1804,11 +1834,10 @@ export class CdpBrowserManager extends EventEmitter {
 
   async handleDialog(tabId: string | undefined, accept: boolean, promptText?: string): Promise<void> {
     await this.ensureRunning();
-    const tab =
-      (tabId ? this.tabs.get(tabId) : undefined) ??
-      [...this.tabs.values()].find((t) => t.pendingDialog !== null) ??
-      this.getActiveTab();
-    if (!tab) return;
+    const tab = tabId
+      ? this.tabs.get(tabId)
+      : [...this.tabs.values()].find((t) => t.pendingDialog !== null);
+    if (!tab?.pendingDialog) return;
     await this.sendCdp(
       "Page.handleJavaScriptDialog",
       {

@@ -6126,7 +6126,7 @@ body[data-ds-dark-theme] .remu-subcount-pill.is-unread {
   gap: 5px;
   height: 24px;
   max-width: 170px;
-  min-width: 56px;
+  min-width: 100px;
   padding: 0 7px;
   border-radius: 7px;
   cursor: pointer;
@@ -6135,6 +6135,10 @@ body[data-ds-dark-theme] .remu-subcount-pill.is-unread {
   border: 1px solid transparent;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
   flex: 0 1 auto;
+}
+
+.remu-ab-tab:has(.remu-ab-tab-popup) {
+  min-width: 144px;
 }
 
 .remu-ab-tab:hover {

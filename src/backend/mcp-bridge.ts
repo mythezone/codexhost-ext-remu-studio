@@ -750,7 +750,7 @@ export class AgentBrowserBridgeServer {
 
     ws.on("message", (raw: string | Buffer, binary: boolean) => {
       if (binary) return;
-      void this.onViewerMessage(String(raw));
+      void this.onViewerMessage(ws, String(raw));
     });
     ws.on("close", () => {
       if (this.viewers.delete(ws)) {
@@ -800,7 +800,7 @@ export class AgentBrowserBridgeServer {
     }
   }
 
-  private async onViewerMessage(raw: string): Promise<void> {
+  private async onViewerMessage(ws: LiteWebSocket, raw: string): Promise<void> {
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(raw) as Record<string, unknown>;
@@ -833,8 +833,11 @@ export class AgentBrowserBridgeServer {
       } else if (type === "closeTab" && typeof msg.tabId === "string") {
         await this.browser.closeTab(msg.tabId);
       }
-    } catch {
-      // Errors are surfaced through snapshot state.
+    } catch (err) {
+      if (ws.readyState === 1) {
+        const message = err instanceof Error ? err.message : String(err);
+        ws.send(JSON.stringify({ type: "error", message }));
+      }
     }
   }
 

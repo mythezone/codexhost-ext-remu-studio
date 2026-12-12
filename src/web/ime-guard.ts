@@ -34,7 +34,7 @@ export function attachImeInputKeys(
 
     const isActivelyComposing = composing || e.isComposing || e.keyCode === 229;
     const justEndedComposition =
-      !isActivelyComposing && performance.now() - lastCompositionEndAt < POST_COMPOSITION_GUARD_MS;
+      !isActivelyComposing && lastCompositionEndAt > 0 && performance.now() - lastCompositionEndAt < POST_COMPOSITION_GUARD_MS;
 
     if (e.key === "Enter") {
       if (isActivelyComposing) {
