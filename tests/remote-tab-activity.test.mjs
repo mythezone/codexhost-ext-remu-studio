@@ -14,6 +14,7 @@ const first = remote("host-a", "same-thread");
 const second = remote("host-a", "other");
 const third = remote("host-b", "same-thread");
 const row = (sessionId, running, extra) => ({ sessionId, running, agentAvailable: true, ...extra });
+const agent = (id) => ({ projections: { values: { harnessIdentity: { id } } } });
 
 function fixture(t, page) {
   const requests = [], sockets = [], timers = new Map();
@@ -102,6 +103,109 @@ test("remote tabs follow simultaneous work across pages and hosts, without a vis
   assert.equal(changes(), 4);
   assert.equal(requests.length, 2);
   assert.equal(sockets.length, 1);
+});
+
+test("open tabs recover their own agent even when idle or on another host", async (t) => {
+  const { tracker, sync, run, changes, sockets, requests } = fixture(t, ({ cursor }) => cursor
+    ? { items: [row(third, false, agent("antigravity"))] }
+    : { items: [row(first, false, agent("codex")), row("same-thread", true, agent("other"))], nextCursor: "next" });
+  sync([first, third]);
+  await run();
+  assert.equal(tracker.harnessId(first), "codex");
+  assert.equal(tracker.harnessId(third), "antigravity");
+  assert.equal(tracker.harnessId("same-thread"), undefined);
+  assert.equal(tracker.status(first), undefined);
+  assert.equal(changes(), 1, "an identity-only change should redraw the tabs");
+  await run(60000);
+  assert.equal(changes(), 1, "unchanged identities do not cause another render");
+  assert.equal(requests.length, 4, "status and identity share a paginated request");
+  sockets[0].event("status", first, true);
+  sockets[0].event("status", first, false);
+  assert.equal(tracker.harnessId(first), "codex");
+  assert.equal(tracker.status(first), "done");
+  sockets[0].event("added", row(first, false, agent("antigravity")));
+  assert.equal(tracker.harnessId(first), "antigravity");
+  sockets[0].event("removed", first);
+  assert.equal(tracker.harnessId(first), undefined);
+  sync([]);
+  assert.equal(tracker.harnessId(third), undefined);
+});
+
+test("a live status does not suppress the agent in a slower snapshot or revive a removed tab", async (t) => {
+  let release;
+  const delayed = new Promise((resolve) => { release = resolve; });
+  const { tracker, sync, run, sockets } = fixture(t, () => delayed);
+  sync([first, second, third]);
+  await run();
+  sockets[0].event("status", first, true);
+  sockets[0].event("removed", second);
+  sockets[0].event("added", row(third, true, agent("antigravity")));
+  release({ items: [first, second, third].map((id) => row(id, false, agent("codex"))) });
+  await new Promise((done) => setImmediate(done));
+  assert.equal(tracker.harnessId(first), "codex");
+  assert.equal(tracker.status(first), "running");
+  assert.equal(tracker.harnessId(second), undefined);
+  assert.equal(tracker.harnessId(third), "antigravity");
+  assert.equal(tracker.status(third), "running");
+});
+
+test("missing local icons use a single lookup without a stream, polling or synthetic activity", async (t) => {
+  const { tracker, run, sockets, requests, timers, changes } = fixture(t, () => ({
+    items: [row("local", true, agent("codex")), row("unknown", false, agent("  ")), row("bad", true, agent(42))],
+  }));
+  const lookup = () => tracker.sync(new Set(), new Set(), new Set(["local", "unknown", "bad"]));
+  lookup();
+  await run();
+  assert.equal(tracker.harnessId("local"), "codex");
+  assert.equal(tracker.harnessId("unknown"), undefined);
+  assert.equal(tracker.harnessId("bad"), undefined);
+  assert.equal(tracker.status("local"), undefined);
+  lookup();
+  assert.equal(changes(), 1);
+  assert.equal(sockets.length, 0);
+  assert.equal(requests.length, 1);
+  assert.equal(timers.size, 0);
+  tracker.sync(new Set(), new Set());
+  assert.equal(tracker.harnessId("local"), undefined);
+});
+
+test("a local lookup shares remote pages but does not extend later polls for a missing local tab", async (t) => {
+  const { tracker, run, sockets, requests, timers } = fixture(t, ({ cursor }) => cursor
+    ? { items: [row("local", true, agent("codex"))] }
+    : { items: [row(first, true, agent("antigravity"))], nextCursor: "next" });
+  const sync = (ids) => tracker.sync(new Set(ids), new Set(), new Set(["local", "missing"]));
+  sync([first]);
+  await run();
+  assert.equal(requests.length, 2);
+  assert.equal(tracker.harnessId(first), "antigravity");
+  assert.equal(tracker.harnessId("local"), "codex");
+  assert.equal(tracker.status("local"), undefined);
+  await run(60000);
+  assert.equal(requests.length, 3);
+  sync([]);
+  assert.equal(tracker.harnessId(first), undefined);
+  assert.equal(tracker.harnessId("local"), "codex");
+  assert.equal(sockets[0].closed, true);
+  assert.equal(timers.size, 0);
+  tracker.sync(new Set(), new Set(), new Set(["local"]));
+  sync([]);
+  await run();
+  assert.equal(requests.length, 5, "reopening the missing local tab should retry the lookup");
+  assert.equal(timers.size, 0);
+});
+
+test("archived and blank rows discard fallback identities while an interrupted stream retains them", async (t) => {
+  let page = { items: [first, second, third].map((id) => row(id, false, agent("codex"))) };
+  const { tracker, run, sockets, sync } = fixture(t, () => page);
+  sync([first, second, third]);
+  await run();
+  sockets[0].close();
+  assert.equal(tracker.harnessId(first), "codex");
+  page = { archivedSessionIds: [first], items: [
+    row(first, true, agent("codex")), row(second, true, { blank: true, ...agent("codex") }), row(third, true, { archived: true }),
+  ] };
+  await run(5000);
+  for (const id of [first, second, third]) assert.equal(tracker.harnessId(id), undefined);
 });
 
 test("offline, missing, blank and archived remote sessions do not generate unread replies", async (t) => {

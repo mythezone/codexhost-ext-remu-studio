@@ -57,11 +57,16 @@ export interface ThreadDecoration extends TabColors {
 }
 
 export interface TabLightAppearance {
+  useTabLights: boolean;
   tabLightMotion: "soft" | "clear" | "steady";
   tabRunningColor?: ColorTagId;
 }
 
-export interface RemuStudioSettings extends TabLightAppearance {
+export interface TabDisplaySettings extends TabLightAppearance {
+  compactTabs: boolean;
+}
+
+export interface RemuStudioSettings extends TabDisplaySettings {
   theme: ThemeId;
   /** Icon rendering pack: Nano Banana 3D spatial models ("studio3d", default) or classic dual-layer SVG ("vector"). */
   iconPackStyle: IconPackStyle;
@@ -123,6 +128,8 @@ export const DEFAULT_SETTINGS: RemuStudioSettings = {
   iconPackStyle: "studio3d",
   workingAnimation: "orbitalSweep",
   tabLightMotion: "soft",
+  compactTabs: false,
+  useTabLights: false,
   autoSuggestProjectIcons: true,
   enableServerScroll: true,
   enableSubthreadFolding: true,
@@ -534,6 +541,8 @@ export function normalizeSettings(raw: unknown): RemuStudioSettings {
       typeof raw.enableUnreadGlow === "boolean"
         ? raw.enableUnreadGlow
         : DEFAULT_SETTINGS.enableUnreadGlow,
+    compactTabs: raw.compactTabs === true,
+    useTabLights: raw.useTabLights === true,
     tabLightMotion: raw.tabLightMotion === "clear" || raw.tabLightMotion === "steady" ? raw.tabLightMotion : "soft",
     ...(isColorTagId(raw.tabRunningColor) ? { tabRunningColor: raw.tabRunningColor } : {}),
     collapseNewSessionRow:

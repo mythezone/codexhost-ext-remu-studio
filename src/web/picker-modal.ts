@@ -29,9 +29,12 @@ import {
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import { createHarnessIconElement, createUiIconSvg } from "../shared/ui-icons.js";
 import { buildWorkingRingElement } from "../shared/working-rings.js";
-import { tabPair, type TabColor, type TabColorPair, type IdleTabStyle, type ProjectTabColors, type RemuStudioSettings, type TabColors, type TabLightAppearance, type ThreadDecoration } from "../shared/settings.js";
+import { tabPair, type TabColor, type TabColorPair, type IdleTabStyle, type ProjectTabColors, type RemuStudioSettings, type TabColors, type TabDisplaySettings, type ThreadDecoration } from "../shared/settings.js";
 import type { IndexedProject, IndexedSession } from "./sidebar-index.js";
-import { applyConversationTabColors, applyProjectTabColors, conversationTabMode, createTabLight, type ProjectTabAppearance } from "./tab-appearance.js";
+import {
+  applyConversationTabColors, applyProjectTabColors, conversationTabMode, createTabLight, createTabStatus,
+  tabIconSizes, type ProjectTabAppearance,
+} from "./tab-appearance.js";
 
 type AppearanceSection = "defaults" | "tab" | "icon" | "card" | "light";
 type AppearancePreviewScheme = "follow" | "light" | "dark";
@@ -165,7 +168,7 @@ export function openProjectIconModal(options: {
     const projectAppearance: ProjectTabAppearance = { colors: { ...tabColors, conversationColors }, fallbackAccent: sidebarColor ?? displayIcon?.color };
     const preview = activeTab === "defaults" ? null : makeAppearancePreview({
       locale, isDark, enabled: settings.showStickersOnTabs,
-      projectAppearance, projectTitle: project.label, projectIcon: displayIcon,
+      projectAppearance, projectTitle: project.label, projectIcon: displayIcon, tabLights: settings,
       sidebar: previewCard, edit: { target: "project", activeTab, onSelect: selectSection },
     });
     const navigation = appearanceNavigation(locale, "project", activeTab, selectSection);
@@ -321,7 +324,7 @@ export function openThreadStyleModal(options: {
     icon: CustomIconStyle | null;
     decoration: ThreadDecoration | null;
     workingAnimation?: WorkingAnimationId;
-    tabLights?: TabLightAppearance;
+    tabLights?: TabDisplaySettings;
   }) => void;
 }): () => void {
   const { host, session, projectLabel, settings, locale, onSave } = options;
@@ -354,7 +357,9 @@ export function openThreadStyleModal(options: {
   let editingIdle = false;
   let openPalette: string | undefined;
   let previewScheme: AppearancePreviewScheme = "follow";
-  let tabLights: TabLightAppearance = {
+  let tabLights: TabDisplaySettings = {
+    compactTabs: settings.compactTabs,
+    useTabLights: settings.useTabLights,
     tabLightMotion: settings.tabLightMotion,
     tabRunningColor: settings.tabRunningColor,
   };
@@ -419,7 +424,7 @@ export function openThreadStyleModal(options: {
     const header = makeAppearanceHeader(dialog, locale, "thread", session.title || tr(locale, "untitledThread"), previewScheme, (scheme) => {
       previewScheme = scheme;
       render();
-    }, close);
+    }, close, activeTab === "light");
 
     const body = document.createElement("div");
     body.className = "remu-modal-body";
@@ -775,6 +780,7 @@ function makeAppearanceHeader(
   scheme: AppearancePreviewScheme,
   onSchemeChange: (scheme: AppearancePreviewScheme) => void,
   onClose: () => void,
+  globalDisplay = false,
 ): HTMLElement {
   const header = document.createElement("div");
   header.className = "remu-modal-header remu-appearance-header";
@@ -786,14 +792,15 @@ function makeAppearanceHeader(
   title.title = title.textContent;
   const scope = document.createElement("div");
   scope.className = "remu-appearance-scope";
-  scope.textContent = tr(locale, target === "project" ? "projectAppearanceScope" : "threadAppearanceScope");
+  scope.textContent = tr(locale, globalDisplay ? "appearanceLightGlobal"
+    : target === "project" ? "projectAppearanceScope" : "threadAppearanceScope");
   identity.append(title, scope);
   dialog.setAttribute("aria-labelledby", title.id);
 
   const controls = document.createElement("div");
   controls.className = "remu-appearance-header-controls";
   const switcher = document.createElement("div");
-  switcher.className = "remu-appearance-scheme-switch";
+  switcher.className = "remu-appearance-switch";
   switcher.setAttribute("role", "group");
   switcher.setAttribute("aria-label", tr(locale, "appearancePreviewScheme"));
   for (const [choice, caption] of [
@@ -939,53 +946,80 @@ function makeIconModeOptions(
   return row;
 }
 
-function changedTabLights(next: TabLightAppearance, saved: TabLightAppearance): TabLightAppearance | undefined {
-  return next.tabLightMotion !== saved.tabLightMotion || next.tabRunningColor !== saved.tabRunningColor
+function changedTabLights(next: TabDisplaySettings, saved: TabDisplaySettings): TabDisplaySettings | undefined {
+  return next.compactTabs !== saved.compactTabs || next.useTabLights !== saved.useTabLights ||
+    next.tabLightMotion !== saved.tabLightMotion || next.tabRunningColor !== saved.tabRunningColor
     ? next : undefined;
 }
 
 function makeTabLightSettings(
   locale: StudioLocale,
-  lights: TabLightAppearance,
+  lights: TabDisplaySettings,
   openPalette: string | undefined,
   togglePalette: (name: string) => void,
-  onChange: (lights: TabLightAppearance) => void,
+  onChange: (lights: TabDisplaySettings) => void,
 ): HTMLElement {
   const settings = document.createElement("div");
   settings.className = "remu-appearance-light-settings";
-  const row = document.createElement("div");
-  row.className = "remu-tab-color-options";
-  row.setAttribute("role", "group");
-  row.setAttribute("aria-label", tr(locale, "appearanceLightSection"));
+  const addOptions = (label: string) => {
+    const row = document.createElement("div");
+    row.className = "remu-display-options";
+    const group = document.createElement("div");
+    group.className = "remu-appearance-switch";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    row.append(label, group);
+    settings.append(row);
+    return group;
+  };
+  for (const [key, label, normal, alternate] of [
+    ["compactTabs", "appearanceTabLayout", "appearanceTabStandard", "appearanceTabCompact"],
+    ["useTabLights", "appearanceStatusStyle", "appearanceStatusSymbols", "appearanceStatusLights"],
+  ] as const) {
+    const group = addOptions(tr(locale, label));
+    for (const value of [false, true]) {
+      const choice = document.createElement("button");
+      choice.type = "button";
+      choice.dataset.remuAppearanceFocus = `${key}-${value}`;
+      choice.setAttribute("aria-pressed", String(lights[key] === value));
+      choice.textContent = tr(locale, value ? alternate : normal);
+      choice.addEventListener("click", () => onChange({ ...lights, [key]: value }));
+      group.append(choice);
+    }
+  }
+  const sample = document.createElement("div");
+  sample.className = "remu-appearance-light-samples";
+  const samples = [
+    ["waiting", lights.useTabLights ? "appearanceLightWaiting" : "squadWaiting"],
+    ["running", "appearanceLightRunning"],
+    ["awaiting-subs", "appearanceLightChild"],
+    ["done", "appearanceLightDone"],
+  ] as const;
+  for (const [state, caption] of samples) {
+    if (lights.useTabLights && state === "awaiting-subs") continue;
+    const item = document.createElement("span");
+    item.append(tr(locale, caption), createTabStatus(state, lights));
+    if (state === "done") item.title = tr(locale, "unreadFinishedLabel");
+    sample.append(item);
+  }
+  settings.append(sample);
+  const motionOptions = addOptions(tr(locale, "appearanceLightMotion"));
   for (const [motion, caption] of [
     ["soft", "appearanceLightSoft"], ["clear", "appearanceLightClear"], ["steady", "appearanceLightSteady"],
   ] as const) {
     const choice = document.createElement("button");
     choice.type = "button";
-    choice.className = "remu-tab-color-option";
     choice.dataset.remuAppearanceFocus = `light-mode-${motion}`;
     choice.setAttribute("aria-pressed", String(lights.tabLightMotion === motion));
-    choice.append(createTabLight("running", { ...lights, tabLightMotion: motion }), tr(locale, caption));
+    choice.append(tr(locale, caption), createTabLight("running", { ...lights, tabLightMotion: motion }));
     choice.addEventListener("click", () => onChange({ ...lights, tabLightMotion: motion }));
-    row.append(choice);
+    motionOptions.append(choice);
   }
-  const sample = document.createElement("div");
-  sample.className = "remu-appearance-light-samples";
-  for (const [state, caption] of [
-    ["running", "appearanceLightRunning"], ["awaiting-subs", "appearanceLightChild"], ["done", "appearanceLightUnread"],
-  ] as const) {
-    const item = document.createElement("span");
-    item.append(createTabLight(state, lights), tr(locale, caption));
-    sample.append(item);
-  }
-  const scope = document.createElement("span");
-  scope.className = "remu-appearance-light-scope";
-  scope.textContent = tr(locale, "appearanceLightGlobal");
-  settings.append(scope, row, makeColorField(
+  settings.append(makeColorField(
     "tab-running-color", tr(locale, "appearanceRunningColor"), lights.tabRunningColor,
-    tr(locale, "appearanceThemeColor"), locale, openPalette, togglePalette,
+    tr(locale, "appearanceDefaultBlue"), locale, openPalette, togglePalette,
     (color) => onChange({ ...lights, tabRunningColor: color ?? undefined }),
-  ), sample);
+  ));
   return settings;
 }
 
@@ -1008,7 +1042,7 @@ function makeAppearancePreview(options: {
     activeTab: AppearanceSection;
     onSelect: (section: AppearanceSection) => void;
   };
-  tabLights?: TabLightAppearance;
+  tabLights: TabDisplaySettings;
 }): HTMLElement {
   const { locale, isDark, enabled, projectAppearance, decoration, edit, tabLights } = options;
   const preview = document.createElement("div");
@@ -1034,13 +1068,15 @@ function makeAppearancePreview(options: {
   tabPreview.className = "remu-appearance-preview-pane";
   const tabStack = document.createElement("div");
   tabStack.className = "remu-appearance-tab-stack";
+  const iconSizes = tabIconSizes(tabLights.compactTabs);
+  tabStack.classList.toggle("is-compact", tabLights.compactTabs);
   const projectRow = document.createElement("div");
   projectRow.className = "remu-proj-row";
   const project = document.createElement("div");
   project.classList.add("remu-proj-tab", "is-active");
   applyProjectTabColors(project, projectAppearance, enabled, isDark);
   const projectIcon = options.projectIcon
-    ? createIconTileElement(options.projectIcon, { size: 15, shape: "squircle", isDark })
+    ? createIconTileElement(options.projectIcon, { size: iconSizes.custom, shape: "squircle", isDark })
     : createUiIconSvg("folder", 13);
   const projectTitle = document.createElement("span");
   projectTitle.className = "remu-tab-label";
@@ -1062,7 +1098,7 @@ function makeAppearancePreview(options: {
   const heading = document.createElement("div");
   heading.className = "remu-appearance-preview-heading";
   heading.append(makeSectionLabel(tr(locale, edit.target === "project" ? "projectTabLabel" : "appearanceProjectPreview")));
-  if (tabLights && decoration) {
+  if (decoration) {
     const threadRow = document.createElement("div");
     threadRow.className = "remu-thread-row";
     for (const active of [true, false]) {
@@ -1070,13 +1106,11 @@ function makeAppearancePreview(options: {
       thread.className = `remu-thread-tab${active ? " is-active" : ""}`;
       applyConversationTabColors(thread, decoration, projectAppearance, enabled, isDark);
       const threadIcon = options.icon
-        ? createIconTileElement(options.icon, { size: 15, shape: "circle", isDark })
-        : createHarnessIconElement({ ...options.harness, size: 13, className: "remu-tab-harness-badge" });
+        ? createIconTileElement(options.icon, { size: iconSizes.custom, shape: "circle", isDark })
+        : createHarnessIconElement({ ...options.harness, size: iconSizes.agent, className: "remu-tab-harness-badge" });
       const title = document.createElement("span");
       title.className = "remu-tab-label";
       title.textContent = active ? options.threadTitle ?? "" : tr(locale, "appearanceIdlePreview");
-      if (active) thread.append(target("light", tr(locale, "appearanceLightSection"),
-        "remu-preview-light-target", createTabLight("running", tabLights)));
       if (active && edit.target === "thread") {
         thread.append(
           target("icon", tr(locale, "appearanceEditIcon"), "remu-preview-icon-target", threadIcon),
@@ -1095,6 +1129,8 @@ function makeAppearancePreview(options: {
         sticker.textContent = decoration.sticker;
         thread.append(sticker);
       }
+      if (active) thread.append(target("light", tr(locale, "appearanceLightSection"),
+        "remu-preview-light-target", createTabLight("running", tabLights)));
       const editButton = thread.querySelector(".remu-preview-tab-target");
       editButton?.setAttribute("aria-pressed", String(edit.activeTab === "tab" && active !== options.editingIdle));
       thread.addEventListener("click", event => {
@@ -1123,7 +1159,8 @@ function makeAppearancePreview(options: {
   const caption = document.createElement("div");
   caption.className = "remu-edit-caption";
   const hint = edit.activeTab === "icon" ? "editIconHint" : edit.activeTab === "card" ? "editCardHint"
-    : edit.activeTab === "light" ? "appearanceLightGlobal" : edit.target === "project" ? "editProjectHint" : "editThreadHint";
+    : edit.activeTab === "light" ? (tabLights.compactTabs ? "toggleCompactTabsDesc" : "appearanceStandardHint")
+    : edit.target === "project" ? "editProjectHint" : "editThreadHint";
   caption.textContent = tr(locale, hint);
   preview.append(caption);
   return preview;

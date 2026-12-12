@@ -4,7 +4,12 @@ export interface SessionSummary {
   archived?: boolean;
   running?: boolean;
   agentAvailable?: boolean;
-  projections?: { values?: { remoteHost?: { state?: string } } };
+  projections?: { values?: { remoteHost?: { state?: string }; harnessIdentity?: { id?: string } } };
+}
+
+export function sessionHarnessId(row: SessionSummary): string | undefined {
+  const id = row.projections?.values?.harnessIdentity?.id;
+  return typeof id === "string" ? id.trim() || undefined : undefined;
 }
 
 interface SessionPage {

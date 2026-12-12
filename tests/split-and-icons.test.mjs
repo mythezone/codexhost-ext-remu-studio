@@ -42,6 +42,23 @@ test.after(async () => {
 
 const { conversationTabMode, applyConversationTabColors } = await importTs("src/web/tab-appearance.ts");
 
+test("tab density and indicator style are independent and old profiles keep standard tabs", () => {
+  const { normalizeSettings, serializeSettings } = settingsMod;
+  for (const raw of [{}, { compactTabs: "false", useTabLights: [] }]) {
+    const clean = normalizeSettings(raw);
+    assert.equal(clean.compactTabs, false);
+    assert.equal(clean.useTabLights, false);
+  }
+  for (const compactTabs of [true, false]) for (const useTabLights of [true, false]) {
+    const chosen = normalizeSettings({ compactTabs, useTabLights, tabLightMotion: "steady", tabRunningColor: "sky" });
+    const saved = normalizeSettings(serializeSettings(chosen));
+    assert.equal(saved.compactTabs, compactTabs);
+    assert.equal(saved.useTabLights, useTabLights);
+    assert.equal(saved.tabLightMotion, "steady");
+    assert.equal(saved.tabRunningColor, "sky");
+  }
+});
+
 test("conversation tabs inherit project colors for each scheme and retain individual overrides", () => {
   const project = { colors: { light: { tabBackgroundColor: "rose", tabAccentColor: "#663344" },
     dark: { tabBackgroundColor: "#123456", tabAccentColor: "#abcdef" } } };

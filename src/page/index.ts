@@ -472,6 +472,8 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
         | "openSubthreadsInFloatingWindow"
         | "enableSquadBar"
         | "enableTwoLevelTabs"
+        | "compactTabs"
+        | "useTabLights"
         | "showStickersOnTabs"
         | "compactSidebarCards"
         | "enableEmbedPdf"
@@ -496,6 +498,8 @@ export async function mount(root: HTMLElement, api: HostExtensionPageApi): Promi
       { key: "openSubthreadsInFloatingWindow", label: tr(locale, "toggleFloatingSubthreads"), desc: tr(locale, "toggleFloatingSubthreadsDesc") },
       { key: "enableSquadBar", label: tr(locale, "toggleSquadBar"), desc: tr(locale, "toggleSquadBarDesc") },
       { key: "enableTwoLevelTabs", label: tr(locale, "toggleTwoLevelTabs"), desc: tr(locale, "toggleTwoLevelTabsDesc") },
+      { key: "compactTabs", label: tr(locale, "toggleCompactTabs"), desc: tr(locale, "toggleCompactTabsDesc") },
+      { key: "useTabLights", label: tr(locale, "toggleTabLights"), desc: tr(locale, "toggleTabLightsDesc") },
       { key: "enableEmbedPdf", label: tr(locale, "toggleEmbedPdf"), desc: tr(locale, "toggleEmbedPdfDesc") },
       { key: "enableTextEditor", label: tr(locale, "toggleTextEditor"), desc: tr(locale, "toggleTextEditorDesc") },
       { key: "dockQuotaOrbInFooter", label: tr(locale, "toggleDockQuotaOrb"), desc: tr(locale, "toggleDockQuotaOrbDesc") },

@@ -1,6 +1,9 @@
 import { sessionPages } from "./session-list.js";
 import { createUiIconSvg } from "../shared/ui-icons.js";
 import { attachImeInputKeys } from "./ime-guard.js";
+import type { TabLightAppearance } from "../shared/settings.js";
+import { createTabListStatus } from "./tab-appearance.js";
+import type { TabStatusKind } from "./tab-sorting.js";
 import { UNGROUPED_PROJECT_KEY, archivedRow, isUnclassifiedProjectKey, type IndexedSession, type SidebarIndex } from "./sidebar-index.js";
 
 interface PickerLabel {
@@ -12,7 +15,7 @@ interface PickerLabel {
 interface PickerItem extends PickerLabel {
   key: string;
   icon?: () => HTMLElement | undefined;
-  status?: string;
+  status?: TabStatusKind;
   select: () => void;
 }
 
@@ -70,6 +73,7 @@ export function createTabPicker(opts: {
   empty: string;
   noMatches: string;
   items: () => PickerItem[];
+  lights?: TabLightAppearance;
   pendingMessage?: () => string | undefined;
   initialLimit?: number;
   close: () => void;
@@ -154,11 +158,7 @@ export function createTabPicker(opts: {
         meta.textContent = item.meta;
         button.append(meta);
       }
-      if (item.status) {
-        const dot = document.createElement("span");
-        dot.className = "remu-status-dot is-" + item.status;
-        button.append(dot);
-      }
+      if (item.status) button.append(createTabListStatus(item.status, opts.lights));
       button.addEventListener("pointermove", () => highlight(i));
       button.addEventListener("click", () => {
         // A sidebar update can arrive between the last render and pressing Enter.

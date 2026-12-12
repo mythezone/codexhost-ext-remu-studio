@@ -491,7 +491,7 @@ export function activate(api: CodexHostWebApi): () => void {
     const projectKey = tabProjectKey ?? project?.key ?? UNGROUPED_PROJECT_KEY;
     const projectIcon = projectKey === UNGROUPED_PROJECT_KEY ? undefined
       : decorations.resolveProjectIcon(projectKey, settings, index);
-    const harnessId = session.harnessId ?? tabActivity.harnessId(sessionId) ?? index.tree.nodes[sessionId]?.harnessId;
+    const harnessId = workspaceTabs.resolveHarnessId(sessionId);
 
     activeModalClose = openThreadStyleModal({
       host: modalHost,
