@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.5.2-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.5.3-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -133,6 +133,10 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.5.3**
+  - 将设置移到功能导航下方。点击左上角箭头可一起收起新会话、功能导航和设置，保留项目与会话列表。
+  - 在 macOS 上完全隐藏侧栏后，展开侧栏和新建会话按钮在项目标签行内居中，不再压住第二行。
+  - 移除桌面端对话区外层的留白、圆角和阴影，让对话内容紧贴标签栏。
 - **v0.5.2**
   - 置顶的项目和对话标签拥有独立滚动区域，滚动普通标签时仍可直接切换置顶项。
   - 在工作区 IDE 或文档预览中，保存期间继续输入的内容会保留未保存标记。文件被外部删除后，普通保存会提示冲突，明确选择覆盖后才会重新创建。

@@ -21,6 +21,7 @@ body {
   --remu-ink-3: var(--dsw-alias-label-tertiary, #8b919a);
   --remu-radius: 12px;
   --remu-radius-sm: 8px;
+  --remu-project-row-height: 32px;
   --remu-tab-well: color-mix(in srgb, var(--remu-sidebar) 94%, var(--remu-ink) 5%);
   --remu-tab-connected-bg: color-mix(in srgb, var(--remu-canvas) 62%, var(--remu-tab-well));
   --remu-subtab-connected-bg: var(--remu-canvas);
@@ -2018,12 +2019,17 @@ html[data-cx-ext-remu-studio-compact] [data-cx-region="sidebar"] [data-row-key] 
 [data-cx-region="app"][data-cx-ext-remu-studio-top-tabs-span]:not([data-phone]) > [class*="centerCol"] {
   grid-column: 2 !important;
   grid-row: 2 !important;
-  border-top-left-radius: 0 !important;
 }
 
-[data-cx-region="app"][data-cx-ext-remu-studio-top-tabs-span]:not([data-phone]) > [class*="centerCol"]::after {
-  border-top: none !important;
-  border-top-left-radius: 0 !important;
+/* Keep the host's conversation layout and scrolling, without its inset canvas frame. */
+[data-cx-region="app"]:not([data-phone]) > [class*="centerCol"]:has([data-cx-region="conversation"], [data-split-workspace]) {
+  margin: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+[data-cx-region="app"]:not([data-phone]) > [class*="centerCol"]:has([data-cx-region="conversation"], [data-split-workspace])::after {
+  display: none !important;
 }
 
 @media (min-resolution: 2dppx) {
@@ -2033,13 +2039,6 @@ html[data-cx-ext-remu-studio-compact] [data-cx-region="sidebar"] [data-row-key] 
     box-shadow:
       inset 0 0.5px 0 0 var(--dsh-main-seam-border),
       inset 0.5px 0 0 0 var(--dsh-main-seam-border) !important;
-  }
-
-  [data-cx-region="app"][data-cx-ext-remu-studio-top-tabs-span]:not([data-phone]) > [class*="centerCol"]::after {
-    inset: 0 !important;
-    box-shadow:
-      inset 0.5px 0 0 0 var(--dsh-main-seam-border),
-      inset 0 -0.5px 0 0 var(--dsh-main-seam-border) !important;
   }
 
   [data-cx-region="app"][data-cx-ext-remu-studio-top-tabs-span]:not([data-phone]):not([data-rightbar-fullscreen]) > [data-rightbar-col]::after {
@@ -2088,7 +2087,13 @@ html[data-cx-ext-remu-studio-compact] [data-cx-region="sidebar"] [data-row-key] 
   display: none !important;
 }
 
-/* Respect macOS traffic-light clearance when sidebar is hidden */
+/* Keep the native sidebar and new-session buttons inside the first tab row.
+   The host owns horizontal clearance for macOS traffic lights and fullscreen. */
+html[data-platform="darwin"] [data-cx-region="app"][data-sidebar-hidden]:not([data-phone]):is([data-cx-ext-remu-studio-top-tabs-span], :has(> [data-cx-ext-remu-studio-split-active])) > [data-shell-leading] {
+  top: 0 !important;
+  height: var(--remu-project-row-height);
+}
+
 html[data-platform="darwin"] [data-sidebar-hidden] .remu-single-chrome .remu-proj-row,
 html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
   padding-inline-start: var(--dsh-frame-leading-clearance, 0px);
@@ -2119,7 +2124,7 @@ html[data-windows-titlebar] .remu-proj-row {
   align-items: flex-end;
   box-sizing: border-box;
   gap: 3px;
-  height: 32px;
+  height: var(--remu-project-row-height);
   padding: 4px 6px 0 6px;
   background: var(--remu-tab-well);
   border-bottom: none;
@@ -5718,7 +5723,7 @@ body[data-ds-dark-theme] .remu-context-len-pill.is-critical {
   color: var(--remu-ink-2);
 }
 
-/* ── 13. Collapsible Top-Left New Session Bar (right-aligned fold toggle in `.logoRow`) ── */
+/* ── 13. Collapsible Sidebar Actions (right-aligned fold toggle in `.logoRow`) ── */
 [data-cx-ext-remu-studio-logo-row-enhanced] {
   justify-content: flex-start !important;
   gap: 4px !important;
@@ -5783,7 +5788,22 @@ body[data-ds-dark-theme] .remu-context-len-pill.is-critical {
   transform: rotate(-90deg);
 }
 
-[data-cx-ext-remu-studio-new-session-collapsed] {
+/* Put the session list after settings without reparenting native controls. */
+[data-cx-ext-remu-studio-logo-row-enhanced] ~ [class*="regionArea"] {
+  order: 1;
+}
+
+[data-cx-ext-remu-studio-logo-row-enhanced] ~ :is([class*="panelCollapse"], nav[class*="panelList"]) {
+  margin-bottom: 0 !important;
+}
+
+[data-cx-ext-remu-studio-logo-row-enhanced] ~ [class*="footArea"] {
+  margin-bottom: 8px;
+}
+
+/* CodexHost 0.43 wraps the old direct panelList in an animated panelCollapse. */
+[data-cx-ext-remu-studio-logo-row-enhanced]:has(.remu-new-session-fold-btn[aria-expanded="false"])
+  ~ :is([class*="newSessionRow"], [class*="panelCollapse"], nav[class*="panelList"], [class*="footArea"]) {
   display: none !important;
 }
 

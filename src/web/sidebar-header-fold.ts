@@ -1,9 +1,5 @@
-/**
- * Collapsible top-left Sidebar "New Session" & panel-navigation section:
- * Mounts a compact chevron fold toggle immediately after the CodexHost brand icon/wordmark
- * in `.logoRow`, allowing users to fold/unfold the `.newSessionRow` (and `.panelList`) to
- * reclaim vertical sidebar space for projects & conversations.
- * Automatically steps aside whenever the sidebar collapses into narrow rail mode.
+/** The logo-row chevron controls the native new session, navigation and settings rows.
+ * CSS follows its aria-expanded state even when the host replaces those rows.
  */
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import { safeMark, safeUnmark, type DomBridge } from "./dom-marks.js";
@@ -21,7 +17,6 @@ export class SidebarHeaderFoldManager {
   private mountedLogoRow: HTMLElement | null = null;
   private btnEl: HTMLButtonElement | null = null;
   private lastBtnSig = "";
-  private readonly markedCollapsed = new Set<HTMLElement>();
   private readonly markedHiddenPanelToggle = new Set<HTMLElement>();
   private readonly markedChrome = new Map<HTMLElement, string>();
   private autoExpandingNativePanels = false;
@@ -41,7 +36,6 @@ export class SidebarHeaderFoldManager {
     const logoRow = sidebar.querySelector<HTMLElement>(':scope > [class*="logoRow"]');
     const brand = logoRow?.querySelector<HTMLElement>(':scope > [class*="brand"]') ?? null;
     const newSessionRow = sidebar.querySelector<HTMLElement>(':scope > [class*="newSessionRow"]');
-    const panelList = sidebar.querySelector<HTMLElement>(':scope > nav[class*="panelList"]');
 
     if (!logoRow || !brand || !newSessionRow) {
       this.clearAll();
@@ -70,6 +64,7 @@ export class SidebarHeaderFoldManager {
         requestAnimationFrame(() => {
           this.autoExpandingNativePanels = false;
           if (
+            this.btnEl?.getAttribute("aria-expanded") === "true" &&
             nativePanelToggle.isConnected &&
             nativePanelToggle.getAttribute("aria-expanded") === "false"
           ) {
@@ -143,24 +138,6 @@ export class SidebarHeaderFoldManager {
       this.btnEl.setAttribute("aria-label", label);
       this.btnEl.title = label;
     }
-
-    // Apply or clear collapse marks on `.newSessionRow` and `.panelList`.
-    const nextTargets = new Set<HTMLElement>();
-    if (collapsed) {
-      nextTargets.add(newSessionRow);
-      if (panelList) nextTargets.add(panelList);
-    }
-
-    for (const el of nextTargets) {
-      safeMark(this.dom, el, "new-session-collapsed");
-      this.markedCollapsed.add(el);
-    }
-    for (const el of Array.from(this.markedCollapsed)) {
-      if (!nextTargets.has(el) || !el.isConnected) {
-        safeUnmark(this.dom, el, "new-session-collapsed");
-        this.markedCollapsed.delete(el);
-      }
-    }
   }
 
   private ensureChromeMark(el: HTMLElement, markName: string): void {
@@ -175,10 +152,6 @@ export class SidebarHeaderFoldManager {
     this.mountedLogoRow = null;
     this.btnEl = null;
     this.lastBtnSig = "";
-    for (const el of this.markedCollapsed) {
-      safeUnmark(this.dom, el, "new-session-collapsed");
-    }
-    this.markedCollapsed.clear();
     for (const el of this.markedHiddenPanelToggle) {
       safeUnmark(this.dom, el, "panel-toggle-hidden");
     }
