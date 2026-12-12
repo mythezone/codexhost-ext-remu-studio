@@ -30,17 +30,133 @@ const subthreadsMod = await importTs("src/web/subthreads.ts");
 const contextPillMod = await importTs("src/web/context-length-pill.ts");
 const enterGuardMod = await importTs("src/web/composer-enter-guard.ts");
 const tabSortingMod = await importTs("src/web/tab-sorting.ts");
+const { confirmCachedSessions, filterPickerItems, pickerSessions } = await importTs("src/web/tab-picker.ts");
+const { pickerProjects, readProjectCatalog } = await importTs("src/web/project-catalog.ts");
+const { attachImeInputKeys } = await importTs("src/web/ime-guard.ts");
 const taskPacksMod = await importTs("src/shared/task-packs.ts");
+const { TabActivity } = await importTs("src/web/tab-activity.ts");
 
 test.after(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
 
-test("48 curated icons span 6 categories and smart matcher recognizes domain keywords", () => {
+const { conversationTabMode, applyConversationTabColors } = await importTs("src/web/tab-appearance.ts");
+
+test("conversation tabs inherit project colors for each scheme and retain individual overrides", () => {
+  const project = { colors: { light: { tabBackgroundColor: "rose", tabAccentColor: "#663344" },
+    dark: { tabBackgroundColor: "#123456", tabAccentColor: "#abcdef" } } };
+  for (const dark of [false, true]) {
+    const style = new Map();
+    const tab = { style: { setProperty: (key, value) => style.set(key, value) }, dataset: {} };
+    applyConversationTabColors(tab, undefined, project, true, dark);
+    assert.equal(tab.dataset.remuTabColorMode, "project");
+    assert.equal(style.get("--remu-tab-accent"), dark ? "#abcdef" : "#663344");
+    assert.equal(style.get("--remu-project-fill"), dark ? "#123456" : "#D65279");
+  }
+  assert.equal(conversationTabMode({ sticker: "⭐" }), undefined);
+  assert.equal(conversationTabMode({ dark: { tabAccentColor: "rose" } }), "custom");
+  assert.equal(conversationTabMode({ tabBackgroundColor: "default" }), "custom");
+  assert.equal(conversationTabMode({ tabColorMode: "project-soft" }), "project-soft");
+  const saved = settingsMod.normalizeSettings({ threadDecorations: { t: { tabColorMode: "custom" } } });
+  assert.equal(conversationTabMode(saved.threadDecorations.t), "custom");
+  const settings = settingsMod.normalizeSettings({ workspaceTabColors: { mac: {
+    ...project.colors, conversationMode: "custom",
+    conversationColors: { light: { tabBackgroundColor: "#fedcba" }, dark: { tabBackgroundColor: "#654321" } },
+  } } });
+  assert.deepEqual(settingsMod.normalizeSettings(settingsMod.serializeSettings(settings)).workspaceTabColors, settings.workspaceTabColors);
+  const style = new Map();
+  const tab = { style: { setProperty: (key, value) => style.set(key, value) }, dataset: {} };
+  const updated = { colors: settings.workspaceTabColors.mac };
+  applyConversationTabColors(tab, undefined, updated, true, true);
+  assert.equal(style.get("--remu-exact-tab-fill"), "#654321");
+  applyConversationTabColors(tab, { tabColorMode: "project" }, updated, true, true);
+  assert.equal(style.get("--remu-exact-tab-fill"), "#123456");
+
+});
+
+test("unselected conversation styles inherit independently and survive a settings round trip", () => {
+  const settings = settingsMod.normalizeSettings({
+    workspaceTabColors: { mac: {
+      tabBackgroundColor: "#123456",
+      idleTab: { mode: "custom", dark: { tabBackgroundColor: "#776655", tabAccentColor: "sage" } },
+    } },
+    threadDecorations: { a: { idleTab: { mode: "plain" } }, b: { idleTab: { mode: "invalid" } } },
+  });
+  const saved = settingsMod.normalizeSettings(settingsMod.serializeSettings(settings));
+  const project = { colors: saved.workspaceTabColors.mac };
+  assert.equal(saved.threadDecorations.b, undefined);
+  function render(active, decoration) {
+    const values = new Map();
+    const tab = {
+      classList: { contains: name => active && name === "is-active" },
+      style: { setProperty: (key, value) => values.set(key, value) },
+      dataset: {},
+    };
+    applyConversationTabColors(tab, decoration, project, true, true);
+    return values;
+  }
+  const inherited = render(false, { tabColorMode: "project-soft" });
+  assert.equal(inherited.get("--remu-exact-tab-fill"), "#776655");
+  assert.equal(inherited.get("--remu-idle-accent"), "#4E9A7E");
+  assert.equal(render(false, saved.threadDecorations.a).size, 0);
+  assert.equal(render(true, saved.threadDecorations.a).get("--remu-exact-tab-fill"), "#123456");
+});
+
+test("background activity and unread replies are tracked by thread across polling and reload", () => {
+  const saved = new Map();
+  const storage = { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+  const tracker = new TabActivity(storage);
+  const running = {
+    epoch: "host-1", revision: 1,
+    sessions: [{ threadId: "background", state: "running", harnessId: "claude" }],
+    completions: [],
+  };
+  tracker.update(running);
+  assert.equal(tracker.status("background"), "running");
+  assert.equal(tracker.harnessId("background"), "claude");
+  assert.equal(tracker.status("foreground"), undefined);
+  assert.equal(tracker.isUnread("background"), false);
+
+  const finished = {
+    ...running,
+    revision: 2,
+    sessions: [],
+    completions: [{ threadId: "background", revision: 2, key: "reply-1" }],
+  };
+  tracker.update(finished);
+  assert.equal(tracker.status("background"), undefined);
+  assert.equal(tracker.isUnread("background"), true);
+  tracker.update({ ...running, revision: 3 });
+  assert.equal(tracker.isUnread("background"), true);
+  tracker.markRead("background");
+
+  const reloaded = new TabActivity(storage);
+  reloaded.update(finished);
+  assert.equal(reloaded.isUnread("background"), false);
+  reloaded.update({
+    ...finished, revision: 1,
+    completions: [{ threadId: "background", revision: 1, key: "reply-2" }],
+  });
+  assert.equal(reloaded.isUnread("background"), true);
+  reloaded.update({ ...running, epoch: "host-2" });
+  assert.equal(reloaded.isUnread("background"), false);
+});
+
+test("144 curated icons span 6 categories and smart matcher recognizes domain keywords", () => {
   assert.equal(iconsMod.ICON_CATEGORIES.length, 6);
-  assert.equal(iconsMod.TASK_ICONS.length, 48);
+  assert.equal(iconsMod.TASK_ICONS.length, 144);
   const ids = new Set(iconsMod.TASK_ICONS.map((i) => i.id));
-  assert.equal(ids.size, 48);
+  assert.equal(ids.size, 144);
+  const lineIcons = iconsMod.TASK_ICONS.filter(icon => icon.id.startsWith("line-"));
+  assert.equal(lineIcons.length, 96);
+  for (const icon of lineIcons) {
+    assert.equal(iconsMod.resolveStudioIconUrl(icon.id), null);
+    assert.ok(iconsMod.isTaskIconPresetId(icon.id));
+  }
+  const hand = { preset: "line-hand", color: "sky", colorMode: "monochrome" };
+  const settings = settingsMod.normalizeSettings({ workspaceIcons: { mac: hand }, threadIcons: { t: hand } });
+  assert.deepEqual(settings.workspaceIcons.mac, hand);
+  assert.deepEqual(settings.threadIcons.t, hand);
 
   const iosPick = iconsMod.suggestProjectIcon("iCodexHost", "/workspace/xcode/iCodexHost");
   assert.equal(iosPick.preset, "mobile");
@@ -56,12 +172,21 @@ test("settings normalizer preserves valid customizations, iPad hostTagStyles, an
   const clean = settingsMod.normalizeSettings({
     theme: "ambient-fluid",
     workingAvatarAnimation: "prismSpectrum",
+    tabLightMotion: "steady",
+    tabRunningColor: "lavender",
     workspaceIcons: {
       "ws-1": { preset: "mobile", color: "mint", secondaryColor: "ocean", colorMode: "duotone" },
       bad: { preset: "nonexistent", color: "nope" },
     },
+    workspaceTabColors: {
+      "ws-1": { tabBackgroundColor: "sage", tabAccentColor: "ocean" },
+      invalid: { tabBackgroundColor: "bad" },
+    },
     threadDecorations: {
       "t-1": { backgroundColor: "amber", borderStyle: "flowingRainbow", sticker: "🚀✨extra" },
+      "t-2": { tabColorMode: "project" },
+      "t-3": { backgroundColor: "rose", tabColorMode: "project-soft", tabBackgroundColor: "default", tabAccentColor: "sage" },
+      "invalid-mode": { tabColorMode: "copy" },
       empty: { borderStyle: "standard" },
     },
     hostTagStyles: {
@@ -73,15 +198,78 @@ test("settings normalizer preserves valid customizations, iPad hostTagStyles, an
 
   assert.equal(clean.theme, "ambient-fluid");
   assert.equal(clean.workingAnimation, "prismSpectrum");
+  assert.equal(clean.tabLightMotion, "steady");
+  assert.equal(clean.tabRunningColor, "lavender");
+  assert.equal(settingsMod.normalizeSettings({ tabLightMotion: "invalid", tabRunningColor: "bad" }).tabLightMotion, "soft");
+  assert.equal(settingsMod.normalizeSettings({ tabRunningColor: "bad" }).tabRunningColor, undefined);
   assert.equal(clean.openSubthreadsInFloatingWindow, true);
   assert.equal(clean.workspaceIcons["ws-1"].preset, "mobile");
   assert.equal(clean.workspaceIcons.bad, undefined);
+  assert.deepEqual(clean.workspaceTabColors, { "ws-1": { tabBackgroundColor: "sage", tabAccentColor: "ocean" } });
   assert.equal(clean.threadDecorations["t-1"].borderStyle, "flowingRainbow");
   assert.equal(clean.threadDecorations["t-1"].sticker, "🚀✨");
+  assert.deepEqual(clean.threadDecorations["t-2"], { tabColorMode: "project", borderStyle: "standard" });
+  assert.equal(clean.threadDecorations["t-3"].backgroundColor, "rose");
+  assert.equal(clean.threadDecorations["t-3"].tabColorMode, "project-soft");
+  assert.equal(clean.threadDecorations["t-3"].tabBackgroundColor, "default");
+  assert.equal(clean.threadDecorations["t-3"].tabAccentColor, "sage");
+  assert.deepEqual(settingsMod.normalizeSettings(settingsMod.serializeSettings(clean)).threadDecorations, clean.threadDecorations);
+  assert.equal(clean.threadDecorations["invalid-mode"], undefined);
   assert.equal(clean.threadDecorations.empty, undefined);
   assert.deepEqual(clean.hostTagStyles.local, { customName: "主力 Mac", iconName: "macstudio", color: "sky" });
   assert.deepEqual(clean.hostTagStyles.A6000, { customName: "算力卡", iconName: "cpu", color: "terracotta" });
   assert.equal(clean.hostTagStyles.invalid, undefined);
+});
+
+test("close looks right then left in visual order, skipping pin and status separators", () => {
+  const items = ["idle", "running", "pin", "unread"].map((key, i) => ({
+    key, originalIndex: i, isPinned: key === "pin", pinIndex: 0, activityAtMs: 0,
+    status: key === "running" ? "running" : key === "unread" ? "done" : "",
+  }));
+  const sorted = tabSortingMod.buildOrderedTabEntries(items, true);
+  assert.equal(tabSortingMod.adjacentTab(sorted, "pin").key, "unread");
+  assert.equal(tabSortingMod.adjacentTab(sorted, "unread").key, "running");
+  assert.equal(tabSortingMod.adjacentTab(sorted, "idle").key, "running");
+  assert.equal(tabSortingMod.adjacentTab(sorted, "absent"), undefined);
+  assert.equal(tabSortingMod.adjacentTab(tabSortingMod.buildOrderedTabEntries(items.slice(0, 1), false), "idle"), undefined);
+});
+
+test("closing a conversation removes the whole group only from its own pane", () => {
+  let state = splitMod.createInitialWorkspaceState();
+  for (const threadId of ["root", "second", "sub1", "third", "sub2"]) {
+    state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "a", threadId });
+  }
+  const split = splitMod.splitPane(state, "pane-1", "right", { projectKey: "a", threadId: "root" });
+  const close = (ids) => splitMod.closeThreadGroupInPane(split.state, "pane-1", "a", ids, { nextThreadId: "third" });
+  const background = close(["second"]);
+  assert.equal(splitMod.getActiveThreadOfLeaf(splitMod.findLeaf(background.root, "pane-1")), "sub2");
+  const current = close(["root", "sub1", "sub2"]);
+  const primary = splitMod.findLeaf(current.root, "pane-1");
+  assert.deepEqual(primary.projects[0].threadIds, ["second", "third"]);
+  assert.equal(splitMod.getActiveThreadOfLeaf(primary), "third");
+  assert.equal(current.focusedPaneId, split.newPaneId);
+  assert.equal(splitMod.getActiveThreadOfLeaf(splitMod.findLeaf(current.root, split.newPaneId)), "root");
+  assert.equal(close(["missing"]), split.state);
+});
+
+test("closing a project or its last chat follows the visible neighbor and preserves active drafts", () => {
+  let state = splitMod.createInitialWorkspaceState();
+  for (const projectKey of ["a", "b", "c", "a"]) {
+    state = splitMod.openThreadInPane(state, "pane-1", { projectKey, threadId: "t-" + projectKey });
+  }
+  const background = splitMod.closeProjectInPane(state, "pane-1", "b", "c");
+  assert.equal(splitMod.getActiveThreadOfLeaf(background.root), "t-a");
+  const project = splitMod.closeProjectInPane(state, "pane-1", "a", "c");
+  assert.equal(splitMod.getActiveThreadOfLeaf(project.root), "t-c");
+  assert.deepEqual(splitMod.closeThreadGroupInPane(state, "pane-1", "a", ["t-a"], { nextProjectKey: "c" }), project);
+  const draft = splitMod.closeThreadGroupInPane(state, "pane-1", "a", ["t-a"], { keepProject: true });
+  assert.equal(draft.root.activeProjectKey, "a");
+  assert.deepEqual(draft.root.projects[0].threadIds, []);
+  const last = splitMod.closeProjectInPane(background, "pane-1", "c");
+  const empty = splitMod.closeThreadInPane(last, "pane-1", "a", "t-a");
+  assert.equal(empty.root.activeProjectKey, "a");
+  assert.equal(splitMod.getActiveThreadOfLeaf(empty.root), undefined);
+  assert.deepEqual(splitMod.closeProjectInPane(empty, "pane-1", "a").root.projects, []);
 });
 
 test("split-model handles two-level Project/Conversation tabs, recursive splits, presets, and drag-drop", () => {
@@ -577,6 +765,190 @@ test("classifyComposerEnterKey enforces Enter=newline and Cmd+Enter(macOS)/Ctrl+
   assert.equal(enterGuardMod.classifyComposerEnterKey({ ...base, key: "a" }), "pass");
 });
 
+test("picker search matches titles, host aliases and project names across the entire list", () => {
+  const items = Array.from({ length: 32 }, (_, i) => ({ label: "记录 " + i }));
+  const last = { label: "RM003  标定结果", meta: "远程工作区", alias: "DevBox" };
+  items.push(last);
+  assert.deepEqual(filterPickerItems(items, " ", 30), items.slice(0, 30));
+  assert.deepEqual(filterPickerItems(items, "标定 ｒＭ００３ ", 30), [last]);
+  assert.deepEqual(filterPickerItems(items, "远程   devbox"), [last]);
+  assert.deepEqual(filterPickerItems(items, "记录", 30), items.slice(0, 32));
+  assert.deepEqual(filterPickerItems(items, "记录 远程"), []);
+  assert.deepEqual(filterPickerItems(items, ""), items);
+});
+
+test("picker keyboard navigation gives IME candidates priority over moving or opening a tab", () => {
+  const input = new EventTarget();
+  const actions = [];
+  const detach = attachImeInputKeys(input, {
+    onStep: (step) => actions.push(step),
+    onCommit: () => actions.push("open"),
+    onCancel: () => actions.push("cancel"),
+  });
+  const send = (key, keyCode = 0) =>
+    input.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key, keyCode }));
+  send("ArrowDown");
+  send("ArrowUp");
+  send("Enter");
+  send("Escape");
+  assert.deepEqual(actions, [1, -1, "open", "cancel"]);
+  actions.length = 0;
+  assert.equal(send("ArrowDown", 229), true);
+  input.dispatchEvent(new Event("compositionstart"));
+  for (const key of ["ArrowDown", "ArrowUp", "Enter", "Escape"]) assert.equal(send(key), true);
+  input.dispatchEvent(new Event("compositionend"));
+  assert.equal(send("Enter"), false);
+  assert.deepEqual(actions, []);
+  detach();
+});
+
+test("project picker requires live IDs for cached names, preserves empty projects and skips archives", () => {
+  const projects = new Map();
+  const add = (key, extras = {}) => projects.set(key, { key, label: "same", sessionIds: [], cacheOnly: true, ...extras });
+  add("visible", { cacheOnly: false });
+  add("obsolete");
+  add("empty");
+  add("archived");
+  add("archivedRow", { cacheOnly: false, rowEl: { matches: () => true } });
+  add("fallback", { isRemoteFallback: true, label: "未归类", hostName: "old" });
+  const catalog = new Map([
+    ["empty", { title: "renamed" }],
+    ["archived", { title: "same", archived: true }],
+    ["fallback", { title: "host", remote: { displayName: "new" } }],
+  ]);
+  assert.deepEqual(pickerProjects(projects).map((p) => p.key), ["visible"]);
+  const visible = pickerProjects(projects, catalog);
+  assert.deepEqual(visible.map((p) => p.key), ["visible", "empty", "fallback"]);
+  assert.deepEqual(visible.map((p) => p.label), ["same", "renamed", "未归类"]);
+  assert.equal(visible[2].hostName, "new");
+  assert.equal(projects.get("fallback").hostName, "old");
+});
+
+test("project snapshot uses one same-origin stream and fails closed on cancellation or a bad baseline", async () => {
+  const base = "https://example.org/codex/";
+  const original = { window: globalThis.window, WebSocket: globalThis.WebSocket };
+  const sockets = [];
+  globalThis.window = { location: new URL(base), setTimeout, clearTimeout };
+  globalThis.WebSocket = class {
+    constructor(url) {
+      assert.equal(url.href, "wss://example.org/codex/api/remote.mux");
+      sockets.push(this);
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(data) {
+      this.frame = JSON.parse(data);
+      assert.equal(this.frame.endpoint, "workspace/follow");
+      assert.equal(this.frame.type, "open");
+    }
+    baseline(items, streamId = this.frame.streamId) {
+      this.onmessage({ data: JSON.stringify({ type: "item", streamId, value: { type: "baseline", value: { items } } }) });
+    }
+    close() { this.closed = true; }
+  };
+  try {
+    const controller = new AbortController();
+    const request = () => readProjectCatalog(controller.signal, base);
+    await assert.rejects(readProjectCatalog(controller.signal, "https://other.test/"), /origin/);
+    assert.equal(sockets.length, 0);
+    const ready = request();
+    await Promise.resolve();
+    sockets[0].baseline([], "another-stream");
+    sockets[0].baseline([{ workspaceId: "codex-project:a", title: "first" }]);
+    assert.equal((await ready).get("codex-project:a").title, "first");
+    for (const items of [[], [{ title: "missing ID" }], [{ workspaceId: "remote-workspace:bad", title: "bad" }]]) {
+      const invalid = request();
+      await Promise.resolve();
+      sockets.at(-1).baseline(items);
+      await assert.rejects(invalid, /workspace list/);
+    }
+    const disconnected = request();
+    sockets.at(-1).onclose();
+    await assert.rejects(disconnected, /unavailable/);
+    const pending = request();
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    await assert.rejects(request(), { name: "AbortError" });
+    assert.ok(sockets.every((socket) => socket.closed));
+  } finally {
+    Object.assign(globalThis, original);
+  }
+});
+
+test("thread picker respects project membership, fallback buckets, archives and blank sessions", () => {
+  const { UNGROUPED_PROJECT_KEY } = sidebarMod;
+  const index = {
+    projects: new Map([
+      ["a", { sessionIds: ["b", "gone", "draft", "a", "archived", "pending", "hidden", "restorable"] }],
+      ["remote", { sessionIds: ["fallback", "a"], isRemoteFallback: true }],
+    ]),
+    sessions: new Map([
+      ["a", { id: "a", projectKey: "a" }],
+      ["b", { id: "b", projectKey: "a" }],
+      ["draft", { id: "draft", projectKey: "a", isBlank: true }],
+      ["archived", { id: "archived", projectKey: "a" }],
+      ["pending", { id: "pending", projectKey: "a" }],
+      ["hidden", { id: "hidden", projectKey: "a", rowEl: { matches: () => true } }],
+      ["restorable", { id: "restorable", projectKey: "a", rowEl: {
+        matches: () => false, getAttribute: () => "已归档的对话无法打开",
+      } }],
+      ["fallback", { id: "fallback", projectKey: "remote" }],
+      ["other", { id: "other", projectKey: UNGROUPED_PROJECT_KEY }],
+    ]),
+    isArchived: (id) => id === "archived",
+    isPendingArchive: (id) => id === "pending",
+  };
+  const ids = (key) => pickerSessions(index, key).map((s) => s.id);
+  assert.deepEqual(ids("a"), ["b", "a"]);
+  assert.deepEqual(ids("missing"), []);
+  assert.deepEqual(ids("remote"), ["fallback"]);
+  assert.deepEqual(ids(UNGROUPED_PROJECT_KEY), ["fallback", "other"]);
+  assert.deepEqual(ids(), ["a", "b", "fallback", "other"]);
+});
+
+test("cache-only picker candidates need positive confirmation, even for a later remote page", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url.href, "https://example.org/codex/api/session/list");
+    assert.equal(init.mode, "same-origin");
+    const { method, payload } = JSON.parse(init.body);
+    assert.equal(method, "session/list");
+    const { includeArchived, cursor } = payload.args._request;
+    assert.equal(includeArchived, false);
+    const value = cursor ? {
+      items: [{ sessionId: "web-remote:live" }, { sessionId: "restored", archived: true }],
+      nextCursor: "next",
+    } : {
+      items: [{ sessionId: "live" }, { sessionId: "archived" }, { sessionId: "draft", blank: true }],
+      archivedSessionIds: ["archived"],
+      nextCursor: "next",
+    };
+    return Response.json({ result: { ok: true, value } });
+  });
+  const abort = new AbortController();
+  const ids = ["live", "stale", "draft", "archived", "restored", "web-remote:live"];
+  const base = "https://example.org/codex/";
+  assert.deepEqual([...await confirmCachedSessions(ids, abort.signal, base)], ["live", "web-remote:live"]);
+  assert.equal(request.mock.callCount(), 2, "stop on a repeated cursor");
+  await confirmCachedSessions(["live"], abort.signal, base);
+  assert.equal(request.mock.callCount(), 3, "stop when all candidates are confirmed");
+  abort.abort();
+  await confirmCachedSessions(ids, abort.signal, base);
+  assert.equal(request.mock.callCount(), 3, "a closed picker should not start a request");
+});
+
+test("an old live tree cannot undo a pending archive, and an explicit restore reappears", () => {
+  const index = new sidebarMod.SidebarIndex();
+  const scan = (archived) => {
+    index.updateTree({ nodes: { thread: { archived, title: "example" } }, parents: {}, handoffs: {} });
+    index.scan({ querySelector: () => null }, null);
+    return pickerSessions(index).map((s) => s.id);
+  };
+  assert.deepEqual(scan(false), ["thread"]);
+  index.markArchived("thread");
+  assert.deepEqual(scan(false), []);
+  assert.deepEqual(scan(true), []);
+  assert.deepEqual(scan(false), ["thread"]);
+});
+
 test("buildOrderedTabEntries groups tabs into Pinned | Newest Unread | Running | Viewed segments", () => {
   const items = [
     { key: "read-old", isPinned: false, pinIndex: -1, status: "", activityAtMs: 100, originalIndex: 0, data: "read-old" },
@@ -703,10 +1075,45 @@ test("v0.3.14 iconPackStyle normalizes cleanly and all 48 Nano Banana 3D PNG ass
   assert.equal(manifest.icons.length, 48);
 
   const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  for (const icon of iconsMod.TASK_ICONS) {
+  const originals = iconsMod.TASK_ICONS.filter(icon => !icon.id.startsWith("line-"));
+  assert.equal(originals.length, manifest.count);
+  for (const icon of originals) {
     const filePath = path.resolve("assets/icons", `${icon.id}.png`);
     const buf = await readFile(filePath);
     assert.ok(buf.byteLength > 2048, `${icon.id}.png should be non-trivial PNG`);
     assert.ok(buf.subarray(0, 8).equals(PNG_MAGIC), `${icon.id}.png must have valid PNG magic`);
   }
+});
+
+test("project chat reveals filtered workspace by key and restores collapsed sidebar and filter", async () => {
+  const { startNativeProjectChat } = await importTs("src/web/project-chat.ts");
+  let collapsed = true;
+  let filter = "remote";
+  const clicks = [];
+  const tabs = ["all", "local", "remote"].map((key) => ({
+    dataset: { remuHostKey: key },
+    get ariaSelected() { return String(filter === key); },
+    click() { filter = key; },
+  }));
+  const row = (key) => ({
+    getAttribute: () => "workspace:" + key,
+    querySelector: () => ({
+      querySelector: () => ({ matches: () => false, click: () => clicks.push(key) }),
+    }),
+  });
+  const doc = {
+    querySelectorAll: () => collapsed ? [] : tabs,
+    querySelector(selector) {
+      if (selector.includes("Open sidebar")) return { click() { collapsed = false; } };
+      if (selector.includes("Collapse sidebar")) return { click() { collapsed = true; } };
+      if (selector.includes("data-row-key")) return collapsed ? null : row("other");
+      return { querySelectorAll: () => !collapsed && filter === "local"
+        ? [row("other"), row("codex-project:target")] : [] };
+    },
+  };
+  const signal = new AbortController().signal;
+  assert.equal(await startNativeProjectChat(doc, "codex-project:target", undefined, signal), true);
+  assert.deepEqual(clicks, ["codex-project:target"]);
+  assert.equal(filter, "remote");
+  assert.equal(collapsed, true);
 });

@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { build } from "esbuild";
 
 // This runs inside a new browser profile against the actual header and stylesheet, without a host service.
-function exerciseHeader(WorkspaceTabsController, normalizeSettings) {
+function exerciseHeader(WorkspaceTabsController, normalizeSettings, TabActivity) {
   const find = (selector) => document.querySelector(selector);
   const root = '.remu-thread-tab[data-remu-thread-id="root"]';
   const other = '.remu-thread-tab[data-remu-thread-id="other"] .remu-thread-select';
@@ -32,6 +32,7 @@ function exerciseHeader(WorkspaceTabsController, normalizeSettings) {
     isArchived: () => false,
   };
   const settings = normalizeSettings({ iconPackStyle: "vector" });
+  const tabActivity = new TabActivity();
   let current;
   const tabs = new WorkspaceTabsController(dom, {
     resolveProjectIcon: () => undefined,
@@ -39,7 +40,7 @@ function exerciseHeader(WorkspaceTabsController, normalizeSettings) {
   });
   function sync(id = current) {
     current = id;
-    tabs.sync({ doc: document, settings, index, locale: "en", isDark: false, activeSession: { id, workspaceId: "project" } });
+    tabs.sync({ tabActivity, doc: document, settings, index, locale: "en", isDark: false, activeSession: { id, workspaceId: "project" } });
   }
   sync("root");
   sync("other");
@@ -82,9 +83,10 @@ test("workspace tabs stay put through activity changes and resume the chosen bra
     stdin: {
       contents: `
         import { WorkspaceTabsController } from "./src/web/workspace-tabs.ts";
+        import { TabActivity } from "./src/web/tab-activity.ts";
         import { normalizeSettings } from "./src/shared/settings.ts";
         try {
-          document.body.textContent = JSON.stringify((${exerciseHeader})(WorkspaceTabsController, normalizeSettings));
+          document.body.textContent = JSON.stringify((${exerciseHeader})(WorkspaceTabsController, normalizeSettings, TabActivity));
         } catch (error) { document.body.textContent = String(error.stack); }
       `,
       resolveDir: process.cwd(),

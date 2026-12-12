@@ -15,6 +15,7 @@ const { readProjectHistory } = await importModule("src/web/project-history.ts");
 test("an expanded project can temporarily lose all rows without archiving its conversations", () => {
   globalThis.window = { setTimeout: () => 1 };
   const row = {
+    matches: () => false,
     querySelector: () => null, querySelectorAll: () => [], closest: () => null,
     getAttribute: (attr) => attr === "data-row-key" ? "session:older" : null,
     getBoundingClientRect: () => ({ width: 100 }),
@@ -55,6 +56,35 @@ test("only activity changes can skip a sidebar scan, even when a tree revision i
   snapshot.nodes.a.archived = true;
   assert.equal(index.updateTree(snapshot), "tree");
   assert.equal(index.isArchived("a"), true);
+});
+
+test("history titles need confirmation in tab search until a live tree or sidebar row returns", () => {
+  const index = new SidebarIndex();
+  const doc = { querySelector: () => null };
+  const item = { id: "older", projectKey: "p", title: "Earlier", isRemote: false, status: "" };
+  index.rememberHistory("p", [item], new Set(["older"]), new Set());
+  index.scan(doc, null);
+  assert.equal(index.sessions.get("older").cacheOnly, true);
+
+  const node = { title: "Earlier", archived: false, updatedAtMs: 1 };
+  const tree = { nodes: { older: node } };
+  assert.equal(index.updateTree(tree), "tree");
+  index.scan(doc, null);
+  assert.equal(index.sessions.get("older").cacheOnly, false);
+  index.markArchived("older");
+  node.updatedAtMs++;
+  assert.equal(index.updateTree(tree), "activity");
+  assert.equal(index.isPendingArchive("older"), true);
+
+  node.archived = true;
+  assert.equal(index.updateTree(tree), "tree");
+  index.scan(doc, null);
+  assert.equal(index.sessions.has("older"), false);
+  node.archived = false;
+  assert.equal(index.updateTree(tree), "tree");
+  index.scan(doc, null);
+  assert.equal(index.sessions.has("older"), true);
+  assert.equal(index.isPendingArchive("older"), false);
 });
 
 test("workspace history continues past empty pages and excludes foreign, blank and archived rows", async () => {

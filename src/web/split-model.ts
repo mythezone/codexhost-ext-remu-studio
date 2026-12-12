@@ -217,30 +217,35 @@ export function closeThreadInPane(
   projectKey: string,
   threadId: string,
 ): WorkspaceSplitState {
+  return closeThreadGroupInPane(state, paneId, projectKey, [threadId]);
+}
+
+/** A single row-2 tab may contain the root and several open subthreads. */
+export function closeThreadGroupInPane(
+  state: WorkspaceSplitState,
+  paneId: string,
+  projectKey: string,
+  threadIds: readonly string[],
+  options: { nextThreadId?: string; nextProjectKey?: string; keepProject?: boolean } = {},
+): WorkspaceSplitState {
+  const closing = new Set(threadIds);
   return updateLeaf(state, paneId, (leaf) => {
     const idx = leaf.projects.findIndex((p) => p.projectKey === projectKey);
     if (idx < 0) return leaf;
     const proj = leaf.projects[idx];
-    const tIdx = proj.threadIds.indexOf(threadId);
+    const tIdx = proj.threadIds.findIndex((id) => closing.has(id));
     if (tIdx < 0) return leaf;
 
-    const nextThreadIds = proj.threadIds.filter((id) => id !== threadId);
+    const nextThreadIds = proj.threadIds.filter((id) => !closing.has(id));
     let nextActive = proj.activeThreadId;
-    if (nextActive === threadId) {
-      nextActive = nextThreadIds[Math.min(tIdx, nextThreadIds.length - 1)];
+    if (!nextActive || closing.has(nextActive)) {
+      nextActive = options.nextThreadId && nextThreadIds.includes(options.nextThreadId)
+        ? options.nextThreadId
+        : nextThreadIds[Math.min(tIdx, nextThreadIds.length - 1)];
     }
 
-    if (nextThreadIds.length === 0 && leaf.projects.length > 1) {
-      const nextProjects = leaf.projects.filter((p) => p.projectKey !== projectKey);
-      const nextActiveProj =
-        leaf.activeProjectKey === projectKey
-          ? nextProjects[Math.min(idx, nextProjects.length - 1)]?.projectKey
-          : leaf.activeProjectKey;
-      return {
-        ...leaf,
-        projects: nextProjects,
-        activeProjectKey: nextActiveProj,
-      };
+    if (!nextThreadIds.length && leaf.projects.length > 1 && !options.keepProject) {
+      return withoutProject(leaf, idx, options.nextProjectKey);
     }
 
     return {
@@ -273,21 +278,20 @@ export function closeProjectInPane(
   state: WorkspaceSplitState,
   paneId: string,
   projectKey: string,
+  nextProjectKey?: string,
 ): WorkspaceSplitState {
   return updateLeaf(state, paneId, (leaf) => {
     const idx = leaf.projects.findIndex((p) => p.projectKey === projectKey);
-    if (idx < 0) return leaf;
-    const nextProjects = leaf.projects.filter((p) => p.projectKey !== projectKey);
-    const nextActive =
-      leaf.activeProjectKey === projectKey
-        ? nextProjects[Math.min(idx, nextProjects.length - 1)]?.projectKey
-        : leaf.activeProjectKey;
-    return {
-      ...leaf,
-      projects: nextProjects,
-      activeProjectKey: nextActive,
-    };
+    return idx < 0 ? leaf : withoutProject(leaf, idx, nextProjectKey);
   });
+}
+
+function withoutProject(leaf: PaneLeafNode, index: number, nextProjectKey?: string): PaneLeafNode {
+  const projects = leaf.projects.filter((_, i) => i !== index);
+  if (leaf.activeProjectKey !== leaf.projects[index].projectKey) return { ...leaf, projects };
+  const neighbor = projects.find((p) => p.projectKey === nextProjectKey) ??
+    projects[Math.min(index, projects.length - 1)];
+  return { ...leaf, projects, activeProjectKey: neighbor?.projectKey };
 }
 
 export function splitPane(
