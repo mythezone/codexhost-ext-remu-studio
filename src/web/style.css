@@ -2466,7 +2466,12 @@ html[data-windows-titlebar] .remu-proj-row {
   background: var(--remu-thread-tab-bg);
   color: var(--remu-exact-tab-ink, var(--remu-ink));
   font-weight: 600;
-  box-shadow: inset 0 2.5px 0 var(--remu-thread-tab-highlight);
+  box-shadow: inset 0 2px 0 var(--remu-thread-tab-highlight);
+}
+
+/* The bottom border takes one pixel unless the subthread row is visible. */
+.remu-thread-row > :is(.remu-thread-strip, .remu-thread-pinned-strip) > .remu-thread-tab.is-active {
+  height: 100%;
 }
 
 .remu-thread-tab.is-active::before,
