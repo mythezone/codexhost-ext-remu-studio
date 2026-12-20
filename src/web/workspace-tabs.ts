@@ -67,6 +67,7 @@ import {
   sanitizeWorkspaceState,
   splitPane,
   toggleMaximizePane,
+  visibleSplitTree,
   type DropZone,
   type LayoutPresetId,
   type PaneLeafNode,
@@ -223,7 +224,7 @@ export class WorkspaceTabsController {
   private readonly lastSeenSessionStatus = new Map<string, string>();
   private readonly sessionStatusChangedAt = new Map<string, number>();
   private lastTabClick: {
-    kind: "project" | "thread" | "sub";
+    kind: "project" | "thread" | "sub" | "draft";
     paneId: string;
     key: string;
     at: number;
@@ -261,12 +262,8 @@ export class WorkspaceTabsController {
             }
           }
         } else if (data.type === "remu:pane-focus") {
-          if (this.state.focusedPaneId !== paneId && findLeaf(this.state.root, paneId)) {
-            this.state = focusPane(this.state, paneId);
-            this.saveState();
-            this.forceRender = true;
-            this.renderCurrent();
-          }
+          const entry = this.iframes.get(paneId);
+          if (entry && event.source === entry.iframe.contentWindow && !entry.wrapper.hidden) this.focusVisiblePane(paneId);
         } else if (data.type === "remu:pane-session") {
           const sess = data.session as WebActiveSessionInfo | null | undefined;
           if (sess?.id && !sess.isBlank && findLeaf(this.state.root, paneId)) {
@@ -311,6 +308,10 @@ export class WorkspaceTabsController {
         const target = event.target as Node | null;
         if (event.isPrimary && target instanceof Element && target.closest(".remu-tabs-chrome")) {
           this.pressedHeaderPointer = event.pointerId;
+        }
+        if (this.splitMount && !this.splitMount.container.hidden && target instanceof Element &&
+            target.closest("[data-split-workspace]") && this.centerCol?.contains(target)) {
+          this.focusVisiblePane(this.state.primaryPaneId);
         }
         if (this.popoverEl && target && !this.popoverEl.contains(target)) {
           this.closePopover();
@@ -784,10 +785,12 @@ export class WorkspaceTabsController {
           this.recordOpenedSubTab(activeSession.id);
         }
         this.lastNativeSyncedId = activeSession.id;
-        this.state = openThreadInPane(this.state, targetPaneId, {
-          projectKey: projKey,
-          threadId: activeSession.id,
-        });
+        if (currentActive !== activeSession.id || leaf?.activeProjectKey !== projKey) {
+          this.state = openThreadInPane(this.state, targetPaneId, {
+            projectKey: projKey,
+            threadId: activeSession.id,
+          });
+        }
         this.saveState();
         this.forceRender = true;
       }
@@ -796,9 +799,13 @@ export class WorkspaceTabsController {
     this.renderCurrent();
   }
 
-  private isMultiPaneVisible(): boolean {
-    const leaves = collectLeaves(this.state.root);
-    return leaves.length > 1 && !this.state.maximizedPaneId;
+  private focusVisiblePane(paneId: string): void {
+    if (this.state.focusedPaneId === paneId) return;
+    this.state = focusPane(this.state, paneId);
+    this.saveState();
+    for (const el of this.splitMount?.container.querySelectorAll<HTMLElement>("[data-remu-pane-id]") ?? []) {
+      el.classList.toggle("is-focused", el.dataset.remuPaneId === paneId);
+    }
   }
 
   private syncRemoteTabs(leaves: PaneLeafNode[], rel: ReturnType<typeof buildThreadRelations>): void {
@@ -896,7 +903,12 @@ export class WorkspaceTabsController {
     }
 
     const leaves = collectLeaves(this.state.root);
-    const multiPane = this.isMultiPaneVisible();
+    const tree = visibleSplitTree(this.state.root);
+    if (this.state.maximizedPaneId && !findLeaf(tree, this.state.maximizedPaneId)) {
+      this.state = { ...this.state, maximizedPaneId: undefined };
+      this.saveState();
+    }
+    const multiPane = tree.kind === "split" && !this.state.maximizedPaneId;
 
     // Replacing a button between pointerdown and click loses the click in both Chromium and WebKit.
     if (!this.forceRender && this.pressedHeaderPointer !== null) {
@@ -1021,7 +1033,7 @@ export class WorkspaceTabsController {
         this.ensureSplitMount();
         if (this.splitMount) {
           this.splitMount.container.hidden = false;
-          this.splitMount.container.replaceChildren(this.renderLeafPane(activeLeaf, true, true));
+          this.splitMount.container.replaceChildren(this.renderSplitTree(tree, true, false, activeLeaf.id));
           this.syncPaneRects();
           requestAnimationFrame(() => this.syncPaneRects());
         }
@@ -1042,7 +1054,7 @@ export class WorkspaceTabsController {
       if (this.singleMount && activeLeaf) {
         this.singleMount.container.hidden = false;
         const header = this.renderTwoLevelHeader(activeLeaf, {
-          isMultiPane: leaves.length > 1,
+          isMultiPane: tree.kind === "split",
           isMaximized: Boolean(this.state.maximizedPaneId),
           isGlobalBar: true,
         });
@@ -1061,7 +1073,7 @@ export class WorkspaceTabsController {
     this.ensureSplitMount();
     if (!this.splitMount) return;
     this.splitMount.container.hidden = false;
-    const treeDom = this.renderSplitTree(this.state.root, true);
+    const treeDom = this.renderSplitTree(tree, true);
     this.splitMount.container.replaceChildren(treeDom);
     this.syncPaneRects();
     requestAnimationFrame(() => this.syncPaneRects());
@@ -1128,9 +1140,25 @@ export class WorkspaceTabsController {
     }
   }
 
-  private renderSplitTree(node: SplitTreeNode, isTopRightBranch: boolean): HTMLElement {
+  private renderSplitTree(
+    node: SplitTreeNode, isTopRightBranch: boolean, shared = false, maximized?: string,
+  ): HTMLElement {
     if (node.kind === "leaf") {
-      return this.renderLeafPane(node, true, isTopRightBranch);
+      return this.renderLeafPane(node, true, isTopRightBranch, shared);
+    }
+    if (node.withinProject && !shared) {
+      const owner = findLeaf(node, node.withinProject.paneId)!;
+      const group = document.createElement("section");
+      group.className = "remu-project-split";
+      const bar = this.createTabsChrome(owner);
+      bar.classList.add("remu-shared-projects");
+      bar.append(this.renderProjectRow(owner, isTopRightBranch));
+      group.append(bar, this.renderSplitTree(node, false, true, maximized));
+      return group;
+    }
+    if (maximized) {
+      const branch = findLeaf(node.first, maximized) ? node.first : node.second;
+      return this.renderSplitTree(branch, isTopRightBranch, shared, maximized);
     }
 
     const wrap = document.createElement("div");
@@ -1141,7 +1169,7 @@ export class WorkspaceTabsController {
     firstSlot.className = "remu-split-branch";
     firstSlot.style.flex = `${node.ratio} 1 0%`;
     firstSlot.append(
-      this.renderSplitTree(node.first, node.direction === "vertical" ? isTopRightBranch : false),
+      this.renderSplitTree(node.first, node.direction === "vertical" && isTopRightBranch, shared),
     );
 
     const sash = document.createElement("div");
@@ -1203,7 +1231,7 @@ export class WorkspaceTabsController {
     secondSlot.className = "remu-split-branch";
     secondSlot.style.flex = `${1 - node.ratio} 1 0%`;
     secondSlot.append(
-      this.renderSplitTree(node.second, node.direction === "horizontal" ? isTopRightBranch : false),
+      this.renderSplitTree(node.second, node.direction === "horizontal" && isTopRightBranch, shared),
     );
 
     wrap.append(firstSlot, sash, secondSlot);
@@ -1214,26 +1242,20 @@ export class WorkspaceTabsController {
     leaf: PaneLeafNode,
     isMultiPane: boolean,
     isGlobalBar: boolean,
+    shared = false,
   ): HTMLElement {
     const pane = document.createElement("section");
     pane.className = `remu-pane ${this.state.focusedPaneId === leaf.id ? "is-focused" : ""}`;
     pane.dataset.remuPaneId = leaf.id;
     pane.dataset.remuPrimary = leaf.id === this.state.primaryPaneId ? "true" : "false";
 
-    pane.addEventListener("pointerdown", () => {
-      if (this.state.focusedPaneId !== leaf.id) {
-        this.state = focusPane(this.state, leaf.id);
-        this.saveState();
-        for (const el of this.splitMount?.container.querySelectorAll<HTMLElement>("[data-remu-pane-id]") ?? []) {
-          el.classList.toggle("is-focused", el.dataset.remuPaneId === leaf.id);
-        }
-      }
-    });
+    pane.addEventListener("pointerdown", () => this.focusVisiblePane(leaf.id));
 
     const header = this.renderTwoLevelHeader(leaf, {
       isMultiPane,
       isMaximized: this.state.maximizedPaneId === leaf.id,
       isGlobalBar,
+      shared,
     });
 
     const body = document.createElement("div");
@@ -1526,6 +1548,7 @@ ${hint}` : "");
   private makeTabStatus(status: TabStatusKind): HTMLElement {
     const marker = document.createElement("span");
     marker.className = `remu-tab-status is-${status}`;
+    if (status === "running" || status === "awaiting-subs") marker.dataset.remuLightMotion = this.settings.tabLightMotion;
     marker.title = this.tabStatusLabel(status);
     marker.setAttribute("aria-hidden", "true");
     return marker;
@@ -1561,26 +1584,26 @@ ${hint}` : "");
     items[to].focus();
   }
 
-  private renderTwoLevelHeader(
-    leaf: PaneLeafNode,
-    opts: { isMultiPane: boolean; isMaximized: boolean; isGlobalBar: boolean },
-  ): HTMLElement {
+  private createTabsChrome(leaf: PaneLeafNode): HTMLElement {
     const wrap = document.createElement("div");
     wrap.className = "remu-tabs-chrome";
     wrap.dataset.remuHeaderPane = leaf.id;
-    const activeProjTab = leaf.projects.find((p) => p.projectKey === leaf.activeProjectKey);
-    const projectKey = activeProjTab?.projectKey;
-    const scoped = projectKey && projectKey !== UNGROUPED_PROJECT_KEY;
-    const projectName = projectKey ? this.resolveProjectTabLabel(projectKey, this.index.projects.get(projectKey)) : "";
-    const drafting = scoped && this.draftProjects.get(leaf.id) === projectKey;
-    const activeTid = drafting ? undefined : getActiveThreadOfLeaf(leaf);
-    wrap.dataset.remuActiveThread = activeTid ?? "";
     wrap.addEventListener("keydown", (e) => {
       if (!(e.target instanceof HTMLButtonElement)) return;
       const row = e.target.closest(".remu-proj-row, .remu-thread-row, .remu-subthread-row");
       if (row) this.moveFocus(e, row, '[role="tab"]');
     });
+    return wrap;
+  }
 
+  private projectAppearance(key: string, iconColor?: string): ProjectTabAppearance {
+    return {
+      colors: this.settings.workspaceTabColors[key],
+      fallbackAccent: this.settings.workspaceColors[key] ?? iconColor,
+    };
+  }
+
+  private renderProjectRow(leaf: PaneLeafNode, isGlobalBar: boolean, paneActions?: HTMLElement): HTMLElement {
     // ── ROW 1: Project switcher + split / theme actions ──
     const projRow = document.createElement("div");
     projRow.className = "remu-proj-row";
@@ -1609,7 +1632,6 @@ ${hint}` : "");
       const project = this.index.projects.get(projectKey);
       return project?.isRemote ? project.hostId || project.hostName || "remote" : "";
     })).size > 1;
-    let activeProjectStyle: ProjectTabAppearance = {};
     for (const entry of orderedProjEntries) {
       if (entry.kind === "divider") {
         if (entry.variant === "pinned") {
@@ -1628,11 +1650,7 @@ ${hint}` : "");
         pTab.projectKey === UNGROUPED_PROJECT_KEY
           ? undefined
           : this.callbacks.resolveProjectIcon(pTab.projectKey);
-      const projectStyle = {
-        colors: this.settings.workspaceTabColors[pTab.projectKey],
-        fallbackAccent: this.settings.workspaceColors[pTab.projectKey] ?? iconStyle?.color,
-      };
-      if (isActive) activeProjectStyle = projectStyle;
+      const projectStyle = this.projectAppearance(pTab.projectKey, iconStyle?.color);
 
       const hostDisplay = this.resolveHostLabel(projMeta?.hostName) ||
         (projMeta?.hostId && projMeta.isRemote ? formatRemoteHostFallbackName(projMeta.hostId) : undefined);
@@ -1692,7 +1710,6 @@ ${hint}` : "");
       const closeProject = () => this.handleCloseProjectTab(
         leaf.id, pTab.projectKey, adjacentTab(this.orderProjects(leaf), pTab.projectKey)?.key,
       );
-      tab.append(this.tabCloseButton("project", label, closeProject));
 
       tab.addEventListener("pointerdown", (e) => {
         if (e.button !== 0) return;
@@ -1903,7 +1920,7 @@ ${hint}` : "");
       ),
     );
 
-    if (opts.isGlobalBar) {
+    if (isGlobalBar) {
       if (this.callbacks.onToggleAgentBrowser && this.settings.enableAgentBrowser) {
         const browserBtn = this.makeActionBtn(
           tr(this.locale, "browserQuickBtn"),
@@ -1926,6 +1943,39 @@ ${hint}` : "");
       actions.append(presetBtn, themeBtn);
     }
 
+    if (paneActions) actions.append(...paneActions.children);
+
+    if (projPinnedList.childElementCount > 0) {
+      projList.classList.add("has-pinned-sibling");
+      this.enableWheelScroll(projPinnedList, `${leaf.id}:proj:pinned`);
+      projRow.append(projPinnedList);
+      if (projPinnedDivider) {
+        if (projSegmented) projPinnedDivider.classList.add("is-segmented");
+        projRow.append(projPinnedDivider);
+      }
+    }
+    projRow.append(projList, sortProjBtn, addProjBtn, pickProjBtn, actions);
+    this.restoreStripScroll(projPinnedList, `${leaf.id}:proj:pinned`, leaf.activeProjectKey ?? "");
+    this.restoreStripScroll(projList, `${leaf.id}:proj`, leaf.activeProjectKey ?? "");
+    return projRow;
+  }
+
+  private renderTwoLevelHeader(
+    leaf: PaneLeafNode,
+    opts: { isMultiPane: boolean; isMaximized: boolean; isGlobalBar: boolean; shared?: boolean },
+  ): HTMLElement {
+    const wrap = this.createTabsChrome(leaf);
+    const activeProjTab = leaf.projects.find((p) => p.projectKey === leaf.activeProjectKey);
+    const projectKey = activeProjTab?.projectKey;
+    const scoped = projectKey && projectKey !== UNGROUPED_PROJECT_KEY;
+    const projectName = projectKey ? this.resolveProjectTabLabel(projectKey, this.index.projects.get(projectKey)) : "";
+    const drafting = scoped && this.draftProjects.get(leaf.id) === projectKey;
+    const activeTid = drafting ? undefined : getActiveThreadOfLeaf(leaf);
+    wrap.dataset.remuActiveThread = activeTid ?? "";
+    const icon = projectKey && projectKey !== UNGROUPED_PROJECT_KEY ? this.callbacks.resolveProjectIcon(projectKey) : undefined;
+    const activeProjectStyle = projectKey ? this.projectAppearance(projectKey, icon?.color) : {};
+    const actions = document.createElement("div");
+    actions.className = "remu-pane-actions";
     if (opts.isMultiPane) {
       actions.append(
         this.makeActionBtn(
@@ -1948,17 +1998,7 @@ ${hint}` : "");
       );
     }
 
-    if (projPinnedList.childElementCount > 0) {
-      projList.classList.add("has-pinned-sibling");
-      this.enableWheelScroll(projPinnedList, `${leaf.id}:proj:pinned`);
-      projRow.append(projPinnedList);
-      if (projPinnedDivider) {
-        if (projSegmented) projPinnedDivider.classList.add("is-segmented");
-        projRow.append(projPinnedDivider);
-      }
-    }
-    projRow.append(projList, sortProjBtn, addProjBtn, pickProjBtn, actions);
-    wrap.append(projRow);
+    if (!opts.shared) wrap.append(this.renderProjectRow(leaf, opts.isGlobalBar, actions));
 
     // ── ROW 2: Conversation tabs and independent branch pickers ──
     const rel = buildThreadRelations(this.index.tree, this.settings.sortThreadTabsByStatus ? this.tabOrder.childActivity : undefined);
@@ -2130,7 +2170,6 @@ ${hint}` : "");
             adjacentTab(this.orderProjects(leaf), activeProjTab.projectKey)?.key,
           );
         };
-        group.append(this.tabCloseButton("thread", title, closeRootGroup));
 
         tab.addEventListener("pointerdown", (e) => {
           if (e.button !== 0) return;
@@ -2313,14 +2352,30 @@ ${hint}` : "");
       const draft = document.createElement("div");
       draft.className = "remu-thread-tab is-active";
       draft.dataset.remuDraft = "";
-      draft.setAttribute("role", "tab");
-      draft.setAttribute("aria-selected", "true");
-      draft.title = addThreadBtn.title;
-      const label = document.createElement("span");
-      label.className = "remu-tab-label";
-      label.textContent = tr(this.locale, "newChat") + " · " + projectName;
-      draft.setAttribute("aria-label", label.textContent);
-      draft.append(label, this.tabCloseButton("thread", label.textContent, () => this.closeDraft(leaf.id)));
+      const select = document.createElement("button");
+      select.type = "button";
+      select.className = "remu-thread-select";
+      select.setAttribute("role", "tab");
+      select.setAttribute("aria-selected", "true");
+      select.title = `${addThreadBtn.title} · ${tr(this.locale, "tabDoubleClickCloseHint")}`;
+      select.append(this.makeTabLabel(tr(this.locale, "newChat") + " · " + projectName));
+      draft.append(select);
+      const close = () => this.closeDraft(leaf.id);
+      draft.addEventListener("click", (e) => {
+        if (!this.ignoreTabClick(e) && this.consumeTabDoubleClick("draft", leaf.id, projectKey, e.detail)) close();
+      });
+      draft.addEventListener("auxclick", (e) => {
+        if (e.button !== 1) return;
+        e.preventDefault();
+        close();
+      });
+      draft.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.openContextMenu(e.clientX, e.clientY, [
+          { kind: "action", label: tr(this.locale, "closeTab"), action: "close-tab", run: close },
+        ]);
+      });
       applyConversationTabColors(draft, undefined, activeProjectStyle, this.settings.showStickersOnTabs, this.isDark);
       threadList.prepend(draft);
     }
@@ -2335,6 +2390,7 @@ ${hint}` : "");
       }
     }
     threadRow.append(threadList, sortThreadBtn, addThreadBtn, pickThreadBtn);
+    if (opts.shared) threadRow.append(actions);
     wrap.append(threadRow);
 
     // ── ROW 3: Keep Main reachable while open branches scroll independently ──
@@ -2478,22 +2534,8 @@ ${hint}` : "");
           this.openContextMenu(e.clientX, e.clientY, subEntries);
         });
 
-        if (member.isRoot) {
-          subRow.append(subTab);
-        } else {
-          const item = document.createElement("div");
-          item.className = "remu-sub-item";
-          const close = document.createElement("button");
-          close.type = "button";
-          close.className = "remu-sub-close-btn";
-          close.dataset.remuFocus = `close:${member.id}`;
-          close.title = `${tr(this.locale, "closeSubtab")} · ${member.title}`;
-          close.setAttribute("aria-label", close.title);
-          close.append(createUiIconSvg("close", 12));
-          close.addEventListener("click", closeBranch);
-          item.append(subTab, close);
-          subList.append(item);
-        }
+        if (member.isRoot) subRow.append(subTab);
+        else subList.append(subTab);
       }
 
       subRow.append(subList);
@@ -2501,9 +2543,7 @@ ${hint}` : "");
       this.restoreStripScroll(subList, branchStripKey(activeRootId), activeTid ?? "");
     }
 
-    this.restoreStripScroll(projPinnedList, `${leaf.id}:proj:pinned`, leaf.activeProjectKey ?? "");
     this.restoreStripScroll(threadPinnedList, `${threadStripKey}:pinned`, activeRootId ?? "");
-    this.restoreStripScroll(projList, `${leaf.id}:proj`, leaf.activeProjectKey ?? "");
     this.restoreStripScroll(threadList, threadStripKey, drafting ? "draft" : activeRootId ?? "");
 
     // A render replaces the header. Keep keyboard focus in this pane without stealing it from the editor.
@@ -2814,6 +2854,18 @@ ${hint}` : "");
     this.recordOpenedSubTab(threadId);
     const result = splitPane(this.state, paneId, edge, { projectKey, threadId });
     this.state = result.state;
+    const source = findLeaf(this.state.root, paneId);
+    const project = source?.projects.find(p => p.projectKey === projectKey);
+    if (result.newPaneId && source && project && getActiveThreadOfLeaf(source) === threadId) {
+      const rel = buildThreadRelations(this.index.tree);
+      const root = rel.rootOf(threadId);
+      const adjacent = adjacentTab(this.orderThreads(paneId, project, rel).orderedThreadEntries, root);
+      const next = root === threadId ? adjacent?.data.rootEntry.memberThreadIds[0] : root;
+      if (next && !this.index.isArchived(next)) {
+        this.navigatePaneToThread(paneId, projectKey, next);
+        return;
+      }
+    }
     this.saveState();
     this.forceRender = true;
     this.renderCurrent();
@@ -2853,39 +2905,6 @@ ${hint}` : "");
       }
     }
     this.renderCurrent();
-  }
-
-  private tabCloseButton(kind: "project" | "thread", name: string, close: () => void): HTMLButtonElement {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "remu-tab-close";
-    button.title = tr(this.locale, kind === "project" ? "closeNamedProjectTab" : "closeNamedThreadTab", { name });
-    button.setAttribute("aria-label", button.title);
-    button.append(createUiIconSvg("close", 12));
-    button.addEventListener("pointerdown", (event) => {
-      // Do not start a drag, focus a background pane or steal focus from the composer.
-      event.stopPropagation();
-      if (event.button !== 0) return;
-      event.preventDefault();
-      // Releasing over the title would otherwise send a click to the common parent tab.
-      if (event.isTrusted) button.setPointerCapture(event.pointerId);
-    });
-    button.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (performance.now() < this.suppressClickUntil) return;
-      if (event.detail && !button.contains(document.elementFromPoint(event.clientX, event.clientY))) return;
-      const keyboard = !event.detail && document.activeElement === button;
-      const paneId = button.closest<HTMLElement>(".remu-pane")?.dataset.remuPaneId;
-      close();
-      if (keyboard) {
-        const pane = paneId ? `.remu-pane[data-remu-pane-id="${CSS.escape(paneId)}"]` : ".remu-single-chrome";
-        const row = document.querySelector(`${pane} .remu-${kind === "project" ? "proj" : "thread"}-row`);
-        const next = row?.querySelector<HTMLButtonElement>(".is-active > .remu-tab-close") ??
-          row?.querySelector<HTMLButtonElement>(".remu-strip-add-btn");
-        next?.focus();
-      }
-    });
-    return button;
   }
 
   private stripButton(key: string, run: (anchor: HTMLButtonElement) => void, picker = false, name = "") {
@@ -3448,7 +3467,13 @@ ${hint}` : "");
     }
 
     const candidates: PaneDropCandidate[] = [];
-    if (this.isMultiPaneVisible() && this.splitMount) {
+    if (this.splitMount && !this.splitMount.container.hidden && !this.state.maximizedPaneId) {
+      for (const headerEl of this.splitMount.container.querySelectorAll<HTMLElement>(".remu-shared-projects")) {
+        const paneId = headerEl.dataset.remuHeaderPane;
+        if (!paneId) continue;
+        const rect = headerEl.getBoundingClientRect();
+        candidates.push({ paneId, paneRect: rect, headerEl, headerRect: rect, bodyRect: rect });
+      }
       for (const paneEl of this.splitMount.container.querySelectorAll<HTMLElement>("[data-remu-pane-id]")) {
         const id = paneEl.dataset.remuPaneId;
         if (!id) continue;
@@ -3748,7 +3773,7 @@ ${hint}` : "");
   }
 
   private ignoreTabClick(event: MouseEvent): boolean {
-    // The second click after × may land on the title that just slid under the pointer.
+    // A further click after closing may land on the title that slid under the pointer.
     if (performance.now() >= this.suppressClickUntil && (event.detail < 2 || this.lastTabClick)) return false;
     event.preventDefault();
     event.stopPropagation();
@@ -3757,7 +3782,7 @@ ${hint}` : "");
   }
 
   private consumeTabDoubleClick(
-    kind: "project" | "thread" | "sub",
+    kind: "project" | "thread" | "sub" | "draft",
     paneId: string,
     key: string,
     detail: number,
@@ -3834,7 +3859,7 @@ ${hint}` : "");
     const strip = tab.closest<HTMLElement>(".remu-tab-strip, .remu-pinned-strip");
     if (!strip || strip.scrollWidth <= strip.clientWidth) return;
     const bounds = strip.getBoundingClientRect();
-    const item = (tab.closest(".remu-sub-item") ?? tab).getBoundingClientRect();
+    const item = tab.getBoundingClientRect();
     if (item.left < bounds.left) strip.scrollLeft += item.left - bounds.left;
     else if (item.right > bounds.right) strip.scrollLeft += item.right - bounds.right;
   }

@@ -3,6 +3,15 @@
  */
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import { safeMark, safeUnmark, type DomBridge } from "./dom-marks.js";
+import { mountVisual, REFRESH_GRACE_MS, visualCopy } from "./refresh-visual.js";
+
+// Workspace refreshes withdraw section management until the stream is idle.
+// Only retain a control that the host actually rendered in this row.
+const REFRESH_SLOTS = [
+  { parent: '[class*="sectionHeader"] > [class*="headerActions"]', child: 'button[class*="iconButton"][class*="wide"]', position: "prepend" },
+  { parent: '[data-sidebar-custom-section] [data-row-key^="section:"]', child: 'span[class*="trailing"]', position: "append" },
+  { parent: '[data-project-activity="ongoing"]', child: '[data-state="done"]', position: "append" },
+] as const;
 
 function isSidebarRailCollapsed(doc: Document, sidebar: HTMLElement): boolean {
   const app = doc.querySelector<HTMLElement>('[data-cx-region="app"]');
@@ -20,6 +29,33 @@ export class SidebarHeaderFoldManager {
   private readonly markedHiddenPanelToggle = new Set<HTMLElement>();
   private readonly markedChrome = new Map<HTMLElement, string>();
   private autoExpandingNativePanels = false;
+  private sidebar?: HTMLElement;
+  private readonly held = new Map<HTMLElement, { release(): void; restored(): boolean }>();
+  private readonly refreshObserver = new MutationObserver((records) => {
+    for (const { target, removedNodes } of records) {
+      if (!(target instanceof HTMLElement)) continue;
+      const held = this.held.get(target);
+      if (held?.restored()) held.release();
+      if (!removedNodes.length || !target.isConnected || this.held.has(target)) continue;
+      const slot = REFRESH_SLOTS.find(({ parent }) => target.matches(parent));
+      if (!slot) continue;
+      const removed = [...removedNodes].find((node): node is HTMLElement =>
+        node instanceof HTMLElement && node.matches(slot.child),
+      );
+      if (!removed) continue;
+      const restored = () => !target.matches(slot.parent) || !!target.querySelector(`:scope > ${slot.child}`);
+      if (restored()) continue;
+      const mount = mountVisual(this.dom, target, visualCopy(removed), slot.position, "sidebar");
+      if (!mount) continue;
+      const release = () => {
+        window.clearTimeout(timer);
+        mount.dispose();
+        this.held.delete(target);
+      };
+      const timer = window.setTimeout(release, REFRESH_GRACE_MS);
+      this.held.set(target, { release, restored });
+    }
+  });
 
   constructor(
     private readonly dom: DomBridge,
@@ -33,6 +69,12 @@ export class SidebarHeaderFoldManager {
       return;
     }
 
+    if (sidebar !== this.sidebar) {
+      this.clearAll();
+      this.sidebar = sidebar;
+      this.refreshObserver.observe(sidebar, { subtree: true, childList: true, attributeFilter: ["data-project-activity"] });
+    }
+
     const logoRow = sidebar.querySelector<HTMLElement>(':scope > [class*="logoRow"]');
     const brand = logoRow?.querySelector<HTMLElement>(':scope > [class*="brand"]') ?? null;
     const newSessionRow = sidebar.querySelector<HTMLElement>(':scope > [class*="newSessionRow"]');
@@ -41,12 +83,6 @@ export class SidebarHeaderFoldManager {
       this.clearAll();
       return;
     }
-
-    // Only reserve the section action on hosts that actually offered it.
-    const createSection = sidebar.querySelector(
-      '[class*="sectionHeader"] > [class*="headerActions"] > button[class*="iconButton"][class*="wide"]',
-    );
-    if (createSection?.parentElement) this.ensureChromeMark(createSection.parentElement, "section-actions");
 
     // Hide the redundant native expand/collapse button next to "新会话" — the single right-aligned
     // fold button in `.logoRow` now owns folding/unfolding the entire top-left action block!
@@ -153,6 +189,9 @@ export class SidebarHeaderFoldManager {
   }
 
   private clearAll(): void {
+    this.refreshObserver.disconnect();
+    this.sidebar = undefined;
+    for (const held of this.held.values()) held.release();
     this.mount?.dispose();
     this.mount = null;
     this.mountedLogoRow = null;

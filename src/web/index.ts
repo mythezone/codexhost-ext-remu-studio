@@ -62,6 +62,7 @@ import { DocumentPreviewEnhancer } from "./document-enhancer.js";
 import { QuotaOrbDockManager } from "./quota-orb-dock.js";
 import { ContextLengthPillManager } from "./context-length-pill.js";
 import { ComposerEnterGuard } from "./composer-enter-guard.js";
+import { ComposerRefreshGuard } from "./composer-refresh.js";
 import { AgentBrowserManager } from "./agent-browser.js";
 import { WorkspaceIdeManager, insertFilePathsToChat } from "./workspace-ide.js";
 import { openProjectDirsModal } from "./project-dirs-modal.js";
@@ -145,7 +146,7 @@ function isContentMutation(record: MutationRecord): boolean {
   if (!target.closest('[data-cx-region="conversation"]')) return false;
   if (target.closest("[data-chat-flow], [data-chat-flow-key], [contenteditable=true]")) return true;
   if (record.type !== "childList" || target.closest("[data-composer-dock], [data-cx-region=composer-dock]")) return false;
-  const shell = "[data-composer-dock], [data-cx-region], [data-sidebar-browser-frame], [data-document-preview], [data-files-state]";
+  const shell = "[data-composer-toolbar], [data-composer-dock], [data-cx-region], [data-sidebar-browser-frame], [data-document-preview], [data-files-state]";
   return ![...record.addedNodes, ...record.removedNodes].some(
     (node) => node instanceof Element && (node.matches(shell) || node.querySelector(shell)),
   );
@@ -168,6 +169,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
   // pane shows it); secondary panes show per-conversation stats (model quota, tok/s, and context length).
   const contextLenPill = new ContextLengthPillManager(api.dom);
   const enterGuard = new ComposerEnterGuard(document);
+  const composerRefresh = new ComposerRefreshGuard(api.dom);
   enterGuard.setEnabled(settings.enterInsertsNewline);
   const paneBrowser = new AgentBrowserManager({ dom: api.dom, backend: api.backend });
   const paneModalHost = api.dom.mount(document.body, "append");
@@ -254,7 +256,9 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
     paneBrowser.sync(document);
     paneIde.setConfig(settings.enableWorkspaceIde, curDark, curLocale);
     paneIde.sync(document);
-    contextLenPill.sync(document, api.session.getActive(), curLocale);
+    const activeSession = api.session.getActive();
+    composerRefresh.sync(activeSession);
+    contextLenPill.sync(document, activeSession, curLocale);
   };
   const scheduleDocSync = (): void => {
     if (abort.signal.aborted || docTimer !== null) return;
@@ -353,6 +357,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
   window.addEventListener("focusin", notifyFocus, { capture: true, signal: abort.signal });
 
   const stopSession = api.session.onChange((sess) => {
+    composerRefresh.onSessionChange(sess);
     post({ type: "remu:pane-session", session: sess });
     scheduleDocSync();
   });
@@ -368,6 +373,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
     paneModalClose?.();
     paneModalHost?.dispose();
     enterGuard.dispose();
+    composerRefresh.dispose();
     paneBrowser.dispose();
     paneIde.dispose();
     contextLenPill.dispose();
@@ -397,7 +403,6 @@ export function activate(api: CodexHostWebApi): () => void {
   let activeModalClose: (() => void) | null = null;
   let lastActiveSessionId: string | null = null;
   let lastActiveSessionTitle = "";
-  let lastActiveProjectLabel = "";
   try {
     lastActiveSessionId = window.sessionStorage.getItem(LAST_SESSION_STORAGE_KEY) || null;
   } catch {
@@ -1012,6 +1017,7 @@ export function activate(api: CodexHostWebApi): () => void {
   const quotaOrbDock = new QuotaOrbDockManager(api.dom, api.backend);
   const contextLenPill = new ContextLengthPillManager(api.dom);
   const enterGuard = new ComposerEnterGuard(document);
+  const composerRefresh = new ComposerRefreshGuard(api.dom);
   enterGuard.setEnabled(settings.enterInsertsNewline);
   const agentBrowser = new AgentBrowserManager({
     dom: api.dom,
@@ -1192,6 +1198,7 @@ export function activate(api: CodexHostWebApi): () => void {
     enterGuard.setEnabled(settings.enterInsertsNewline);
 
     const activeSession = api.session.getActive();
+    composerRefresh.sync(activeSession);
     const visibleThreadId = visibleThreadIdFor(activeSession);
     if (visibleThreadId) tabActivity.markRead(visibleThreadId);
     index.scan(document, activeSession);
@@ -1231,8 +1238,6 @@ export function activate(api: CodexHostWebApi): () => void {
     if (lastActiveSessionId) {
       const idxSess = index.sessions.get(lastActiveSessionId);
       if (idxSess?.title) lastActiveSessionTitle = idxSess.title;
-      const idxProj = index.getProjectForSession(lastActiveSessionId);
-      lastActiveProjectLabel = idxProj && !idxProj.isRemoteFallback ? idxProj.label : "";
     }
 
     serverScroll.setConfig(
@@ -1265,11 +1270,7 @@ export function activate(api: CodexHostWebApi): () => void {
       locale,
     });
 
-    panelBackBar.sync(document, locale, {
-      sessionId: lastActiveSessionId,
-      title: lastActiveSessionTitle || undefined,
-      projectLabel: lastActiveProjectLabel || undefined,
-    });
+    panelBackBar.sync(document, locale, lastActiveSessionTitle);
 
     docEnhancer.setConfig({
       enableEmbedPdf: settings.enableEmbedPdf,
@@ -1313,6 +1314,7 @@ export function activate(api: CodexHostWebApi): () => void {
   });
 
   const stopSession = api.session.onChange((next) => {
+    composerRefresh.onSessionChange(next);
     rememberActiveSession(next);
     checkPendingNewPackSession(next);
     scheduleRefresh();
@@ -1346,6 +1348,11 @@ export function activate(api: CodexHostWebApi): () => void {
         continue;
       }
       if (m.type === "childList") {
+        // Expiring a held unread dot also releases its title weight and icon glow.
+        if (m.removedNodes.length && target instanceof HTMLElement && target.matches('[data-project-activity="ongoing"]')) {
+          scheduleRefresh();
+          return;
+        }
         // Ignore pure extension mount insertions/removals inside foreign parents.
         const touched = [...m.addedNodes, ...m.removedNodes];
         if (
@@ -1438,6 +1445,7 @@ export function activate(api: CodexHostWebApi): () => void {
     clearPendingNewPack();
     activeModalClose?.();
     enterGuard.dispose();
+    composerRefresh.dispose();
     agentBrowser.dispose();
     workspaceIde.dispose();
     quotaOrbDock.dispose();

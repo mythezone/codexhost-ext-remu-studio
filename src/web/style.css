@@ -114,7 +114,8 @@ html[data-cx-ext-remu-studio-theme-editorial-studio] .remu-appearance-modal[data
   --dsw-alias-state-success-primary: #2d6e5e;
   --dsw-alias-state-warn-primary: #c85a32;
   --dsw-alias-state-error-primary: #b83b2e;
-  --dsw-specific-bubble: linear-gradient(180deg, #2e2924, #1e1a16);
+  --remu-user-bubble: linear-gradient(180deg, #2e2924, #1e1a16);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #1c1b19;
   --ch-sidebar-text-muted: rgba(28, 27, 25, 0.54);
 }
@@ -160,7 +161,8 @@ html[data-cx-ext-remu-studio-theme-editorial-studio] .remu-appearance-modal[data
   --dsw-alias-state-success-primary: #4ea98f;
   --dsw-alias-state-warn-primary: #e0744b;
   --dsw-alias-state-error-primary: #e26255;
-  --dsw-specific-bubble: linear-gradient(180deg, #3f2d24, #2f211a);
+  --remu-user-bubble: linear-gradient(180deg, #3f2d24, #2f211a);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #f3efe8;
   --ch-sidebar-text-muted: rgba(243, 239, 232, 0.5);
 }
@@ -199,7 +201,8 @@ html[data-cx-ext-remu-studio-theme-ambient-fluid] .remu-appearance-modal[data-re
   --dsw-alias-state-business-primary: #2563eb;
   --dsw-alias-state-success-primary: #0d9488;
   --dsw-alias-state-warn-primary: #e86c3a;
-  --dsw-specific-bubble: linear-gradient(180deg, #2563eb, #1d4ed8);
+  --remu-user-bubble: linear-gradient(180deg, #2563eb, #1d4ed8);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #0f172a;
   --ch-sidebar-text-muted: rgba(15, 23, 42, 0.5);
 }
@@ -238,7 +241,8 @@ html[data-cx-ext-remu-studio-theme-ambient-fluid] .remu-appearance-modal[data-re
   --dsw-alias-state-business-primary: #56ccf2;
   --dsw-alias-state-success-primary: #34d399;
   --dsw-alias-state-warn-primary: #f59e6c;
-  --dsw-specific-bubble: linear-gradient(180deg, #1e3356, #162440);
+  --remu-user-bubble: linear-gradient(180deg, #1e3356, #162440);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #f5f7ff;
   --ch-sidebar-text-muted: rgba(245, 247, 255, 0.5);
 }
@@ -285,7 +289,8 @@ html[data-cx-ext-remu-studio-theme-tactical-instrument] .remu-appearance-modal[d
   --dsw-alias-state-business-primary: #ea4300;
   --dsw-alias-state-success-primary: #009e64;
   --dsw-alias-state-warn-primary: #ea4300;
-  --dsw-specific-bubble: linear-gradient(180deg, #1d2026, #14161a);
+  --remu-user-bubble: linear-gradient(180deg, #1d2026, #14161a);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #111214;
   --ch-sidebar-text-muted: rgba(17, 18, 20, 0.54);
 }
@@ -324,7 +329,8 @@ html[data-cx-ext-remu-studio-theme-tactical-instrument] .remu-appearance-modal[d
   --dsw-alias-state-business-primary: #ff4f00;
   --dsw-alias-state-success-primary: #00d084;
   --dsw-alias-state-warn-primary: #ff4f00;
-  --dsw-specific-bubble: linear-gradient(180deg, #23262e, #1a1d24);
+  --remu-user-bubble: linear-gradient(180deg, #23262e, #1a1d24);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #f4f4f1;
   --ch-sidebar-text-muted: rgba(244, 244, 241, 0.5);
 }
@@ -370,7 +376,8 @@ html[data-cx-ext-remu-studio-theme-tokyo-midnight] .remu-appearance-modal[data-r
   --dsw-alias-state-success-primary: #0e9488;
   --dsw-alias-state-warn-primary: #c27803;
   --dsw-alias-state-error-primary: #dc2626;
-  --dsw-specific-bubble: linear-gradient(180deg, #2b4587, #20356b);
+  --remu-user-bubble: linear-gradient(180deg, #2b4587, #20356b);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #1b2238;
   --ch-sidebar-text-muted: rgba(27, 34, 56, 0.54);
 }
@@ -416,7 +423,8 @@ html[data-cx-ext-remu-studio-theme-tokyo-midnight] .remu-appearance-modal[data-r
   --dsw-alias-state-success-primary: #73daca;
   --dsw-alias-state-warn-primary: #e0af68;
   --dsw-alias-state-error-primary: #f7768e;
-  --dsw-specific-bubble: linear-gradient(180deg, #27375e, #1d2a48);
+  --remu-user-bubble: linear-gradient(180deg, #27375e, #1d2a48);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #e6ecff;
   --ch-sidebar-text-muted: rgba(230, 236, 255, 0.52);
 }
@@ -466,7 +474,8 @@ html[data-cx-ext-remu-studio-theme-nordic-aurora] .remu-appearance-modal[data-re
   --dsw-alias-state-success-primary: #558b52;
   --dsw-alias-state-warn-primary: #b98427;
   --dsw-alias-state-error-primary: #b94a54;
-  --dsw-specific-bubble: linear-gradient(180deg, #3b556e, #2d4358);
+  --remu-user-bubble: linear-gradient(180deg, #3b556e, #2d4358);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #232a36;
   --ch-sidebar-text-muted: rgba(35, 42, 54, 0.54);
 }
@@ -512,7 +521,8 @@ html[data-cx-ext-remu-studio-theme-nordic-aurora] .remu-appearance-modal[data-re
   --dsw-alias-state-success-primary: #a3be8c;
   --dsw-alias-state-warn-primary: #ebcb8b;
   --dsw-alias-state-error-primary: #bf616a;
-  --dsw-specific-bubble: linear-gradient(180deg, #2d4256, #233445);
+  --remu-user-bubble: linear-gradient(180deg, #2d4256, #233445);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #eceff4;
   --ch-sidebar-text-muted: rgba(236, 239, 244, 0.54);
 }
@@ -558,7 +568,8 @@ html[data-cx-ext-remu-studio-theme-rose-velvet] .remu-appearance-modal[data-remu
   --dsw-alias-state-success-primary: #286983;
   --dsw-alias-state-warn-primary: #c77d24;
   --dsw-alias-state-error-primary: #c44569;
-  --dsw-specific-bubble: linear-gradient(180deg, #563550, #42283e);
+  --remu-user-bubble: linear-gradient(180deg, #563550, #42283e);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #2d2438;
   --ch-sidebar-text-muted: rgba(45, 36, 56, 0.54);
 }
@@ -604,7 +615,8 @@ html[data-cx-ext-remu-studio-theme-rose-velvet] .remu-appearance-modal[data-remu
   --dsw-alias-state-success-primary: #9ccfd8;
   --dsw-alias-state-warn-primary: #f6c177;
   --dsw-alias-state-error-primary: #eb6f92;
-  --dsw-specific-bubble: linear-gradient(180deg, #432c45, #322036);
+  --remu-user-bubble: linear-gradient(180deg, #432c45, #322036);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #f1ecf8;
   --ch-sidebar-text-muted: rgba(241, 236, 248, 0.52);
 }
@@ -656,7 +668,8 @@ html[data-cx-ext-remu-studio-theme-forest-matcha] .remu-appearance-modal[data-re
   --dsw-alias-state-success-primary: #15803d;
   --dsw-alias-state-warn-primary: #b47b21;
   --dsw-alias-state-error-primary: #c53944;
-  --dsw-specific-bubble: linear-gradient(180deg, #1f4a3a, #17392d);
+  --remu-user-bubble: linear-gradient(180deg, #1f4a3a, #17392d);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #17261f;
   --ch-sidebar-text-muted: rgba(23, 38, 31, 0.54);
 }
@@ -702,7 +715,8 @@ html[data-cx-ext-remu-studio-theme-forest-matcha] .remu-appearance-modal[data-re
   --dsw-alias-state-success-primary: #6ee7b7;
   --dsw-alias-state-warn-primary: #e5b567;
   --dsw-alias-state-error-primary: #e06c75;
-  --dsw-specific-bubble: linear-gradient(180deg, #1f4236, #173329);
+  --remu-user-bubble: linear-gradient(180deg, #1f4236, #173329);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #e7f2ec;
   --ch-sidebar-text-muted: rgba(231, 242, 236, 0.52);
 }
@@ -748,7 +762,8 @@ html[data-cx-ext-remu-studio-theme-obsidian-amber] .remu-appearance-modal[data-r
   --dsw-alias-state-success-primary: #267a5c;
   --dsw-alias-state-warn-primary: #b86b1a;
   --dsw-alias-state-error-primary: #bf3b32;
-  --dsw-specific-bubble: linear-gradient(180deg, #3c3020, #2a2115);
+  --remu-user-bubble: linear-gradient(180deg, #3c3020, #2a2115);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #1c1914;
   --ch-sidebar-text-muted: rgba(28, 25, 20, 0.54);
 }
@@ -794,20 +809,44 @@ html[data-cx-ext-remu-studio-theme-obsidian-amber] .remu-appearance-modal[data-r
   --dsw-alias-state-success-primary: #5ec299;
   --dsw-alias-state-warn-primary: #e89c4a;
   --dsw-alias-state-error-primary: #e3645b;
-  --dsw-specific-bubble: linear-gradient(180deg, #3c3020, #2c2317);
+  --remu-user-bubble: linear-gradient(180deg, #3c3020, #2c2317);
+  --remu-user-ink: #fff;
   --ch-sidebar-text-primary: #f4f1ea;
   --ch-sidebar-text-muted: rgba(244, 241, 234, 0.52);
 }
 
-/* High-contrast ink inside iCodexHost dark-gradient user bubbles */
-html:not([data-cx-ext-remu-studio-theme-native]) [class*="userStack"] [class*="bubble"] {
-  color: #faf6ee !important;
-  border: none !important;
+/* Keep theme gradients on the actual message, never in the host color tokens
+   used by color-mix for wallpapers, question cards and private group messages.
+   The direct child also covers older messages and handoff history. */
+html body :is([data-user-bubble], [class*="userStack"] > [class*="bubble"]) {
+  background-image: var(--remu-user-bubble, none);
+  color: var(--remu-user-ink, var(--dsw-specific-bubble-text, var(--dsw-alias-label-primary)));
+}
+
+html:not([data-cx-ext-remu-studio-theme-native]) :is([data-user-bubble], [class*="userStack"] > [class*="bubble"]) {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
 }
 
-html:not([data-cx-ext-remu-studio-theme-native]) [class*="userStack"] [class*="bubble"] a {
-  color: #fde6c8 !important;
+:is([data-user-bubble], [class*="userStack"] > [class*="bubble"]) :is(a, [data-ref-chip], [class*="quotedQuestion"], [data-user-bubble-toggle]) {
+  color: inherit;
+}
+
+:is([data-user-bubble], [class*="userStack"] > [class*="bubble"]) [data-user-bubble-toggle]:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: inherit;
+}
+
+[data-question-reply] {
+  --dsw-alias-label-secondary: var(--dsw-specific-bubble-text, var(--dsw-alias-label-primary));
+}
+
+/* Remove only the duplicated title. Preserve parent links, lineage controls,
+   view tabs, the right-panel toggle and titles of native split panes. */
+:is([data-cx-ext-remu-studio-top-tabs-span], [data-cx-ext-remu-studio-split-active],
+    html[data-cx-ext-remu-studio-pane-mode], [data-layout-center-col]:has(> .remu-single-chrome:not([hidden])))
+  [data-conversation-header]:not([data-split-header]) [data-slot="conversation.session.header"] nav
+  :is([class*="crumbCurrent"], [class*="crumbSeg"]:last-child [class*="switcherTitle"]) {
+  display: none;
 }
 
 /* ── 2. Chromeless Secondary Split Pane Mode (`?cxRemuPane=...`) ── */
@@ -819,24 +858,34 @@ html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="app"] {
 /* Hide desktop sidebar and narrow/phone drawer layers in both wide & compact split panes */
 html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="app"] > [class*="sidebarCol"],
 html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="app"] > [class*="phoneSidebarTrack"],
-html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="app"] > [class*="phoneBackdrop"],
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="app"] [class*="phoneBackdrop"],
 html[data-cx-ext-remu-studio-pane-mode] [data-phone-drawer],
 html[data-cx-ext-remu-studio-pane-mode] [data-shell-leading] {
   display: none !important;
 }
 
-html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="app"] > [class*="centerCol"] {
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="app"] :is([data-layout-center-col], [class*="centerCol"]) {
   grid-column: 1 !important;
   border-radius: 0 !important;
 }
 
-html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="app"] > [class*="centerCol"]::after {
+html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="app"] :is([data-layout-center-col], [class*="centerCol"])::after {
   display: none !important;
 }
 
 html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="topbar"] {
   min-height: 32px !important;
   padding: 4px 12px !important;
+}
+
+[data-cx-ext-remu-studio-composer-refresh] {
+  display: none !important;
+}
+
+.remu-composer-placeholder,
+.remu-sidebar-placeholder {
+  display: contents;
+  pointer-events: none;
 }
 
 /* Hide redundant mobile drawer toggle & recent-chip bar inside split pane iframes */
@@ -2071,19 +2120,19 @@ html[data-cx-ext-remu-studio-compact] [data-cx-region="sidebar"] [data-row-key] 
   z-index: 20;
 }
 
-[data-cx-region="app"][data-cx-ext-remu-studio-top-tabs-span]:not([data-phone]) > [class*="centerCol"] {
+[data-cx-region="app"][data-cx-ext-remu-studio-top-tabs-span]:not([data-phone]) :is([data-layout-center-col], [class*="centerCol"]) {
   grid-column: 2 !important;
   grid-row: 2 !important;
 }
 
 /* Keep the host's conversation layout and scrolling, without its inset canvas frame. */
-[data-cx-region="app"]:not([data-phone]) > [class*="centerCol"]:has([data-cx-region="conversation"], [data-split-workspace]) {
+[data-cx-region="app"]:not([data-phone]) :is([data-layout-center-col], [class*="centerCol"]):has([data-cx-region="conversation"], [data-split-workspace]) {
   margin: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
 }
 
-[data-cx-region="app"]:not([data-phone]) > [class*="centerCol"]:has([data-cx-region="conversation"], [data-split-workspace])::after {
+[data-cx-region="app"]:not([data-phone]) :is([data-layout-center-col], [class*="centerCol"]):has([data-cx-region="conversation"], [data-split-workspace])::after {
   display: none !important;
 }
 
@@ -2142,16 +2191,68 @@ html[data-cx-ext-remu-studio-compact] [data-cx-region="sidebar"] [data-row-key] 
   display: none !important;
 }
 
-/* Keep the native sidebar and new-session buttons inside the first tab row.
-   The host owns horizontal clearance for macOS traffic lights and fullscreen. */
-html[data-platform="darwin"] [data-cx-region="app"][data-sidebar-hidden]:not([data-phone]):is([data-cx-ext-remu-studio-top-tabs-span], :has(> [data-cx-ext-remu-studio-split-active])) > [data-shell-leading] {
-  top: 0 !important;
-  height: var(--remu-project-row-height);
+/* macOS keeps the native rail mounted in a zero-width grid track. Give it
+   the Web rail's space without changing the host's right panel or drag edge. */
+html[data-platform="darwin"]:not([data-cx-ext-remu-studio-pane-mode])
+  [data-cx-region="app"]:not([data-phone]):is([data-sidebar-zero], .remu-hold-rail) {
+  --remu-mac-rail: 56px;
+  --dsh-frame-leading-clearance: max(0px, var(--dsh-mac-lights-end, 68px) + 12px - var(--remu-mac-rail));
+
+  html[data-fullscreen] & {
+    --dsh-frame-leading-clearance: 0px;
+  }
+
+  & > [class*="sidebarCol"] {
+    min-width: var(--remu-mac-rail);
+  }
+
+  & :is([data-layout-center-col], [class*="centerCol"], .remu-single-chrome) {
+    margin-inline-start: var(--remu-mac-rail) !important;
+  }
+
+  /* Use the rail's native buttons instead of duplicating them in the title bar. */
+  & [data-shell-leading] {
+    display: none;
+  }
+
+  /* Only the top-left project row intersects the traffic lights. */
+  & .remu-proj-row:not(.remu-split-sash ~ .remu-split-branch *) {
+    padding-inline-start: max(var(--remu-tab-inset), var(--dsh-frame-leading-clearance));
+  }
 }
 
-html[data-platform="darwin"] [data-sidebar-hidden] .remu-single-chrome .remu-proj-row,
-html[data-platform="darwin"] [data-sidebar-hidden] .remu-split-shell {
-  padding-inline-start: var(--dsh-frame-leading-clearance, 0px);
+/* The macOS toggle lives above an empty logo row. Keep the same position in
+   the temporary rail copy used while creating a project conversation. */
+html[data-platform="darwin"] :is([data-cx-region="sidebar"], .remu-rail-copy > *)[class*="collapsed"] > [class*="topStrip"] {
+  height: auto;
+  min-height: 36px;
+  flex-flow: column nowrap;
+  gap: 8px;
+  margin: max(0px, var(--dsh-mac-lights-bottom, 32px) - 12px) 0 12px;
+  padding: 0;
+
+  html[data-fullscreen] & {
+    margin-top: 0;
+  }
+
+  &::before {
+    display: none;
+  }
+
+  & > [data-history-navigation] {
+    flex-direction: column;
+    margin: 0;
+  }
+
+  & + [class*="logoRow"]:empty {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-platform="darwin"] [data-cx-region="app"][data-animating] > .remu-single-chrome {
+    transition: margin var(--dsh-shell-duration) var(--dsh-shell-ease);
+  }
 }
 
 /* Windows Desktop Shell (`data-windows-titlebar`): frame already reserves the 36px caption band above;
@@ -2258,8 +2359,7 @@ html[data-windows-titlebar] .remu-proj-row {
 .remu-proj-tab,
 .remu-thread-select,
 .remu-thread-subcount,
-.remu-sub-tab,
-.remu-sub-close-btn {
+.remu-sub-tab {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -2294,8 +2394,7 @@ html[data-windows-titlebar] .remu-proj-row {
 .remu-thread-tab:not(.is-active):hover,
 .remu-thread-subcount:hover,
 .remu-thread-subcount[aria-expanded="true"],
-.remu-sub-tab:hover,
-.remu-sub-close-btn:hover {
+.remu-sub-tab:hover {
   background: var(--remu-tab-hover);
   color: var(--remu-ink);
 }
@@ -2310,7 +2409,14 @@ html[data-windows-titlebar] .remu-proj-row {
   font-weight: 560;
   background: var(--remu-project-selected-bg);
   color: var(--remu-exact-tab-ink, var(--remu-ink));
-  box-shadow: inset 0 2px var(--remu-tab-accent, var(--remu-accent));
+  box-shadow: inset 0 2px var(--remu-tab-accent, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--remu-tab-accent, var(--remu-accent)) 28%, transparent);
+}
+
+.remu-proj-tab.is-active .remu-proj-fallback-icon,
+.remu-sub-tab.is-active .remu-sub-depth-glyph {
+  color: var(--remu-exact-tab-ink, var(--remu-tab-accent, var(--remu-accent)));
+  opacity: 1;
 }
 
 .remu-proj-select {
@@ -2424,15 +2530,15 @@ html[data-windows-titlebar] .remu-proj-row {
 .remu-thread-row,
 .remu-thread-tab,
 .remu-tab-color-sample {
-  --remu-project-selected-bg: var(--remu-exact-tab-fill, color-mix(in srgb, var(--remu-project-fill, var(--remu-tab-connected-bg)) 22%, var(--remu-tab-connected-bg)));
+  --remu-project-selected-bg: var(--remu-exact-tab-fill, color-mix(in srgb, var(--remu-project-fill, var(--remu-canvas)) 22%, var(--remu-tab-connected-bg)));
 }
 
 .remu-thread-tab,
 .remu-tab-color-sample {
   --remu-thread-tab-highlight: var(--remu-tab-accent, var(--remu-accent));
   --remu-thread-tab-tint: var(--remu-thread-fill, var(--remu-thread-tab-highlight));
-  --remu-thread-tab-fill: 12%;
-  --remu-thread-tab-hover-fill: 19%;
+  --remu-thread-tab-fill: 7%;
+  --remu-thread-tab-hover-fill: 14%;
   --remu-thread-tab-tinted-bg: var(--remu-exact-tab-fill, color-mix(in srgb, var(--remu-thread-tab-tint) 23%, var(--remu-subtab-connected-bg)));
 }
 
@@ -2443,8 +2549,8 @@ html[data-windows-titlebar] .remu-proj-row {
 
 :is(.remu-thread-tab, .remu-tab-color-sample)[data-remu-tab-color-mode="project-soft"] {
   --remu-thread-tab-highlight: color-mix(in srgb, var(--remu-tab-accent, var(--remu-accent)) 62%, var(--remu-subtab-connected-bg));
-  --remu-thread-tab-fill: 9%;
-  --remu-thread-tab-hover-fill: 15%;
+  --remu-thread-tab-fill: 5%;
+  --remu-thread-tab-hover-fill: 11%;
   --remu-thread-tab-tinted-bg: color-mix(in srgb, var(--remu-project-selected-bg) 86%, white);
 }
 
@@ -2479,12 +2585,13 @@ html[data-windows-titlebar] .remu-proj-row {
   height: 100%;
   max-width: clamp(288px, 36cqi, 416px);
   border-radius: var(--remu-radius-sm) var(--remu-radius-sm) 0 0;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
   -webkit-app-region: no-drag;
 }
 
 .remu-thread-tab[data-tinted="1"].is-active {
   background: var(--remu-thread-tab-tinted-bg);
-  box-shadow: inset 0 2px var(--remu-thread-tab-highlight);
+  box-shadow: inset 0 2px var(--remu-thread-tab-highlight), inset 1px 0 var(--remu-tab-line), inset -1px 0 var(--remu-tab-line);
 }
 
 .remu-thread-tab[data-remu-default-fill].is-active {
@@ -2497,8 +2604,7 @@ html[data-windows-titlebar] .remu-proj-row {
   box-shadow: inset 1px 0 var(--remu-tab-line), inset -1px 0 var(--remu-tab-line), inset 0 1px var(--remu-tab-line);
 }
 
-.remu-tabs-chrome .remu-thread-select > .remu-thread-activity {
-  position: absolute;
+.remu-tabs-chrome .remu-thread-select > .remu-thread-activity.is-done {
   inset-inline-end: 6px;
 }
 
@@ -2508,11 +2614,6 @@ html[data-windows-titlebar] .remu-proj-row {
 
 .remu-thread-select > :is(.remu-tab-status, .remu-thread-activity) + .is-done {
   bottom: 5px;
-}
-
-.remu-thread-tab[data-remu-draft] {
-  padding-inline-start: var(--remu-space-2);
-  gap: var(--remu-space-1);
 }
 
 .remu-thread-select {
@@ -2547,7 +2648,7 @@ html[data-windows-titlebar] .remu-proj-row {
   gap: var(--remu-space-1);
   margin-inline-end: var(--remu-space-1);
   padding-inline: var(--remu-space-1);
-  color: var(--remu-tab-muted);
+  color: var(--remu-exact-tab-ink, var(--remu-tab-muted));
   font-size: 11px;
   font-weight: 500;
 }
@@ -2558,8 +2659,16 @@ html[data-windows-titlebar] .remu-proj-row {
 
 .remu-thread-subcount > span:first-of-type {
   min-width: 2ch;
+  border-radius: 5px;
+  line-height: 16px;
+  font-weight: 600;
   text-align: center;
   font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.remu-thread-tab.is-active .remu-thread-subcount:not(.has-waiting) > span:first-of-type {
+  color: var(--remu-exact-tab-ink, color-mix(in srgb, var(--remu-thread-tab-highlight) 75%, var(--remu-ink)));
 }
 
 .remu-thread-subcount.has-waiting {
@@ -2578,20 +2687,12 @@ html[data-windows-titlebar] .remu-proj-row {
   border-bottom: 1px solid var(--remu-tab-line);
 }
 
-.remu-sub-item {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  max-width: min(344px, 100%);
-  height: 100%;
-}
-
 .remu-sub-tab {
   height: 100%;
 }
 
-.remu-sub-item .remu-sub-tab {
-  flex: 1 1 auto;
+.remu-sub-tab:not(.is-root) {
+  max-width: min(344px, 100%);
   padding-inline: var(--remu-space-1);
 }
 
@@ -2617,20 +2718,8 @@ html[data-windows-titlebar] .remu-proj-row {
   pointer-events: none;
 }
 
-.remu-sub-item .remu-sub-tab.is-active::after {
+.remu-sub-tab:not(.is-root).is-active::after {
   inset-inline: var(--remu-space-1);
-}
-
-.remu-sub-close-btn {
-  width: var(--remu-tab-control);
-  padding: 0;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .remu-sub-item:not(:hover):not(:focus-within) .remu-sub-close-btn {
-    opacity: 0;
-    pointer-events: none;
-  }
 }
 
 .remu-tab-label {
@@ -2652,7 +2741,7 @@ html[data-windows-titlebar] .remu-proj-row {
 }
 
 /* Status changes must never move the next tab, including across pinned and normal strips. */
-.remu-tabs-chrome :is(.remu-thread-select, .remu-sub-tab:not(.is-root)) {
+.remu-tabs-chrome :is(.remu-thread-select:not([data-remu-draft] *), .remu-sub-tab:not(.is-root)) {
   padding-inline-end: var(--remu-space-5);
 }
 
@@ -2661,7 +2750,7 @@ html[data-windows-titlebar] .remu-proj-row {
   padding-inline-end: var(--remu-space-5);
 }
 
-.remu-tabs-chrome :is(.remu-proj-select, .remu-thread-select, .remu-sub-tab) > .remu-tab-status {
+.remu-tabs-chrome :is(.remu-proj-select, .remu-thread-select, .remu-sub-tab) > :is(.remu-tab-status, .remu-thread-activity) {
   position: absolute;
   inset-inline-end: var(--remu-space-1);
 }
@@ -2676,16 +2765,6 @@ html[data-windows-titlebar] .remu-proj-row {
   height: 10px;
   border-radius: 50%;
   corner-shape: round;
-}
-
-.remu-tab-status.is-running {
-  border: 2px solid var(--remu-running);
-  border-inline-start-color: color-mix(in srgb, var(--remu-running) 24%, transparent);
-  transform: rotate(40deg);
-}
-
-.remu-tab-status.is-awaiting-subs {
-  border: 2px dashed var(--remu-tab-relay);
 }
 
 .remu-tab-status.is-waiting {
@@ -2808,56 +2887,6 @@ html[data-windows-titlebar] .remu-proj-row {
   line-height: 1;
 }
 
-.remu-tab-close {
-  flex: none;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  margin-inline-end: 2px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: inherit;
-  line-height: 1;
-  opacity: 0.72;
-  cursor: pointer;
-  -webkit-app-region: no-drag;
-}
-
-.is-pinned > .remu-tab-close {
-  width: 18px;
-  height: 18px;
-}
-
-:is(.remu-proj-tab, .remu-thread-tab):is(.is-active, :hover, :focus-within) > .remu-tab-close {
-  opacity: 1;
-}
-
-.remu-tab-close:is(:hover, :focus-visible) {
-  background: color-mix(in srgb, currentColor 14%, transparent);
-}
-
-.remu-tab-close:focus-visible {
-  outline: 1.5px solid currentColor;
-  outline-offset: -1px;
-}
-
-.remu-tab-close:active {
-  background: color-mix(in srgb, currentColor 24%, transparent);
-}
-
-@media (pointer: coarse) {
-  :is(.remu-proj-tab, .remu-thread-tab) > .remu-tab-close {
-    width: 24px;
-    height: 100%;
-    margin-inline-start: 0;
-  }
-}
-
 .remu-strip-sort-btn,
 .remu-strip-add-btn,
 .remu-action-btn {
@@ -2926,7 +2955,7 @@ html[data-windows-titlebar] .remu-proj-row {
   pointer-events: none;
 }
 
-.remu-status-dot.is-running {
+.remu-status-dot.is-running:not(.remu-thread-activity) {
   background: var(--remu-running);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--remu-running) 26%, transparent);
   animation: remuPulseDot 1.4s ease-in-out infinite;
@@ -2941,45 +2970,59 @@ html[data-windows-titlebar] .remu-proj-row {
   --remu-running: var(--remu-tab-running-color, #60a5fa);
 }
 
-.remu-status-dot.is-awaiting-subs {
+.remu-status-dot.is-awaiting-subs:not(.remu-thread-activity) {
   background: linear-gradient(135deg, #f59e0b 0%, #8b5cf6 100%);
   box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.28);
   animation: remuRelayDot 1.85s ease-in-out infinite;
 }
 
-.remu-thread-activity:is(.is-running, .is-awaiting-subs) {
-  position: relative;
-  animation: none;
-  --remu-light-halo: var(--remu-running);
-  --remu-light-scale: 1.4;
-  --remu-light-opacity: 0.42;
+/* The center bar stays still. Only the outer bars move within the reserved status slot. */
+[data-remu-light-motion]:is(.is-running, .is-awaiting-subs) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 10px;
+  height: 10px;
+  color: var(--remu-running);
+  background: linear-gradient(currentColor, currentColor) center / 2px 8px no-repeat;
 }
 
-.remu-thread-activity.is-awaiting-subs {
-  --remu-light-halo: #8b5cf6;
+[data-remu-light-motion].is-awaiting-subs {
+  color: var(--remu-tab-relay);
+  --remu-wave-start: #ed9b22;
 }
 
-.remu-thread-activity[data-remu-light-motion="clear"] {
-  --remu-light-scale: 1.8;
-  --remu-light-opacity: 0.64;
-}
-
-.remu-thread-activity:is(.is-running, .is-awaiting-subs):not([data-remu-light-motion="steady"])::after {
-  position: absolute;
-  inset: -1px;
-  border: 1px solid var(--remu-light-halo);
-  border-radius: inherit;
+[data-remu-light-motion]:is(.is-running, .is-awaiting-subs)::before,
+[data-remu-light-motion]:is(.is-running, .is-awaiting-subs)::after {
   content: "";
-  animation: remuTabLightHalo 1.7s ease-out infinite;
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: scaleY(0.6);
 }
 
-@keyframes remuTabLightHalo {
-  0% { opacity: var(--remu-light-opacity); transform: scale(1); }
-  85%, 100% { opacity: 0; transform: scale(var(--remu-light-scale)); }
+[data-remu-light-motion]:is(.is-running, .is-awaiting-subs)::before {
+  background: var(--remu-wave-start, currentColor);
+  transform: scaleY(0.4);
+  --remu-wave-delay: -0.38s;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .remu-thread-activity::after { animation: none !important; opacity: 0; }
+[data-remu-light-motion="clear"] {
+  --remu-wave-duration: 0.9s;
+  --remu-wave-min: 0.2;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-remu-light-motion]:is(.is-running, .is-awaiting-subs):not([data-remu-light-motion="steady"])::before,
+  [data-remu-light-motion]:is(.is-running, .is-awaiting-subs):not([data-remu-light-motion="steady"])::after {
+    animation: remuTabWave var(--remu-wave-duration, 1.3s) ease-in-out var(--remu-wave-delay, 0s) infinite;
+  }
+}
+
+@keyframes remuTabWave {
+  0%, 100% { transform: scaleY(var(--remu-wave-min, 0.35)); opacity: 0.72; }
+  50% { transform: scaleY(1); opacity: 1; }
 }
 
 .remu-status-dot.is-waiting {
@@ -3224,6 +3267,15 @@ html[data-cx-ext-remu-studio-pane-mode] [data-cx-region="composer-dock"] [data-c
 
 .remu-split-shell[hidden] {
   display: none !important;
+}
+
+.remu-project-split {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: none;
 }
 
 .remu-split-node {
@@ -6590,46 +6642,6 @@ body[data-ds-dark-theme] .remu-context-len-pill.is-critical {
   transform: translateY(0.5px);
 }
 
-.remu-panel-back-ctx {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-  font-size: 12px;
-  color: var(--remu-ink-2);
-  pointer-events: none;
-}
-
-.remu-panel-back-sep {
-  flex: none;
-  opacity: 0.48;
-}
-
-.remu-panel-back-project {
-  flex: none;
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 1px 6px;
-  border-radius: 5px;
-  font-size: 11px;
-  font-weight: 600;
-  background: color-mix(in srgb, var(--remu-ink) 7%, transparent);
-  color: var(--remu-ink-2);
-}
-
-.remu-panel-back-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--remu-ink-2);
-}
-
 /* ── 13. Collapsible Sidebar Actions (right-aligned fold toggle in `.logoRow`) ── */
 [data-cx-ext-remu-studio-logo-row-enhanced] {
   justify-content: flex-start !important;
@@ -6695,33 +6707,15 @@ body[data-ds-dark-theme] .remu-context-len-pill.is-critical {
   transform: rotate(-90deg);
 }
 
-/* Workspace refreshes can briefly unmount the section action. Keep its space
-   for a short gap, then let a host that lost the capability reclaim it. */
-[data-cx-ext-remu-studio-section-actions] > button[class*="iconButton"][class*="wide"] {
+/* Remounting these controls should not restart the native fade or unread pop. */
+[data-cx-region="sidebar"] [class*="headerActions"] button[class*="iconButton"][class*="wide"],
+[data-cx-region="sidebar"] [data-project-activity] [data-state="done"] {
   animation: none !important;
 }
 
-[data-cx-ext-remu-studio-section-actions]:not(:has(> button[class*="wide"]))::before {
-  content: "";
-  flex: none;
-  width: var(--remu-section-control-width, 28px);
-  height: 16px;
-  color: color-mix(in srgb, var(--dsw-alias-label-secondary) 82%, transparent);
-  background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Cpath d='M8 2V14'/%3E%3Cpath d='M2 8H14'/%3E%3C/svg%3E") center no-repeat;
-  pointer-events: none;
-  animation: remuReleaseSectionSlot 0s 240ms forwards;
+[data-project-activity="ongoing"]:has(> .remu-sidebar-placeholder) > [data-state="ongoing"] {
+  display: none !important;
 }
-
-@keyframes remuReleaseSectionSlot {
-  to { width: 0; margin-inline-end: -4px; visibility: hidden; }
-}
-
-@media (hover: none), (pointer: coarse) {
-  [data-cx-ext-remu-studio-section-actions] { --remu-section-control-width: 36px; }
-}
-
-[data-phone-drawer] [data-cx-ext-remu-studio-section-actions] { --remu-section-control-width: 36px; }
 
 /* Put the session list after settings without reparenting native controls. */
 [data-cx-ext-remu-studio-logo-row-enhanced] ~ [class*="regionArea"] {

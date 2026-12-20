@@ -6,6 +6,13 @@
 
 export type SessionLiveStatus = "running" | "waiting" | "done" | "";
 
+// Keep tab status, title weight and icon glow in step with the visible unread dot.
+export function visibleProjectActivity(row: HTMLElement): string {
+  const activity = row.querySelector<HTMLElement>("[data-project-activity]");
+  if (activity?.querySelector(":scope > .remu-sidebar-placeholder")) return "done";
+  return activity?.getAttribute("data-project-activity") ?? "";
+}
+
 export interface IndexedProject {
   key: string;
   label: string;
@@ -599,7 +606,7 @@ export class SidebarIndex {
           (isRemote ? selectedRemoteTabName : undefined);
         if (hostId && hostName) hostNameByHostId.set(hostId, hostName);
         const expanded = row.getAttribute("aria-expanded") === "true";
-        const domHasUnread = row.querySelector('[data-project-activity="done"]') !== null;
+        const domHasUnread = visibleProjectActivity(row) === "done";
 
         const proj: IndexedProject = {
           key,

@@ -23,6 +23,7 @@ export interface PaneLeafNode {
 export interface PaneSplitNode {
   readonly kind: "split";
   readonly id: string;
+  readonly withinProject?: { readonly paneId: string; readonly projectKey: string };
   readonly direction: SplitDirection;
   readonly ratio: number;
   readonly first: SplitTreeNode;
@@ -66,6 +67,30 @@ export function collectLeaves(node: SplitTreeNode): PaneLeafNode[] {
 export function findLeaf(node: SplitTreeNode, paneId: string): PaneLeafNode | undefined {
   if (node.kind === "leaf") return node.id === paneId ? node : undefined;
   return findLeaf(node.first, paneId) ?? findLeaf(node.second, paneId);
+}
+
+// Keep the other conversations mounted in the saved layout while their project is inactive.
+export function visibleSplitTree(node: SplitTreeNode): SplitTreeNode {
+  if (node.kind === "leaf") return node;
+  const first = visibleSplitTree(node.first);
+  const second = visibleSplitTree(node.second);
+  if (node.withinProject) {
+    const { paneId, projectKey } = node.withinProject;
+    const ownerFirst = findLeaf(first, paneId);
+    const owner = ownerFirst ?? findLeaf(second, paneId);
+    const other = ownerFirst ? second : first;
+    // A pane that acquired another project needs its own switcher.
+    const sameProject = (branch: SplitTreeNode) => branch.kind === "split"
+      ? branch.withinProject?.projectKey === projectKey
+      : branch.activeProjectKey === projectKey && branch.projects.length === 1;
+    const branch = ownerFirst ? first : second;
+    if (owner?.projects.some(p => p.projectKey === projectKey) && sameProject(other) &&
+        owner.activeProjectKey !== projectKey) return branch;
+    if (owner?.activeProjectKey !== projectKey || !sameProject(other) || (branch.kind === "split" && !sameProject(branch))) {
+      return { ...node, withinProject: undefined, first, second };
+    }
+  }
+  return first === node.first && second === node.second ? node : { ...node, first, second };
 }
 
 export function getActiveThreadOfLeaf(leaf: PaneLeafNode | undefined): string | undefined {
@@ -280,7 +305,20 @@ export function closeProjectInPane(
   projectKey: string,
   nextProjectKey?: string,
 ): WorkspaceSplitState {
-  return updateLeaf(state, paneId, (leaf) => {
+  const root = mapTree(state.root, (node) => {
+    if (node.kind !== "split" || node.withinProject?.paneId !== paneId ||
+        node.withinProject.projectKey !== projectKey) return node;
+    const ownerFirst = findLeaf(node.first, paneId);
+    const other = ownerFirst ? node.second : node.first;
+    if (collectLeaves(other).some(l => l.projects.some(p => p.projectKey !== projectKey))) return node;
+    return ownerFirst ? node.first : node.second;
+  });
+  const next = root === state.root ? state : {
+    ...state, root,
+    focusedPaneId: findLeaf(root, state.focusedPaneId) ? state.focusedPaneId : paneId,
+    maximizedPaneId: undefined,
+  };
+  return updateLeaf(next, paneId, (leaf) => {
     const idx = leaf.projects.findIndex((p) => p.projectKey === projectKey);
     return idx < 0 ? leaf : withoutProject(leaf, idx, nextProjectKey);
   });
@@ -328,24 +366,33 @@ export function splitPane(
     activeProjectKey,
   };
 
-  const root = mapTree(state.root, (node) => {
-    if (node.kind !== "leaf" || node.id !== targetPaneId) return node;
+  const withinProject = seed?.threadId && seed.projectKey && !seed.project &&
+    findLeaf(state.root, targetPaneId)?.activeProjectKey === seed.projectKey
+      ? { paneId: targetPaneId, projectKey: seed.projectKey } : undefined;
+  // A project-level split wraps the whole group, including its conversation panes.
+  function insert(node: SplitTreeNode): SplitTreeNode {
+    if (node.kind === "split" && (withinProject || node.withinProject?.paneId !== targetPaneId)) {
+      return findLeaf(node.first, targetPaneId)
+        ? { ...node, first: insert(node.first) }
+        : { ...node, second: insert(node.second) };
+    }
     const insertBefore = edge === "left" || edge === "top";
     return {
       kind: "split",
       id: splitId,
+      withinProject,
       direction,
       ratio: 0.5,
       first: insertBefore ? newLeaf : node,
       second: insertBefore ? node : newLeaf,
     };
-  });
+  }
 
   return {
     newPaneId,
     state: {
       ...state,
-      root,
+      root: insert(state.root),
       focusedPaneId: newPaneId,
       maximizedPaneId: undefined,
       nextSeq: state.nextSeq + 1,
@@ -368,10 +415,27 @@ function removeLeafFromTree(node: SplitTreeNode, paneId: string): SplitTreeNode 
 export function closePane(state: WorkspaceSplitState, paneId: string): WorkspaceSplitState {
   const leaves = collectLeaves(state.root);
   if (leaves.length <= 1) return state;
-  const nextRoot = removeLeafFromTree(state.root, paneId);
+  // Transfer the shared switcher when its original pane closes, including inactive projects.
+  let group = visibleSplitTree(state.root);
+  while (group.kind === "split" && group.withinProject?.paneId !== paneId) {
+    group = findLeaf(group.first, paneId) ? group.first : group.second;
+  }
+  const survivor = group.kind === "split" ? collectLeaves(group).find(l => l.id !== paneId) : undefined;
+  // Promote in the owner's slot so nested layouts of its other projects stay attached.
+  let nextRoot = removeLeafFromTree(state.root, survivor?.id ?? paneId);
   if (!nextRoot) return state;
+  if (survivor) {
+    nextRoot = mapTree(nextRoot, node => {
+      if (node.kind === "split" && node.withinProject?.paneId === paneId) {
+        return { ...node, withinProject: { ...node.withinProject, paneId: survivor.id } };
+      }
+      if (node.kind !== "leaf" || node.id !== paneId) return node;
+      const projects = node.projects.map(p => p.projectKey === survivor.activeProjectKey ? survivor.projects[0] : p);
+      return { ...survivor, projects };
+    });
+  }
   const remaining = collectLeaves(nextRoot);
-  const fallbackId = remaining[0].id;
+  const fallbackId = survivor?.id ?? remaining[0].id;
   return {
     ...state,
     root: nextRoot,
@@ -638,7 +702,9 @@ export function dropTabOntoPane(
       payload.kind === "thread"
         ? closeThreadInPane(next, fromPaneId, payload.projectKey, payload.threadId)
         : closeProjectInPane(next, fromPaneId, payload.projectKey);
-    if (leafHasAnyThread(findLeaf(candidate.root, fromPaneId))) {
+    const source = findLeaf(candidate.root, fromPaneId);
+    if (leafHasAnyThread(source) && (payload.kind !== "thread" || fromPaneId !== targetPaneId ||
+        source?.activeProjectKey === payload.projectKey)) {
       next = candidate;
     }
   }
@@ -689,7 +755,11 @@ export function sanitizeWorkspaceState(raw: unknown): WorkspaceSplitState {
         typeof rec.ratio === "number" && Number.isFinite(rec.ratio)
           ? Math.max(MIN_SPLIT_RATIO, Math.min(MAX_SPLIT_RATIO, rec.ratio))
           : 0.5;
-      return { kind: "split", id: rec.id, direction: rec.direction, ratio, first, second };
+      const scope = rec.withinProject as Record<string, unknown> | undefined;
+      const withinProject = scope && typeof scope.paneId === "string" && typeof scope.projectKey === "string" &&
+        (findLeaf(first, scope.paneId) || findLeaf(second, scope.paneId))
+          ? { paneId: scope.paneId, projectKey: scope.projectKey } : undefined;
+      return { kind: "split", id: rec.id, direction: rec.direction, ratio, first, second, withinProject };
     }
     return null;
   };

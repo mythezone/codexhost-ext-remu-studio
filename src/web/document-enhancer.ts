@@ -311,6 +311,15 @@ function hasEmptyPreviewFailure(el: HTMLElement): boolean {
   return el.querySelector("div[data-textpreview-failed]") !== null;
 }
 
+// CH sets mode="preview" even on files it cannot edit. Only its actual mode switch opts in.
+function nativeEditTab(el: HTMLElement): HTMLButtonElement | null {
+  return el.querySelector(':scope > [class*="header"] button[role="tab"][id^="doc-mode-"][id$="-edit"]');
+}
+
+function hasNativeEditor(el: HTMLElement): boolean {
+  return el.dataset.textpreviewMode === "edit" || !!nativeEditTab(el);
+}
+
 class WorkspaceFetchError extends Error {
   constructor(
     readonly status: number,
@@ -422,6 +431,7 @@ export class DocumentPreviewEnhancer {
         if (!previewEl) return;
         const rec = this.records.get(previewEl);
         if (!rec || !isEditablePreviewId(rec.previewId, rec.state)) return;
+        if (!rec.editorSession && previewEl.dataset.textpreviewMode === "edit") return;
         event.preventDefault();
         if (rec.editorSession) this.requestCloseEditor(rec);
         else void this.openTextEditor(rec);
@@ -534,7 +544,8 @@ export class DocumentPreviewEnhancer {
 
   private reconcileRecord(rec: EnhancedPreviewRecord): void {
     const wantPdf = !rec.hasEmptyFailure && this.enableEmbedPdf && isPdfPreviewId(rec.previewId, rec.state);
-    const wantEdit = !rec.hasEmptyFailure && this.enableTextEditor && isEditablePreviewId(rec.previewId, rec.state);
+    const wantEdit = !rec.hasEmptyFailure && this.enableTextEditor && isEditablePreviewId(rec.previewId, rec.state) &&
+      (rec.editorSession || !hasNativeEditor(rec.el));
 
     if (!wantPdf) {
       this.teardownPdf(rec);
@@ -1057,7 +1068,12 @@ export class DocumentPreviewEnhancer {
   }
 
   private async openTextEditor(rec: EnhancedPreviewRecord): Promise<void> {
-    if (rec.editorSession) return;
+    if (rec.editorSession || rec.el.dataset.textpreviewMode === "edit") return;
+    const native = nativeEditTab(rec.el);
+    if (native) {
+      native.click();
+      return;
+    }
     const body = rec.el.querySelector<HTMLElement>("[data-textpreview-body]");
     const target = this.resolveTargetPath(rec);
     if (!body || !target) return;
@@ -1086,6 +1102,10 @@ export class DocumentPreviewEnhancer {
     }
 
     loadingOverlay.remove();
+    if (hasNativeEditor(rec.el)) {
+      safeUnmark(this.opts.dom, rec.el, "text-editing");
+      return;
+    }
     const { payload, readonlyMode } = loaded;
     const readOnlyRemote = readonlyMode !== "none";
     const encoding: TextFileEncoding = payload.encoding ?? "utf-8";

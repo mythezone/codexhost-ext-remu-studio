@@ -272,6 +272,40 @@ test("closing a project or its last chat follows the visible neighbor and preser
   assert.deepEqual(splitMod.closeProjectInPane(empty, "pane-1", "a").root.projects, []);
 });
 
+test("conversation splits follow their project, while explicit project splits stay independent", () => {
+  let state = splitMod.createInitialWorkspaceState();
+  for (const [projectKey, threadId] of [["b", "other"], ["a", "one"], ["a", "two"]]) {
+    state = splitMod.openThreadInPane(state, "pane-1", { projectKey, threadId });
+  }
+  const split = splitMod.dropTabOntoPane(state,
+    { kind: "thread", fromPaneId: "pane-1", projectKey: "a", threadId: "two" }, "pane-1", "left");
+  const restored = splitMod.sanitizeWorkspaceState(JSON.parse(JSON.stringify(split.state)));
+  const view = splitMod.visibleSplitTree(restored.root);
+  assert.equal(view.withinProject?.paneId, "pane-1");
+  assert.deepEqual(splitMod.collectLeaves(view).map(splitMod.getActiveThreadOfLeaf), ["two", "one"]);
+  const switched = splitMod.openProjectInPane(restored, "pane-1", "b");
+  assert.equal(splitMod.visibleSplitTree(switched.root).id, "pane-1");
+  const both = splitMod.splitPane(switched, "pane-1", "bottom", { projectKey: "b", threadId: "extra" }).state;
+  assert.equal(splitMod.visibleSplitTree(both.root).direction, "vertical");
+  const again = splitMod.openProjectInPane(both, "pane-1", "a");
+  const reduced = splitMod.closePane(again, "pane-1");
+  assert.equal(splitMod.visibleSplitTree(reduced.root).kind, "leaf");
+  const other = splitMod.openProjectInPane(reduced, reduced.primaryPaneId, "b");
+  assert.equal(splitMod.visibleSplitTree(other.root).direction, "vertical");
+  const back = splitMod.openProjectInPane(switched, "pane-1", "a");
+  assert.deepEqual(splitMod.visibleSplitTree(back.root), view);
+  const promoted = splitMod.closePane(back, "pane-1");
+  assert.deepEqual(promoted.root.projects.map(p => p.projectKey), ["b", "a"]);
+  assert.equal(splitMod.getActiveThreadOfLeaf(promoted.root), "two");
+  const closed = splitMod.closeProjectInPane(back, "pane-1", "a");
+  assert.equal(closed.root.kind, "leaf");
+  assert.equal(closed.root.activeProjectKey, "b");
+  const project = splitMod.splitPane(state, "pane-1", "right", { project: state.root.projects[1] });
+  assert.equal(project.state.root.withinProject, undefined);
+  const mixed = splitMod.splitPane(state, "pane-1", "bottom", { projectKey: "b", threadId: "other" });
+  assert.equal(mixed.state.root.withinProject, undefined);
+});
+
 test("split-model handles two-level Project/Conversation tabs, recursive splits, presets, and drag-drop", () => {
   let state = splitMod.createInitialWorkspaceState();
   state = splitMod.openThreadInPane(state, "pane-1", { projectKey: "codex-host", threadId: "t1" });

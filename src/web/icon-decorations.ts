@@ -34,6 +34,7 @@ import {
 import {
   extractSessionIdFromRowKey,
   extractWorkspaceKeyFromRowKey,
+  visibleProjectActivity,
   isRemoteFallbackWorkspaceKey,
   type SidebarIndex,
 } from "./sidebar-index.js";
@@ -148,8 +149,7 @@ export class IconDecorationManager {
       const origHost = hostMetaEl ? this.captureOrigText(hostMetaEl) : "";
       const hostStyle = origHost ? settings.hostTagStyles[origHost] : undefined;
 
-      const projActivityEl = row.querySelector<HTMLElement>("[data-project-activity]");
-      const projActivity = projActivityEl?.getAttribute("data-project-activity") ?? "";
+      const projActivity = visibleProjectActivity(row);
       const isProjectUnread =
         settings.enableUnreadGlow &&
         projActivity !== "ongoing" &&

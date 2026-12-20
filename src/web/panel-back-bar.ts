@@ -1,42 +1,14 @@
-/**
- * Universal "Back to Chat" top bar for ALL non-conversation main panels
- * (Host Extension pages such as Skill Duck / reMU Studio, plus native CodexHost panels
- * such as Roles, Plugins, Import, Automations, etc.).
- * Mounts non-destructively at the top of AppFrame's flex-column `centerCol` whenever
- * `[data-cx-region="conversation"]` is absent, never overlapping panel headers or
- * macOS traffic-light clearance.
- */
+/** Keep a single return action above non-chat main panels, outside their own scrolling content. */
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import { createUiIconSvg } from "../shared/ui-icons.js";
 import { safeMark, safeUnmark, type DomBridge } from "./dom-marks.js";
 
-export interface BackBarTargetInfo {
-  readonly sessionId?: string | null;
-  readonly title?: string;
-  readonly projectLabel?: string;
-}
-
 function findCenterColumn(doc: Document): HTMLElement | null {
   const app = doc.querySelector<HTMLElement>('[data-cx-region="app"]');
-  if (!app) return null;
-  const direct = app.querySelector<HTMLElement>(':scope > [class*="centerCol"]');
-  if (direct) return direct;
-  // Fallback if class hash ever changes: find the direct child column that is neither sidebar nor rightbar/overlay.
-  for (const child of Array.from(app.children)) {
-    if (!(child instanceof HTMLElement)) continue;
-    if (
-      child.querySelector('[data-cx-region="sidebar"]') ||
-      child.hasAttribute("data-rightbar-col") ||
-      child.hasAttribute("data-shell-bottom") ||
-      child.hasAttribute("data-shell-overlay") ||
-      child.hasAttribute("data-shell-leading") ||
-      child.hasAttribute("data-side")
-    ) {
-      continue;
-    }
-    if (child.getBoundingClientRect().width > 120) return child;
-  }
-  return null;
+  // Since 0.52 the phone stage also wraps the desktop column. Never guess by
+  // width: the first full-width child can be our own project tab strip.
+  const stage = app?.querySelector<HTMLElement>(":scope > [data-phone-stage]") ?? app;
+  return stage?.querySelector<HTMLElement>(':scope > [data-layout-center-col], :scope > [class*="centerCol"]') ?? null;
 }
 
 export class PanelBackBarManager {
@@ -49,26 +21,21 @@ export class PanelBackBarManager {
     private readonly onReturnToChat: () => void,
   ) {}
 
-  sync(doc: Document, locale: StudioLocale, target: BackBarTargetInfo): void {
+  sync(doc: Document, locale: StudioLocale, title?: string): void {
     const centerCol = findCenterColumn(doc);
     if (!centerCol || !centerCol.isConnected) {
       this.teardown(doc);
       return;
     }
 
-    const hasConversation = Boolean(
-      centerCol.querySelector('[data-cx-region="conversation"], [data-split-workspace]'),
-    );
-    const hasForeignPanel = Array.from(centerCol.children).some(
-      (child) => child instanceof HTMLElement && !child.classList.contains("remu-panel-back-bar"),
-    );
-
-    if (hasConversation || !hasForeignPanel) {
+    const main = centerCol.querySelector(':scope > [data-slot="main"]') ?? centerCol;
+    if (
+      main.querySelector('[data-cx-region="conversation"], [data-split-workspace], [data-group-chat-page]') ||
+      !main.querySelector(':scope > :not([hidden], [data-cx-web-ext-mount], .remu-panel-back-bar, .remu-single-chrome, .remu-split-shell)')
+    ) {
       this.teardown(doc);
       return;
     }
-
-    safeMark(this.dom, doc.documentElement, "panel-back-bar");
 
     if (
       !this.mount ||
@@ -86,6 +53,8 @@ export class PanelBackBarManager {
       this.lastSig = "";
     }
 
+    safeMark(this.dom, doc.documentElement, "panel-back-bar");
+
     // Keep bar pinned as the very first child of `centerCol` so it sits cleanly above every panel.
     if (centerCol.firstElementChild !== this.mount.container) {
       centerCol.prepend(this.mount.container);
@@ -94,8 +63,7 @@ export class PanelBackBarManager {
     const isWindowsTitlebar = doc.documentElement.hasAttribute("data-windows-titlebar");
     const sig = JSON.stringify({
       locale,
-      title: target.title ?? "",
-      proj: target.projectLabel ?? "",
+      title,
       win: isWindowsTitlebar,
     });
     if (sig === this.lastSig) return;
@@ -113,8 +81,8 @@ export class PanelBackBarManager {
     const btn = doc.createElement("button");
     btn.type = "button";
     btn.className = "remu-panel-back-btn";
-    btn.title = target.title
-      ? tr(locale, "backToChatTarget", { title: target.title })
+    btn.title = title
+      ? tr(locale, "backToChatTarget", { title })
       : tr(locale, "backToChatTitle");
     btn.setAttribute("aria-label", tr(locale, "backToChat"));
     btn.append(createUiIconSvg("arrowLeft", 14));
@@ -124,36 +92,12 @@ export class PanelBackBarManager {
     btn.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      this.onReturnToChat();
+      // The host can dismiss a panel without reopening a session or losing an unsent draft.
+      const close = centerCol.querySelector<HTMLButtonElement>('button[data-panel-close]:enabled');
+      if (close) close.click();
+      else this.onReturnToChat();
     });
     bar.append(btn);
-
-    if (target.projectLabel || target.title) {
-      const ctx = doc.createElement("div");
-      ctx.className = "remu-panel-back-ctx";
-
-      const dot = doc.createElement("span");
-      dot.className = "remu-panel-back-sep";
-      dot.textContent = "·";
-      ctx.append(dot);
-
-      if (target.projectLabel) {
-        const proj = doc.createElement("span");
-        proj.className = "remu-panel-back-project";
-        proj.textContent = target.projectLabel;
-        ctx.append(proj);
-      }
-
-      if (target.title) {
-        const title = doc.createElement("span");
-        title.className = "remu-panel-back-title";
-        title.textContent = target.title;
-        title.title = target.title;
-        ctx.append(title);
-      }
-
-      bar.append(ctx);
-    }
   }
 
   private teardown(doc?: Document): void {

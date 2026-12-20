@@ -53,6 +53,30 @@ test("parseDshFileAddress decodes session and absolute URIs and classifies previ
   assert.equal(docMod.isEditablePreviewId("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/text", "unsupported"), false);
 });
 
+test("the edit shortcut uses the native preview tab and leaves an active host editor alone", (t) => {
+  const doc = new EventTarget();
+  globalThis.document = doc;
+  t.after(() => { delete globalThis.document; });
+  const attributes = { "data-textpreview-state": "text", "data-document-preview": "example/markdown" };
+  const editTab = { click: () => { preview.dataset.textpreviewMode = "edit"; } };
+  const preview = Object.assign(new EventTarget(), {
+    isConnected: true,
+    dataset: { textpreviewMode: "preview" },
+    getAttribute: (name) => attributes[name] ?? null,
+    hasAttribute: (name) => name in attributes,
+    querySelector: (selector) => selector.includes("doc-mode-") ? editTab : null,
+  });
+  doc.querySelectorAll = () => [preview];
+  doc.closest = () => preview;
+  const enhancer = new docMod.DocumentPreviewEnhancer({ dom: {} });
+  t.after(() => enhancer.dispose());
+  enhancer.sync(doc);
+  const shortcut = () => Object.assign(new Event("keydown", { cancelable: true }), { key: "e", metaKey: true });
+  doc.dispatchEvent(shortcut());
+  assert.equal(preview.dataset.textpreviewMode, "edit");
+  assert.equal(doc.dispatchEvent(shortcut()), true);
+});
+
 test("file-ops supports atomic text read/write, optimistic conflict guard, BOM, symlinks, and rejects binary", async () => {
   const workDir = await mkdtemp(path.join(tempDir, "ws-"));
   const filePath = path.join(workDir, "notes.md");
