@@ -7,7 +7,7 @@
 **源自 iCodexHost (reMU) 的 CodexHost 界面美学与高效多任务工作台扩展**  
 *An iCodexHost (reMU)-inspired visual studio, multi-pane tab workspace, offline EmbedPDF viewer, and inline file editor for **CodexHost** (Desktop Shell & Web).*
 
-[![Version](https://img.shields.io/badge/version-v0.5.12-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
+[![Version](https://img.shields.io/badge/version-v0.6.0-7aa2f7?style=flat-square)](https://github.com/mythezone/codexhost-ext-remu-studio/releases)
 [![CodexHost](https://img.shields.io/badge/CodexHost-Extension%20v2-52c496?style=flat-square)](https://github.com/BytePioneer-AI/codex-host)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e2b05c?style=flat-square)](LICENSE)
 
@@ -69,6 +69,11 @@
 
 ### 5. 离线 EmbedPDF 预览、文本在线编辑保存与用量球停靠
 - **离线 EmbedPDF v3（PDFium WASM）**：完整离线打包在扩展内部，零外部网络请求、不误跳系统浏览器，支持全文检索、缩略图、目录大纲、批注高亮、签名、表单与深浅色主题同步，也可一键切回原生预览。
+- **把 PDF 批注交给当前任务**。在聊天文件预览或工作区 IDE 打开 PDF，使用预览底部的任务批注栏。EmbedPDF 顶部自带的注释工具独立使用，任务批注不会改写 PDF。
+  1. 点「文字批注」后在同一页拖选原文，或用「框选区域」截取图表与扫描件。写下修改意见，点「添加批注」或按 `⌘/Ctrl + Enter`。跨页文字请分开选，区域可提取完整覆盖的文本行，不做 OCR。
+  2. 继续翻页添加。打开「批注」可编辑、删除，点页码回到原位置。未加入草稿的内容按任务和文件在当前窗格内暂存，刷新前可「导出 JSON」保存。文件格式为 `remu.pdf-review/v1`，包含来源路径、页码、未旋转页面上的比例坐标、原文、批注和内嵌选区截图。
+  3. 点「发送到任务」会在打开文件的任务草稿末尾追加批注清单、定位和核对要求，保留原有输入。默认此时通过 CH 上传框选截图，可在列表中取消勾选，或在附件不可用时只加入文字。原 PDF 不会随批注上传。
+  4. 在「总体规划」下补充统一要求，检查草稿后手动发送。例如“只改对应的 LaTeX 源文件，保留引用编号，重新编译并按批注编号汇报修改”。下一条新批注会开始新一批。
 - **文档在线编辑保存**：右侧预览提供原生「编辑」标签时，`Ctrl/⌘+E` 直接切到该标签。没有原生编辑入口时，reMU 为受支持的文本文件提供行号、查找替换、`Ctrl/⌘+S` 原子写入与并发修改冲突检测。
 - **悬浮配额球水平停靠 + GitHub Copilot 实时用量**：将新版 CodexHost 右侧边缘的悬浮用量球水平收纳至对话底部状态栏（与 GitLab 仓库等插件同行排列），并在原有 Gemini / Codex / Cursor 之外实时接入 **GitHub Copilot** 用量环与弹层详情（套餐徽章、剩余次数、重置倒计时，与原生刷新按钮联动）。
 - **便捷导航**：在插件中心、角色、导入及插件独立页面顶部点击「← 返回对话」，即可回到之前的聊天。普通对话、群聊和分栏不显示此按钮。
@@ -185,6 +190,12 @@ npm run pack        # 打包发布用 dist-release/remu-studio.zip
 
 ## 更新日志 / Recent Changelog
 
+- **v0.6.0**
+  - 支持在 EmbedPDF 中批量选取文字与区域、逐条批注、回看定位、导出 JSON，或连同可选截图加入任务草稿，补充总体规划后手动发送。
+- **v0.5.14**
+  - 恢复远程主机连接时，按 CH 工作区成员列表校正已打开和已缓存会话的项目归属。侧栏折叠、过滤或会话不在当前页时也能恢复，保留真正未归类的会话。
+- **v0.5.13**
+  - 修复 CodexHost 0.52 会话侧栏主机标签无法用鼠标滚轮横向滚动的问题。左右箭头固定在可滚动区域外，主机较多时也可以滚到末端并切换。
 - **v0.5.12**
   - 适配 CodexHost 0.52 的主内容区。插件、角色等页面恢复「返回对话」，聊天页移除多余的返回栏。启用标签后隐藏重复的会话标题。
   - 修复部分浅色主题中用户消息几乎不可见的问题。正文、链接、文件引用和历史消息随气泡配色，折叠按钮不再显示额外的气泡阴影。

@@ -162,6 +162,7 @@ function activateSecondaryPaneMode(api: CodexHostWebApi, paneId: string): () => 
   const docEnhancer = new DocumentPreviewEnhancer({
     dom: api.dom,
     backend: api.backend,
+    getActiveSessionId: () => api.session.getActive()?.id,
     getActiveCwd: () => api.session.getActive()?.cwd ?? undefined,
     isActiveSessionRemote: () => Boolean(api.session.getActive()?.isRemote),
   });
@@ -994,6 +995,7 @@ export function activate(api: CodexHostWebApi): () => void {
   const docEnhancer = new DocumentPreviewEnhancer({
     dom: api.dom,
     backend: api.backend,
+    getActiveSessionId: () => api.session.getActive()?.id,
     getActiveCwd: () => api.session.getActive()?.cwd ?? undefined,
     getSessionCwd: (sessionId) => {
       const sess = index.sessions.get(sessionId);

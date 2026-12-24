@@ -14,6 +14,7 @@
  */
 import { tr, type StudioLocale } from "../shared/i18n.js";
 import { safeMark, safeUnmark, type DomBridge } from "./dom-marks.js";
+import { PdfReviews } from "./pdf-review.js";
 
 export interface DocumentBackendApi {
   invoke(method: string, params?: unknown): Promise<unknown>;
@@ -22,6 +23,7 @@ export interface DocumentBackendApi {
 export interface DocumentEnhancerOptions {
   readonly dom: DomBridge;
   readonly backend?: DocumentBackendApi;
+  readonly getActiveSessionId: () => string | undefined;
   readonly getActiveCwd: () => string | undefined;
   readonly getSessionCwd?: (sessionId: string) => string | undefined;
   readonly isSessionRemote?: (sessionId: string) => boolean;
@@ -409,6 +411,7 @@ async function gunzipBase64(b64: string): Promise<Uint8Array> {
 }
 
 export class DocumentPreviewEnhancer {
+  private readonly reviews: PdfReviews;
   private readonly records = new Map<HTMLElement, EnhancedPreviewRecord>();
   private readonly abort = new AbortController();
   private embedPdfRuntimePromise: Promise<EmbedPdfRuntime> | null = null;
@@ -419,6 +422,7 @@ export class DocumentPreviewEnhancer {
   private locale: StudioLocale = "zh-CN";
 
   constructor(private readonly opts: DocumentEnhancerOptions) {
+    this.reviews = new PdfReviews(opts.getActiveSessionId);
     // Keyboard shortcut: Cmd/Ctrl+E toggles inline text editor when focus is inside an editable preview.
     document.addEventListener(
       "keydown",
@@ -742,11 +746,17 @@ export class DocumentPreviewEnhancer {
     return await readPreviewBytes(this.opts.backend, overridePath ?? addr.path, signal);
   }
 
-  async createPdfViewer(pdfFile: File): Promise<EmbedPdfViewerElement | null> {
+  async createPdfViewer(pdfFile: File, path: string, signal: AbortSignal): Promise<HTMLElement | null> {
     if (!this.enableEmbedPdf) return null;
+    const task = this.opts.getActiveSessionId();
     const runtime = await this.ensureEmbedPdfRuntime();
-    if (this.abort.signal.aborted || !this.enableEmbedPdf) return null;
-    return this.buildPdfViewer(pdfFile, runtime);
+    if (this.abort.signal.aborted || signal.aborted || !this.enableEmbedPdf) return null;
+    const overlay = document.createElement("div");
+    overlay.className = "remu-embedpdf-overlay";
+    const viewer = this.buildPdfViewer(pdfFile, runtime);
+    overlay.append(viewer);
+    this.reviews.mount(viewer, path, task, this.locale, signal);
+    return overlay;
   }
 
   private buildPdfViewer(pdfFile: File, runtime: EmbedPdfRuntime): EmbedPdfViewerElement {
@@ -778,6 +788,7 @@ export class DocumentPreviewEnhancer {
     const viewerId = `epdf-${++viewerSeq}`;
     const ac = new AbortController();
     const fileName = fileNameFromPath(addr.path);
+    const task = addr.scope === "session" ? addr.sessionId : this.opts.getActiveSessionId();
 
     const overlay = document.createElement("div");
     overlay.className = "remu-embedpdf-overlay";
@@ -820,6 +831,9 @@ export class DocumentPreviewEnhancer {
       });
       session.viewerEl = viewerEl;
       overlay.insertBefore(viewerEl, veil);
+      const displayPath = this.resolveTargetPath(rec)?.path;
+      const source = displayPath && isAbsoluteFilePath(displayPath) ? displayPath : addr.path;
+      this.reviews.mount(viewerEl, source, task, this.locale, ac.signal);
       // Failsafe reveal in case epdf:ready fired before listener attachment or silently.
       session.failsafeTimer = window.setTimeout(() => {
         session.failsafeTimer = null;

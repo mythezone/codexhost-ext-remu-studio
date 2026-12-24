@@ -404,6 +404,7 @@ class WorkspaceIdeView {
   private readonly cmHostEl: HTMLDivElement;
   private readonly previewHostEl: HTMLDivElement;
   private previewingPdf?: File;
+  private pdfAbort?: AbortController;
   private imageUrl?: string;
   private readonly welcomeHostEl: HTMLDivElement;
   private readonly statusBarEl: HTMLDivElement;
@@ -1981,9 +1982,10 @@ class WorkspaceIdeView {
     this.welcomeHostEl.append(card);
   }
 
-  private async renderPdf(file: File): Promise<void> {
-    const viewer = await this.pdfViewer?.createPdfViewer(file).catch(() => null);
-    if (this.abort.signal.aborted || this.previewingPdf !== file) return;
+  private async renderPdf(file: File, path: string): Promise<void> {
+    const controller = this.pdfAbort = new AbortController();
+    const viewer = await this.pdfViewer?.createPdfViewer(file, path, controller.signal).catch(() => null);
+    if (controller.signal.aborted || this.previewingPdf !== file) return;
     if (viewer) {
       this.previewHostEl.replaceChildren(viewer);
       return;
@@ -2010,6 +2012,7 @@ class WorkspaceIdeView {
       this.imageUrl = undefined;
     }
     if (this.previewingPdf && this.previewingPdf !== tab?.previewFile) {
+      this.pdfAbort?.abort();
       this.previewingPdf = undefined;
       this.previewHostEl.replaceChildren();
     }
@@ -2030,7 +2033,7 @@ class WorkspaceIdeView {
       this.previewHostEl.hidden = false;
       this.previewHostEl.className = "remu-ide-preview-host";
       this.previewHostEl.textContent = tr(this.locale, "pdfLoadingEmbed");
-      void this.renderPdf(tab.previewFile);
+      void this.renderPdf(tab.previewFile, tab.absolutePath);
       return;
     }
 
@@ -2176,6 +2179,7 @@ class WorkspaceIdeView {
 
   dispose(): void {
     this.abort.abort();
+    this.pdfAbort?.abort();
     if (this.imageUrl) URL.revokeObjectURL(this.imageUrl);
     this.closeContextMenu();
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);

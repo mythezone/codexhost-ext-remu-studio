@@ -9288,3 +9288,173 @@ body[data-ds-dark-theme] .remu-pdirs-feedback.is-error {
   padding: 0 12px;
   font-size: 12px;
 }
+
+/* Task notes share the viewer's width, including when pinned in a narrow split pane. */
+.remu-embedpdf-overlay {
+  container: pdf-preview / size;
+}
+
+.remu-review {
+  position: relative;
+  flex: none;
+  z-index: 1;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 12px;
+  line-height: 1.5;
+  background: var(--remu-canvas);
+  border-top: 1px solid var(--remu-border);
+  color: var(--remu-ink);
+}
+
+.remu-review [hidden] { display: none !important; }
+.remu-review :is(button, textarea, input) { font: inherit; }
+.remu-review :is(button, textarea, input):focus-visible {
+  outline: 2px solid var(--remu-accent);
+  outline-offset: 1px;
+}
+
+.remu-review-controls, .remu-review-modes, .remu-review-row, .remu-review label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.remu-review-controls { padding: 6px 9px; }
+.remu-review-modes {
+  gap: 2px;
+  padding: 2px;
+  margin-right: auto;
+  background: var(--remu-tab-well);
+  border-radius: 9px;
+}
+.remu-review-btn {
+  flex: none;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-width: 26px;
+  padding: 0 8px;
+  color: var(--remu-ink-2);
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.remu-review-btn:has(> svg:only-child) { padding: 0 4px; }
+.remu-review-btn:enabled:hover, .remu-review-btn[aria-expanded=true] {
+  background: var(--remu-accent-soft);
+  color: var(--remu-ink);
+}
+.remu-review-btn[aria-pressed=true] {
+  color: var(--remu-ink);
+  background: var(--remu-surface);
+  box-shadow: 0 1px 4px #0002, inset 0 0 0 1px var(--remu-border);
+}
+.remu-review-btn[aria-pressed=true] svg, .remu-review-card b { color: var(--remu-accent); }
+.remu-review-btn.is-primary {
+  color: var(--remu-canvas);
+  background: var(--remu-ink);
+  font-weight: 600;
+  padding-inline: 11px;
+}
+.remu-review-btn.is-primary:enabled:hover {
+  color: var(--remu-canvas);
+  background: color-mix(in srgb, var(--remu-ink) 78%, var(--remu-accent));
+}
+.remu-review-btn:disabled { opacity: .48; cursor: default; }
+.remu-review-count {
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 6px;
+  font-size: 11px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--remu-ink);
+  background: var(--remu-accent-soft);
+}
+
+.remu-review-panel, .remu-review-status {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 8px;
+  width: min(414px, 100% - 16px);
+  max-height: calc(100cqh - 68px);
+  overflow: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--remu-canvas);
+  color: var(--remu-ink);
+  border: 1px solid var(--remu-border);
+  border-radius: 13px;
+  box-sizing: border-box;
+  box-shadow: var(--remu-shadow);
+  overscroll-behavior: contain;
+}
+
+.remu-review-status {
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 6px 11px;
+  pointer-events: none;
+  border-radius: 9px;
+}
+.remu-review-panel:not([hidden]) + .remu-review-status {
+  bottom: auto;
+  top: calc(-100cqh + 98px);
+}
+.remu-review-list { overflow: auto; max-height: 44cqh; }
+.remu-review-list p { margin: 0 0 6px; }
+.remu-review-card { padding: 10px 0; border-top: 1px solid var(--remu-border); }
+.remu-review-card:last-child { padding-bottom: 0; }
+.remu-review-card .remu-review-row { margin-bottom: 6px; }
+.remu-review-row > :is(small, strong), .remu-review-card .remu-review-btn:first-of-type { margin-right: auto; }
+.remu-review-row > strong, .remu-review-panel > strong { font-size: 13px; font-weight: 600; }
+.remu-review-panel small { color: var(--remu-ink-2); font-size: 11.5px; }
+.remu-review-panel input { accent-color: var(--remu-accent); margin: 0; }
+.remu-review-anchor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--remu-tab-well);
+  border-left: 3px solid var(--remu-accent);
+  border-radius: 3px 8px 8px 3px;
+  color: var(--remu-ink-2);
+}
+.remu-review-anchor img { max-width: 40%; max-height: 86px; object-fit: contain; border-radius: 4px; }
+.remu-review-anchor img:only-child { max-width: 100%; }
+.remu-review-quote, .remu-review-comment { white-space: pre-wrap; overflow-wrap: anywhere; }
+.remu-review-quote { flex: 1; overflow: auto; max-height: 5.8em; }
+.remu-review-comment { margin-top: 7px; font-size: 13px; }
+.remu-review textarea.remu-review-input {
+  box-sizing: border-box;
+  padding: 9px 10px;
+  width: 100%;
+  min-height: 76px;
+  max-height: 35cqh;
+  border-radius: 8px;
+  border: 1px solid var(--remu-border);
+  color: var(--remu-ink);
+  background: var(--remu-surface);
+  resize: vertical;
+  font-size: 13px;
+  user-select: text;
+}
+
+@container pdf-preview (max-width: 450px) {
+  .remu-review-controls { gap: 3px; padding-inline: 5px; }
+  .remu-review-controls .remu-review-btn { padding-inline: 6px; }
+  .remu-review-controls > .remu-review-btn:not(.is-primary) span:first-of-type { display: none; }
+}
+@container pdf-preview (max-width: 363px) {
+  .remu-review-modes .remu-review-btn span { display: none; }
+  .remu-review-modes .remu-review-btn { min-width: 32px; }
+}
+@container pdf-preview (max-width: 255px) {
+  .remu-review-controls .remu-review-btn.is-primary span { display: none; }
+  .remu-review-row > small { display: none; }
+}
