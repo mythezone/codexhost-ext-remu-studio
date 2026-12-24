@@ -137,6 +137,7 @@ export interface WorkspaceTabsCallbacks {
   onChangeTheme(theme: ThemeId): void;
   onToggleAgentBrowser?(): void;
   onArchivedSessionDetected?(sessionId: string): void;
+  onRemoteProjectsRecovered(): void;
 }
 
 type DragPayload =
@@ -198,6 +199,8 @@ export class WorkspaceTabsController {
       this.syncActivity("host");
       this.tabPicker?.refresh();
     });
+  }, (items, open, archived) => {
+    if (this.index.recoverRemoteProjects(items, open, archived)) this.callbacks.onRemoteProjectsRecovered();
   });
   private visibleThreadId?: string;
   private isDark = false;

@@ -42,13 +42,20 @@ function fixture(t, page) {
         queueMicrotask(() => this.onopen());
       }
       send(data) {
-        assert.equal(this.streamId, undefined, "the subscription is read-only");
-        const { streamId, endpoint } = JSON.parse(data);
+        const { type, streamId, endpoint } = JSON.parse(data);
+        assert.equal(type, "open", "subscriptions are read-only");
+        if (endpoint === "workspace/follow") {
+          assert.equal(this.workspaceStream, undefined);
+          assert.notEqual(streamId, this.streamId);
+          this.workspaceStream = streamId;
+          return;
+        }
+        assert.equal(this.streamId, undefined);
         assert.equal(endpoint, "$events");
         this.streamId = streamId;
         this.emit({ type: "ready" });
       }
-      emit(value) { this.onmessage({ data: JSON.stringify({ type: "item", streamId: this.streamId, value }) }); }
+      emit(value, streamId = this.streamId) { this.onmessage({ data: JSON.stringify({ type: "item", streamId, value }) }); }
       event(event, ...args) { this.emit({ type: "emit", event: "api-session/" + event, args }); }
       close() { this.closed = true; this.onclose(); }
     },
@@ -58,7 +65,10 @@ function fixture(t, page) {
     Object.defineProperty(globalThis, key, { value, writable: true, configurable: true });
     t.after(() => old ? Object.defineProperty(globalThis, key, old) : Reflect.deleteProperty(globalThis, key));
   }
-  const tracker = new RemoteTabActivity(() => changes++);
+  const memberships = [];
+  const tracker = new RemoteTabActivity(() => changes++, (items, open, archived) => {
+    memberships.push(items.flatMap(w => w.sessionIds.filter(id => open.has(id) && !archived.has(id))));
+  });
   const sync = (ids, viewed = []) => tracker.sync(new Set(ids), new Set(viewed));
   const run = async (ms = 0) => {
     const found = [...timers].find(([, timer]) => timer.ms === ms);
@@ -67,14 +77,14 @@ function fixture(t, page) {
     found[1].fn();
     await new Promise((resolve) => setImmediate(resolve));
   };
-  return { requests, sockets, timers, tracker, sync, run, changes: () => changes };
+  return { requests, sockets, memberships, timers, tracker, sync, run, changes: () => changes };
 }
 
 test("remote tabs follow simultaneous work across pages and hosts, without a visible sidebar", async (t) => {
   assert.equal(isRemoteTab(first), true);
   assert.equal(isRemoteTab("remote-control:device:task"), true);
   assert.equal(isRemoteTab("same-thread"), false);
-  const { tracker, sync, run, requests, sockets, changes } = fixture(t, ({ cursor }) => cursor
+  const { tracker, sync, run, requests, sockets, memberships, changes } = fixture(t, ({ cursor }) => cursor
     ? { items: [row(second, true), row(third, false)], nextCursor: "unused" }
     : { items: [row(first, true), row("same-thread", true)], nextCursor: "next" });
   sync([first, second, third], [second]);
@@ -88,6 +98,10 @@ test("remote tabs follow simultaneous work across pages and hosts, without a vis
   assert.equal(tracker.status("same-thread"), undefined);
   assert.equal(changes(), 1);
   const socket = sockets[0];
+  const workspace = { remote: { hostId: "host-a" }, sessionIds: [first, second] };
+  socket.emit({ type: "baseline", value: { items: [workspace], archivedSessionIds: [second] } }, socket.workspaceStream);
+  socket.emit({ type: "upsert", workspace: { ...workspace, sessionIds: [first] } }, socket.workspaceStream);
+  assert.deepEqual(memberships, [[first], [first]]);
   socket.event("status", third, true);
   socket.event("added", row(first, false));
   socket.event("status", second, false);

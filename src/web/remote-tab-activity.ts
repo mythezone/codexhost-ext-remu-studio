@@ -1,4 +1,5 @@
 import { sessionPages, type SessionSummary } from "./session-list.js";
+import type { RemoteWorkspaceMembership } from "./sidebar-index.js";
 
 export function isRemoteTab(id: string): boolean {
   return id.startsWith("web-remote:") || id.startsWith("remote-control:");
@@ -21,7 +22,10 @@ export class RemoteTabActivity {
   private timer?: number;
   private request?: { controller: AbortController; pending: Set<string>; timeout: number };
 
-  constructor(private readonly changed: () => void) {}
+  constructor(
+    private readonly changed: () => void,
+    private readonly onWorkspaces: (items: RemoteWorkspaceMembership[], open: ReadonlySet<string>, archived: ReadonlySet<string>) => void,
+  ) {}
 
   status(id: string): RemoteState | undefined {
     return this.states.get(id);
@@ -136,11 +140,14 @@ export class RemoteTabActivity {
       if (url.origin !== window.location.origin || !["http:", "https:"].includes(url.protocol)) return;
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       const streamId = crypto.randomUUID?.() ?? "remu-status-" + Date.now();
+      const workspaceStream = streamId + "-workspaces";
+      let archived = new Set<string>();
       const socket = new WebSocket(url);
       this.socket = socket;
       socket.onopen = () => {
         if (this.socket !== socket) return;
         socket.send(JSON.stringify({ type: "open", streamId, endpoint: "$events", payload: { args: {} } }));
+        socket.send(JSON.stringify({ type: "open", streamId: workspaceStream, endpoint: "workspace/follow", payload: { args: {} } }));
       };
       socket.onclose = () => {
         if (this.socket !== socket) return;
@@ -153,6 +160,18 @@ export class RemoteTabActivity {
         if (this.socket !== socket) return;
         let frame;
         try { frame = JSON.parse(data); } catch { return; }
+        if (frame?.streamId === workspaceStream && frame.type === "item") {
+          const event = frame.value;
+          if (event?.type === "baseline" && Array.isArray(event.value?.items)) {
+            archived = new Set(Array.isArray(event.value.archivedSessionIds) ? event.value.archivedSessionIds : []);
+            this.onWorkspaces(event.value.items, this.ids, archived);
+          } else if (event?.type === "archived" && Array.isArray(event.archivedSessionIds)) {
+            archived = new Set(event.archivedSessionIds);
+          } else if (event?.type === "upsert" && event.workspace?.remote) {
+            this.onWorkspaces([event.workspace], this.ids, archived);
+          }
+          return;
+        }
         if (frame?.streamId !== streamId) return;
         if (frame.type === "error" || frame.type === "end") {
           socket.close();

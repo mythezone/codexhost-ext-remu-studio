@@ -45,6 +45,31 @@ test("an expanded project can temporarily lose all rows without archiving its co
   assert.deepEqual(index.projects.get("p").sessionIds, []);
 });
 
+test("a remote workspace arriving after startup repairs hidden tabs only on its own host", () => {
+  const key = (type, host, id) => type + ":" + Buffer.from(JSON.stringify([host, id])).toString("base64url");
+  const a = key("web-remote", "a", "thread");
+  const b = key("web-remote", "b", "thread");
+  const other = key("web-remote", "a", "closed");
+  const real = key("remote-workspace", "a", "project");
+  const fallback = key("remote-workspace", "a", null);
+  const cache = { sessions: { [a]: { title: "Earlier", projectKey: fallback, isRemote: true } } };
+  globalThis.window = { localStorage: { getItem: () => JSON.stringify(cache) }, setTimeout: () => 1 };
+  const index = new SidebarIndex();
+  const doc = { querySelector: () => null };
+  index.scan(doc, null);
+  const project = { workspaceId: real, remote: { hostId: "a", displayName: "A" }, title: "Design",
+    path: "/design", sessionIds: [a, b, other] };
+  const open = new Set([a, b]);
+  assert.equal(index.recoverRemoteProjects([project], open), true);
+  index.scan(doc, { id: a, workspaceId: fallback, cwd: null, isRemote: true });
+  assert.equal(index.getProjectForSession(a)?.label, "Design");
+  assert.equal(index.getProjectForSession(a)?.key, real);
+  assert.equal(index.sessions.has(b), false);
+  assert.equal(index.sessions.has(other), false);
+  assert.equal(index.recoverRemoteProjects([project], open), false);
+  assert.equal(index.recoverRemoteProjects([{ ...project, workspaceId: fallback }], open), false);
+});
+
 test("only activity changes can skip a sidebar scan, even when a tree revision is reused", () => {
   const index = new SidebarIndex();
   const snapshot = { revision: 1, nodes: { a: { title: "A", updatedAtMs: 10 } } };

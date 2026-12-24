@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { build } from "esbuild";
 
 // This runs inside a new browser profile against the actual header and stylesheet, without a host service.
-async function exerciseHeader(WorkspaceTabsController, normalizeSettings, TabActivity, ComposerRefreshGuard, SidebarHeaderFoldManager, PanelBackBarManager) {
+async function exerciseHeader(WorkspaceTabsController, normalizeSettings, TabActivity, ComposerRefreshGuard, SidebarHeaderFoldManager, PanelBackBarManager, ServerScrollEnhancer) {
   const find = (selector) => document.querySelector(selector);
   const root = '.remu-thread-tab[data-remu-thread-id="root"]';
   const other = '.remu-thread-tab[data-remu-thread-id="other"] .remu-thread-select';
@@ -145,6 +145,29 @@ async function exerciseHeader(WorkspaceTabsController, normalizeSettings, TabAct
   await Promise.resolve();
   const restored = !sidebar.querySelector("[inert]") && dot.textContent === "!";
   header.dispose();
+  const hosts = new ServerScrollEnhancer(dom);
+  const hostScroll = [];
+  for (const sliding of [true, false]) {
+    const track = `<div role="tablist" style="width:max-content">${["All", "Local", "Server"].map(label =>
+      `<button role="tab" ${sliding ? "data-st-opt" : ""} style="min-width:98px">${label}</button>`).join("")}</div>`;
+    sidebar.innerHTML = sliding ? `<div data-variant="ghost"><div>${track}</div></div>` : `<div>${track}</div>`;
+    const list = sidebar.querySelector('[role="tablist"]');
+    const viewport = sliding ? list.parentElement : list;
+    viewport.style.cssText = "width:145px;overflow-x:auto";
+    hosts.sync(document);
+    const wheel = (deltaY, ctrlKey = false) => list.firstChild.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY, ctrlKey }));
+    wheel(50);
+    const offset = viewport.scrollLeft;
+    const zoom = wheel(50, true);
+    wheel(-50);
+    const arrows = () => sidebar.querySelectorAll(".remu-server-scroll-slot:not([hidden])").length;
+    hostScroll.push([offset, zoom, viewport.scrollLeft, arrows(), !viewport.querySelector(".remu-server-scroll-btn")]);
+    viewport.style.width = "500px";
+    hosts.sync(document);
+    hostScroll.push([wheel(50), arrows()]);
+  }
+  hosts.detach();
   const app = document.createElement("div");
   app.dataset.cxRegion = "app";
   app.innerHTML = `<div class="remu-single-chrome" data-cx-web-ext-mount="remu-studio"></div>
@@ -169,7 +192,7 @@ async function exerciseHeader(WorkspaceTabsController, normalizeSettings, TabAct
     }
   }
   back.dispose();
-  return { navigation, returned, shift, inPlace, keptPress, resumed, firstChoice, pending, afterMain, micShift, held, switched, stable, restored,
+  return { hostScroll, navigation, returned, shift, inPlace, keptPress, resumed, firstChoice, pending, afterMain, micShift, held, switched, stable, restored,
     compact, branchClosed, threadClosed, compactDraft, draftClosed, draftMenu, projectClosed };
 }
 
@@ -193,9 +216,10 @@ test("workspace tabs, composer and sidebar stay put during transient host update
         import { ComposerRefreshGuard } from "./src/web/composer-refresh.ts";
         import { SidebarHeaderFoldManager } from "./src/web/sidebar-header-fold.ts";
         import { PanelBackBarManager } from "./src/web/panel-back-bar.ts";
+        import { ServerScrollEnhancer } from "./src/web/server-scroll.ts";
         try {
           document.body.textContent = JSON.stringify(await (${exerciseHeader})(
-            WorkspaceTabsController, normalizeSettings, TabActivity, ComposerRefreshGuard, SidebarHeaderFoldManager, PanelBackBarManager
+            WorkspaceTabsController, normalizeSettings, TabActivity, ComposerRefreshGuard, SidebarHeaderFoldManager, PanelBackBarManager, ServerScrollEnhancer
           ));
         } catch (error) { document.body.textContent = String(error.stack); }
       `,
@@ -234,6 +258,8 @@ test("workspace tabs, composer and sidebar stay put during transient host update
   assert.equal(actual.switched, true);
   assert.equal(actual.stable, true);
   assert.equal(actual.restored, true);
+  const scrollCases = [[50, true, 0, 2, true], [true, 0]];
+  assert.deepEqual(actual.hostScroll, [...scrollCases, ...scrollCases]);
   assert.deepEqual(actual.navigation, [null, "Back to Chat", "Back to Chat", null, null]);
   assert.equal(actual.returned, "native");
 });

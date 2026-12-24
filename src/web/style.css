@@ -967,6 +967,11 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   height: 0;
 }
 
+/* Keep the scroll extent stable when SlidingTabs temporarily resets every width on selection. */
+[data-cx-ext-remu-studio-server-bar] [data-st-opt] {
+  width: max-content !important;
+}
+
 /* Compact connected host tabs: muted in well when inactive, lifted + flared when active */
 [data-cx-ext-remu-studio-server-bar] [role="tab"] {
   position: relative !important;
@@ -1121,7 +1126,12 @@ html[data-cx-ext-remu-studio-pane-mode] [data-phone] [data-cx-region="topbar"] {
   transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
 }
 
-.remu-server-scroll-btn:hover {
+.remu-server-scroll-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.remu-server-scroll-btn:enabled:hover {
   background: var(--remu-accent-soft);
   color: var(--remu-accent);
   border-color: color-mix(in srgb, var(--remu-accent) 45%, transparent);

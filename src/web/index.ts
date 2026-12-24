@@ -1049,6 +1049,7 @@ export function activate(api: CodexHostWebApi): () => void {
   });
 
   workspaceTabs = new WorkspaceTabsController(api.dom, {
+    onRemoteProjectsRecovered: () => scheduleRefresh(),
     resolveProjectIcon: (projectKey) => decorations.resolveProjectIcon(projectKey, settings, index),
     describeHarness: (id) => api.harnesses?.describe(id),
     openNativeThread: (threadId) => {

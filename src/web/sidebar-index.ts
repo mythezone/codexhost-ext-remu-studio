@@ -89,6 +89,14 @@ export interface DecodedRemoteSessionId {
 }
 
 export const UNGROUPED_PROJECT_KEY = "__ungrouped__";
+export interface RemoteWorkspaceMembership {
+  workspaceId: string;
+  title: string;
+  remote?: { hostId: string; displayName?: string };
+  sessionIds: string[];
+  archived?: boolean;
+}
+
 const META_CACHE_KEY = "remu-studio:meta-cache:v1";
 
 interface PersistedMetaCache {
@@ -435,6 +443,44 @@ export class SidebarIndex {
     for (const item of sessions) {
       if (!this.isArchived(item.id)) this.history.set(item.id, item);
     }
+  }
+
+  // A collapsed or filtered project may never render its session rows after a Peer reconnects.
+  // Only repair known, unclassified conversations. Don't import the entire remote history.
+  recoverRemoteProjects(
+    items: RemoteWorkspaceMembership[],
+    open: ReadonlySet<string>,
+    archived: ReadonlySet<string> = new Set(),
+  ): boolean {
+    let changed = false;
+    for (const item of items) {
+      if (!item?.remote || item.archived || typeof item.workspaceId !== "string" ||
+          typeof item.title !== "string" || !Array.isArray(item.sessionIds)) continue;
+      const key = item.workspaceId;
+      const decoded = decodeRemoteWorkspaceKey(key);
+      if (!decoded?.projectId || decoded.hostId !== item.remote.hostId) continue;
+      for (const id of item.sessionIds) {
+        if (typeof id !== "string" || archived.has(id) || this.isPendingArchive(id) || this.isArchived(id)) continue;
+        const cached = this.cache.sessions[id];
+        const current = this.sessions.get(id);
+        if (!cached && !current && !open.has(id)) continue;
+        if (current?.isBlank) continue;
+        if (!isUnclassifiedProjectKey(cached?.projectKey) || !isUnclassifiedProjectKey(current?.projectKey)) continue;
+        if (decodeRemoteSessionId(id)?.hostId !== decoded.hostId) continue;
+        this.cache.projects[key] = {
+          ...this.cache.projects[key], label: item.title, hostId: decoded.hostId,
+          hostName: item.remote.displayName ?? this.cache.projects[key]?.hostName, isRemote: true,
+        };
+        this.cache.sessions[id] = {
+          ...cached, title: current?.title || cached?.title || "", projectKey: key, isRemote: true,
+        };
+        const older = this.history.get(id);
+        if (older) this.history.set(id, { ...older, projectKey: key });
+        changed = true;
+      }
+    }
+    if (changed) this.scheduleSaveCache();
+    return changed;
   }
 
   updateTree(snapshot: ThreadTreeData | null | undefined): "tree" | "activity" | false {

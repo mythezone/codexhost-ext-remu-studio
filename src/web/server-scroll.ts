@@ -40,6 +40,8 @@ export interface ServerScrollCallbacks {
 
 interface BoundServerBar {
   readonly tablist: HTMLElement;
+  readonly bar: HTMLElement;
+  readonly scroller: HTMLElement;
   readonly row: HTMLElement;
   readonly leftMount: { container: HTMLElement; dispose(): void } | null;
   readonly rightMount: { container: HTMLElement; dispose(): void } | null;
@@ -141,16 +143,19 @@ export class ServerScrollEnhancer {
       return;
     }
 
+    // CH 0.52 SlidingTabs nests the tablist inside a scroller and a fixed outer bar.
+    // In older versions the tablist itself serves all three purposes.
+    const bar = tablist.closest<HTMLElement>('[data-variant="ghost"]') ?? tablist;
+    const row = bar.parentElement ?? bar;
     if (this.enabled) {
       if (this.bound?.tablist !== tablist) {
         this.detachScrollOnly();
-        this.attach(tablist);
+        this.attach(tablist, bar, row);
       }
     } else {
       this.detachScrollOnly();
     }
 
-    const row = tablist.parentElement ?? tablist;
     this.syncHostTabCustomizations(tablist, row);
     this.bindFilterTrigger(doc, row);
     this.syncFilterPopover(doc, row);
@@ -519,13 +524,13 @@ export class ServerScrollEnhancer {
     container.append(divider, section);
   }
 
-  private attach(tablist: HTMLElement): void {
-    const row = tablist.parentElement ?? tablist;
+  private attach(tablist: HTMLElement, bar: HTMLElement, row: HTMLElement): void {
+    const scroller = bar === tablist ? tablist : tablist.parentElement ?? tablist;
     const abort = new AbortController();
     const { signal } = abort;
 
     safeMark(this.dom, row, "server-row");
-    safeMark(this.dom, tablist, "server-bar");
+    safeMark(this.dom, bar, "server-bar");
 
     const leftBtn = document.createElement("button");
     leftBtn.type = "button";
@@ -553,13 +558,15 @@ export class ServerScrollEnhancer {
     if (rightMount) {
       rightMount.container.className = "remu-server-scroll-slot remu-server-scroll-slot-right";
       rightMount.container.append(rightBtn);
-      if (tablist.nextSibling && rightMount.container !== tablist.nextSibling) {
-        row.insertBefore(rightMount.container, tablist.nextSibling);
+      if (bar.nextSibling && rightMount.container !== bar.nextSibling) {
+        row.insertBefore(rightMount.container, bar.nextSibling);
       }
     }
 
     const state: BoundServerBar = {
       tablist,
+      bar,
+      scroller,
       row,
       leftMount,
       rightMount,
@@ -570,8 +577,8 @@ export class ServerScrollEnhancer {
     };
 
     const scrollByStep = (direction: -1 | 1): void => {
-      const step = Math.max(96, Math.round(tablist.clientWidth * 0.65));
-      tablist.scrollBy({ left: direction * step, behavior: "smooth" });
+      const step = Math.max(96, Math.round(scroller.clientWidth * 0.65));
+      scroller.scrollBy({ left: direction * step, behavior: "smooth" });
     };
 
     leftBtn.addEventListener("click", (e) => {
@@ -586,18 +593,18 @@ export class ServerScrollEnhancer {
       scrollByStep(1);
     }, { signal });
 
-    // 1. Mouse wheel vertical -> horizontal smooth scrolling
-    tablist.addEventListener(
+    // Let SlidingTabs handle the wheel first. Keep native horizontal trackpad scrolling.
+    bar.addEventListener(
       "wheel",
       (event: WheelEvent) => {
-        if (tablist.scrollWidth <= tablist.clientWidth + 1) return;
-        const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-        if (delta === 0) return;
+        if (event.defaultPrevented || event.ctrlKey || event.metaKey) return;
+        if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+        const max = scroller.scrollWidth - scroller.clientWidth;
+        if (max <= 1 || (event.deltaY < 0 ? scroller.scrollLeft <= 0 : scroller.scrollLeft >= max - 0.5)) return;
         event.preventDefault();
         event.stopPropagation();
-        const factor = event.deltaMode === 1 ? 28 : event.deltaMode === 2 ? tablist.clientWidth : 1;
-        tablist.scrollLeft += delta * factor;
-        this.updateOverflowState(state);
+        const factor = event.deltaMode === 1 ? 28 : event.deltaMode === 2 ? scroller.clientWidth : 1;
+        scroller.scrollLeft += event.deltaY * factor;
       },
       { passive: false, signal },
     );
@@ -644,11 +651,16 @@ export class ServerScrollEnhancer {
       "pointerdown",
       (event: PointerEvent) => {
         if (event.button !== 0 || event.altKey) return;
-        if (tablist.scrollWidth <= tablist.clientWidth + 1) return;
+        if (scroller.scrollWidth <= scroller.clientWidth + 1) return;
+        if (bar !== tablist) {
+          if (event.pointerType === "touch") return;
+          // SlidingTabs selects on press. Defer selection to click so panning keeps the host.
+          event.stopPropagation();
+        }
         dragState = {
           pointerId: event.pointerId,
           startX: event.clientX,
-          startScrollLeft: tablist.scrollLeft,
+          startScrollLeft: scroller.scrollLeft,
           dragged: false,
         };
       },
@@ -676,7 +688,7 @@ export class ServerScrollEnhancer {
         }
         if (dragState.dragged) {
           event.preventDefault();
-          tablist.scrollLeft = dragState.startScrollLeft - dx;
+          scroller.scrollLeft = dragState.startScrollLeft - dx;
           this.updateOverflowState(state);
         }
       },
@@ -725,7 +737,8 @@ export class ServerScrollEnhancer {
       { capture: true, signal },
     );
 
-    tablist.addEventListener("scroll", () => this.updateOverflowState(state), { passive: true, signal });
+    scroller.addEventListener("scroll", () => this.updateOverflowState(state), { passive: true, signal });
+    state.resizeObserver.observe(scroller);
     state.resizeObserver.observe(tablist);
     state.resizeObserver.observe(row);
 
@@ -733,17 +746,18 @@ export class ServerScrollEnhancer {
   }
 
   private updateOverflowState(state: BoundServerBar): void {
-    const { tablist, leftBtn, rightBtn, leftMount, rightMount } = state;
-    const maxScroll = Math.max(0, tablist.scrollWidth - tablist.clientWidth);
+    const { tablist, scroller, leftBtn, rightBtn, leftMount, rightMount } = state;
+    const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
     const hasOverflow = maxScroll > 2;
-    const canLeft = hasOverflow && tablist.scrollLeft > 2;
-    const canRight = hasOverflow && tablist.scrollLeft < maxScroll - 2;
+    const canLeft = hasOverflow && scroller.scrollLeft > 2;
+    const canRight = hasOverflow && scroller.scrollLeft < maxScroll - 2;
 
     if (hasOverflow) safeMark(this.dom, tablist, "server-scrollable");
     else safeUnmark(this.dom, tablist, "server-scrollable");
 
-    if (leftMount && leftMount.container.hidden !== !canLeft) leftMount.container.hidden = !canLeft;
-    if (rightMount && rightMount.container.hidden !== !canRight) rightMount.container.hidden = !canRight;
+    // Resizing the viewport at either edge makes SlidingTabs remeasure and clip the last tab.
+    if (leftMount && leftMount.container.hidden !== !hasOverflow) leftMount.container.hidden = !hasOverflow;
+    if (rightMount && rightMount.container.hidden !== !hasOverflow) rightMount.container.hidden = !hasOverflow;
     if (leftBtn.disabled !== !canLeft) leftBtn.disabled = !canLeft;
     if (rightBtn.disabled !== !canRight) rightBtn.disabled = !canRight;
 
@@ -755,7 +769,7 @@ export class ServerScrollEnhancer {
           : canRight
             ? "server-fade-right"
             : null;
-    setExclusiveMark(this.dom, tablist, fadeMark, FADE_MARKS);
+    setExclusiveMark(this.dom, scroller, fadeMark, FADE_MARKS);
   }
 
   private detachScrollOnly(): void {
@@ -767,9 +781,10 @@ export class ServerScrollEnhancer {
     current.leftMount?.dispose();
     current.rightMount?.dispose();
     safeUnmark(this.dom, current.row, "server-row");
-    for (const name of ["server-bar", "server-scrollable", "server-dragging", ...FADE_MARKS]) {
-      safeUnmark(this.dom, current.tablist, name);
-    }
+    safeUnmark(this.dom, current.bar, "server-bar");
+    safeUnmark(this.dom, current.tablist, "server-scrollable");
+    safeUnmark(this.dom, current.tablist, "server-dragging");
+    for (const name of FADE_MARKS) safeUnmark(this.dom, current.scroller, name);
   }
 
   detach(): void {
